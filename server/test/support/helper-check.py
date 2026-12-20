@@ -184,6 +184,9 @@ check(missing is not None and missing[0] == "sam3_unavailable", "an old transfor
 check(cs.text_writes_mattes([{"id": 1}], []) is True, "kept instances, no choice pending: mattes are written")
 check(cs.text_writes_mattes([{"id": 1}, {"id": 2}], ["ball"]) is False, "needs_choice: no mattes are written")
 check(cs.text_writes_mattes([], []) is False, "nothing kept: no mattes")
+# a text job's instance ids count up from above the caller's ids: with phrases 1 and 2 and SAM 3 instance ids 5 and 105,
+# obj.id * 100 + iid gave both 205; the union layers of a combined run keep the caller's ids
+check(cs.first_instance_oid([{"id": 1}, {"id": 2}]) == 3 and cs.first_instance_oid([{"id": 7}, {"id": 3}]) == 8, "instance ids start above every caller id")
 
 # ---- the kernel stand-in's connected components, when this Python has torch and numpy (the helper's runtime does)
 try:

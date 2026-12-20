@@ -23105,6 +23105,10 @@ var init_settings = __esm({
           if (absolutePath(sg.root)) next.segment.root = sg.root;
           if (isSegmentModel(sg.model)) next.segment.model = sg.model;
           if (typeof sg.allow_install === "boolean") next.segment.allow_install = sg.allow_install;
+          const lic = sg.sam3_license_accepted;
+          if (lic && typeof lic === "object" && typeof lic.license === "string" && typeof lic.url === "string" && typeof lic.accepted_at === "string" && !Number.isNaN(Date.parse(lic.accepted_at))) {
+            next.segment.sam3_license_accepted = { license: lic.license, url: lic.url, accepted_at: lic.accepted_at };
+          }
         }
         if (memoryAssetWatch) next.asset_watch = memoryAssetWatch;
         this.settings = next;
@@ -94161,274 +94165,6 @@ var init_occluder = __esm({
   }
 });
 
-// src/segment/jobs.ts
-function newSegJobId() {
-  return `seg_${Date.now().toString(36)}_${crypto21.randomBytes(3).toString("hex")}`;
-}
-var crypto21, MAX_JOB_WAIT_S, KEEP_FINISHED, HOLD_MAX_MS, SegmentJobs;
-var init_jobs = __esm({
-  "src/segment/jobs.ts"() {
-    "use strict";
-    crypto21 = __toESM(require("node:crypto"), 1);
-    init_wait_for_change();
-    MAX_JOB_WAIT_S = 60;
-    KEEP_FINISHED = 20;
-    HOLD_MAX_MS = 24 * 36e5;
-    SegmentJobs = class {
-      constructor(keepFinished = KEEP_FINISHED, now = Date.now) {
-        this.keepFinished = keepFinished;
-        this.now = now;
-      }
-      keepFinished;
-      now;
-      jobs = /* @__PURE__ */ new Map();
-      listeners = /* @__PURE__ */ new Set();
-      create(kind, data, id = newSegJobId()) {
-        const t = this.now();
-        const job = { id, kind, state: "running", progress: null, result: null, error: null, started: t, updated: t, data };
-        this.jobs.set(id, job);
-        this.prune();
-        this.notify();
-        return job;
-      }
-      get(id) {
-        return this.jobs.get(id);
-      }
-      list() {
-        return [...this.jobs.values()];
-      }
-      /** A running job's progress; ignored once it has finished. */
-      progress(id, p) {
-        const job = this.jobs.get(id);
-        if (!job || job.state !== "running") return;
-        job.progress = { phase: String(p.phase), done: Number(p.done) || 0, total: Number(p.total) || 0 };
-        job.updated = this.now();
-        this.notify();
-      }
-      /**
-       * Ends a running job (the first end wins: a late result after a cancel is dropped). `hold`: a done job that is not
-       * written yet stays in memory (and its folder on disk, see isHeld) until `release` or HOLD_MAX_MS, however many
-       * other jobs finish: dropping it would leave an unknown_job and an orphan sequence folder.
-       */
-      finish(id, state, out = {}) {
-        const job = this.jobs.get(id);
-        if (!job || job.state !== "running") return false;
-        job.state = state;
-        if (out.hold) job.hold = true;
-        job.result = out.result ?? null;
-        job.error = out.error ?? null;
-        job.updated = this.now();
-        this.prune();
-        this.notify();
-        return true;
-      }
-      /** The job's result is used up (written, cancelled): it is kept or dropped like any finished job from now on. */
-      release(id) {
-        const job = this.jobs.get(id);
-        if (job) job.hold = false;
-      }
-      /** A finished job still held for its write (and younger than HOLD_MAX_MS). */
-      isHeld(id) {
-        const job = this.jobs.get(id);
-        return !!job && job.state !== "running" && job.hold === true && this.now() - job.updated < HOLD_MAX_MS;
-      }
-      /** Calls `wake` after every update; returns the function that stops it. */
-      onUpdate(wake) {
-        this.listeners.add(wake);
-        return () => {
-          this.listeners.delete(wake);
-        };
-      }
-      /** Waits up to `seconds` (at most MAX_JOB_WAIT_S) for the job to leave "running". A finished or unknown job is not waited for. */
-      async wait(id, seconds, tickMs) {
-        const job = this.jobs.get(id);
-        if (!job || job.state !== "running") return { waited_ms: 0, changed: false };
-        return waitForChange({
-          seconds,
-          maxSeconds: MAX_JOB_WAIT_S,
-          tickMs,
-          subscribe: (wake) => this.onUpdate(wake),
-          changed: () => this.jobs.get(id)?.state !== "running"
-        });
-      }
-      notify() {
-        for (const l of [...this.listeners]) {
-          try {
-            l();
-          } catch {
-          }
-        }
-      }
-      prune() {
-        const done = [...this.jobs.values()].filter((j) => j.state !== "running" && !this.isHeld(j.id)).sort((a, b) => b.updated - a.updated);
-        for (const j of done.slice(this.keepFinished)) this.jobs.delete(j.id);
-      }
-    };
-  }
-});
-
-// src/segment/paths.ts
-function segRoot(settings, dataDir = defaultDataDir()) {
-  return settings?.root ? settings.root : path63.join(dataDir, "seg");
-}
-function managedPython(root, platform = process.platform) {
-  const p = pathFor(platform);
-  return platform === "win32" ? p.join(root, "venv", "Scripts", "python.exe") : p.join(root, "venv", "bin", "python");
-}
-function locateHelper(startDir) {
-  return locateToolScript(HELPER_SCRIPT, startDir);
-}
-function helperDirs(root, platform = process.platform, hfHome) {
-  const p = pathFor(platform);
-  const hf = hfHome ?? p.join(root, "hf");
-  return { hfHome: hf, hubCache: p.join(hf, "hub"), torchHome: p.join(root, "torch"), cudaCache: p.join(root, "cuda") };
-}
-function helperEnv(root, o = {}) {
-  const dirs = helperDirs(root, o.platform, o.hfHome);
-  const env = {
-    HF_HOME: dirs.hfHome,
-    HF_HUB_CACHE: dirs.hubCache,
-    TORCH_HOME: dirs.torchHome,
-    CUDA_CACHE_PATH: dirs.cudaCache,
-    // -I ignores PYTHON* variables; the helper sets UTF-8 and line buffering itself. Kept for a Python run without -I.
-    PYTHONUNBUFFERED: "1",
-    PYTHONIOENCODING: "utf-8",
-    PYTHONNOUSERSITE: "1",
-    HF_HUB_DISABLE_TELEMETRY: "1",
-    HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
-    PYTORCH_ENABLE_MPS_FALLBACK: "1"
-  };
-  if (!o.online) env.HF_HUB_OFFLINE = "1";
-  return env;
-}
-function helperSpawnEnv(base, root, extra2 = {}, platform = process.platform) {
-  const own2 = helperEnv(root, { platform });
-  const drop = new Set([...HELPER_ENV_DROP, ...Object.keys(own2)].map((k) => platform === "win32" ? k.toUpperCase() : k));
-  const env = {};
-  for (const [k, v] of Object.entries(base)) {
-    if (!drop.has(platform === "win32" ? k.toUpperCase() : k)) env[k] = v;
-  }
-  return { ...env, ...own2, ...extra2 };
-}
-function resolveRuntime(o = {}) {
-  const exists2 = o.exists ?? ((p) => fs68.existsSync(p));
-  const root = segRoot(o.settings, o.dataDir);
-  const helper = o.helper !== void 0 ? o.helper : locateHelper();
-  const missing = [];
-  let python = null;
-  let source = "managed";
-  const setPy = o.settings?.python ?? null;
-  if (setPy) {
-    if (exists2(setPy)) {
-      python = setPy;
-      source = "setting";
-    } else missing.push(`the Python in the segment.python setting (${setPy}) does not exist`);
-  } else {
-    const managed = managedPython(root, o.platform);
-    if (exists2(managed)) python = managed;
-    else missing.push(`no segment.python setting and no managed Python at ${managed}`);
-  }
-  if (!helper || !exists2(helper)) missing.push(`the helper panel/tools/${HELPER_SCRIPT.split(path63.sep).join("/")} is not in this install`);
-  if (python && helper && missing.length === 0) return { ok: true, runtime: { python, helper, root, source } };
-  const where = o.settingsPath ? ` in ${o.settingsPath}` : " in the server's settings.json";
-  const unreadable3 = o.settingsError ? `The settings file${o.settingsPath ? ` ${o.settingsPath}` : ""} could not be read (${o.settingsError}), so the segment settings from before that edit apply: fix the file (a Windows path needs / or \\\\ in JSON). ` : "";
-  return {
-    ok: false,
-    error: "segment_runtime_missing",
-    missing,
-    root,
-    message: `${unreadable3}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), with the weights in ${path63.join(root, "hf")} (or a segment.root whose hf/ holds them).`
-  };
-}
-function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs68.rmSync(dir, { recursive: true, force: true })) {
-  const dir = jobsDir(root);
-  const swept = [];
-  let names = [];
-  try {
-    names = fs68.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
-  } catch {
-    return swept;
-  }
-  for (const name of names) {
-    const frames = path63.join(dir, name, "frames");
-    try {
-      const st = fs68.lstatSync(frames);
-      if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
-      remove(frames);
-      swept.push(name);
-    } catch {
-    }
-  }
-  return swept;
-}
-function pruneJobs(root, keep, except = [], staleMs = STALE_FRAMES_MS, now = Date.now()) {
-  const dir = jobsDir(root);
-  const removed = [];
-  try {
-    const entries2 = fs68.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name)).map((e) => ({ name: e.name, t: fs68.statSync(path63.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
-    for (const old of entries2.slice(keep)) {
-      if (instanceId() === null && now - newestChange(path63.join(dir, old.name), old.t) < staleMs) continue;
-      fs68.rmSync(path63.join(dir, old.name), { recursive: true, force: true });
-      removed.push(old.name);
-    }
-  } catch {
-  }
-  sweepJobFrames(root, except, staleMs, now);
-  return removed;
-}
-function newestChange(folder, own2) {
-  let newest = own2;
-  const look = (p) => {
-    try {
-      newest = Math.max(newest, fs68.lstatSync(p).mtimeMs);
-    } catch {
-    }
-  };
-  for (const dir of [folder, path63.join(folder, "frames")]) {
-    look(dir);
-    try {
-      for (const n of fs68.readdirSync(dir)) look(path63.join(dir, n));
-    } catch {
-    }
-  }
-  return newest;
-}
-var fs68, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
-var init_paths2 = __esm({
-  "src/segment/paths.ts"() {
-    "use strict";
-    fs68 = __toESM(require("node:fs"), 1);
-    path63 = __toESM(require("node:path"), 1);
-    init_quarantine();
-    init_instance();
-    init_dialogs();
-    HELPER_SCRIPT = path63.join("segment", "chroma_segment.py");
-    HELPER_DEPS = "torch, transformers>=5.25,<6, numpy and pillow";
-    pathFor = (platform) => platform === "win32" ? path63.win32 : path63.posix;
-    jobsDir = (root, env = process.env) => {
-      const id = instanceId(env);
-      return id ? path63.join(root, "jobs", `inst-${id}`) : path63.join(root, "jobs");
-    };
-    jobDir = (root, jobId, env = process.env) => path63.join(jobsDir(root, env), jobId);
-    logsDir = (root) => path63.join(root, "logs");
-    workerLogPath = (root, env = process.env) => {
-      const id = instanceId(env);
-      return path63.join(logsDir(root), id ? `worker-${id}.log` : "worker.log");
-    };
-    HELPER_ENV_DROP = [
-      "HUGGINGFACE_HUB_CACHE",
-      "HF_ASSETS_CACHE",
-      "HF_XET_CACHE",
-      "TRANSFORMERS_CACHE",
-      "PYTORCH_TRANSFORMERS_CACHE",
-      "PYTORCH_PRETRAINED_BERT_CACHE"
-    ];
-    frameName2 = (i) => `f_${String(i).padStart(5, "0")}.png`;
-    JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
-    STALE_FRAMES_MS = 60 * 6e4;
-  }
-});
-
 // src/segment/manifest.ts
 function lock(key, platform, backend, pythonPlatform, localVersion, packages, downloadBytes, diskBytes, deepest) {
   const suffix = localVersion ? `+${localVersion}` : "";
@@ -94650,6 +94386,2202 @@ var init_manifest2 = __esm({
   }
 });
 
+// src/segment/paths.ts
+function segRoot(settings, dataDir = defaultDataDir()) {
+  return settings?.root ? settings.root : path63.join(dataDir, "seg");
+}
+function managedPython(root, platform = process.platform) {
+  const p = pathFor(platform);
+  return platform === "win32" ? p.join(root, "venv", "Scripts", "python.exe") : p.join(root, "venv", "bin", "python");
+}
+function locateHelper(startDir) {
+  return locateToolScript(HELPER_SCRIPT, startDir);
+}
+function helperDirs(root, platform = process.platform, hfHome) {
+  const p = pathFor(platform);
+  const hf = hfHome ?? p.join(root, "hf");
+  return { hfHome: hf, hubCache: p.join(hf, "hub"), torchHome: p.join(root, "torch"), cudaCache: p.join(root, "cuda") };
+}
+function helperEnv(root, o = {}) {
+  const dirs = helperDirs(root, o.platform, o.hfHome);
+  const env = {
+    HF_HOME: dirs.hfHome,
+    HF_HUB_CACHE: dirs.hubCache,
+    TORCH_HOME: dirs.torchHome,
+    CUDA_CACHE_PATH: dirs.cudaCache,
+    // -I ignores PYTHON* variables; the helper sets UTF-8 and line buffering itself. Kept for a Python run without -I.
+    PYTHONUNBUFFERED: "1",
+    PYTHONIOENCODING: "utf-8",
+    PYTHONNOUSERSITE: "1",
+    HF_HUB_DISABLE_TELEMETRY: "1",
+    HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
+    PYTORCH_ENABLE_MPS_FALLBACK: "1"
+  };
+  if (!o.online) env.HF_HUB_OFFLINE = "1";
+  return env;
+}
+function helperSpawnEnv(base, root, extra2 = {}, platform = process.platform) {
+  const own2 = helperEnv(root, { platform });
+  const drop = new Set([...HELPER_ENV_DROP, ...Object.keys(own2)].map((k) => platform === "win32" ? k.toUpperCase() : k));
+  const env = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (!drop.has(platform === "win32" ? k.toUpperCase() : k)) env[k] = v;
+  }
+  return { ...env, ...own2, ...extra2 };
+}
+function resolveRuntime(o = {}) {
+  const exists2 = o.exists ?? ((p) => fs68.existsSync(p));
+  const root = segRoot(o.settings, o.dataDir);
+  const helper = o.helper !== void 0 ? o.helper : locateHelper();
+  const missing = [];
+  let python = null;
+  let source = "managed";
+  const setPy = o.settings?.python ?? null;
+  if (setPy) {
+    if (exists2(setPy)) {
+      python = setPy;
+      source = "setting";
+    } else missing.push(`the Python in the segment.python setting (${setPy}) does not exist`);
+  } else {
+    const managed = managedPython(root, o.platform);
+    if (exists2(managed)) python = managed;
+    else missing.push(`no segment.python setting and no managed Python at ${managed}`);
+  }
+  if (!helper || !exists2(helper)) missing.push(`the helper panel/tools/${HELPER_SCRIPT.split(path63.sep).join("/")} is not in this install`);
+  if (python && helper && missing.length === 0) return { ok: true, runtime: { python, helper, root, source } };
+  const where = o.settingsPath ? ` in ${o.settingsPath}` : " in the server's settings.json";
+  const unreadable3 = o.settingsError ? `The settings file${o.settingsPath ? ` ${o.settingsPath}` : ""} could not be read (${o.settingsError}), so the segment settings from before that edit apply: fix the file (a Windows path needs / or \\\\ in JSON). ` : "";
+  return {
+    ok: false,
+    error: "segment_runtime_missing",
+    missing,
+    root,
+    message: `${unreadable3}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), with the weights in ${path63.join(root, "hf")} (or a segment.root whose hf/ holds them).`
+  };
+}
+function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs68.rmSync(dir, { recursive: true, force: true })) {
+  const dir = jobsDir(root);
+  const swept = [];
+  let names = [];
+  try {
+    names = fs68.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
+  } catch {
+    return swept;
+  }
+  for (const name of names) {
+    const frames = path63.join(dir, name, "frames");
+    try {
+      const st = fs68.lstatSync(frames);
+      if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
+      remove(frames);
+      swept.push(name);
+    } catch {
+    }
+  }
+  return swept;
+}
+function pruneJobs(root, keep, except = [], staleMs = STALE_FRAMES_MS, now = Date.now()) {
+  const dir = jobsDir(root);
+  const removed = [];
+  try {
+    const entries2 = fs68.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name)).map((e) => ({ name: e.name, t: fs68.statSync(path63.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const old of entries2.slice(keep)) {
+      if (instanceId() === null && now - newestChange(path63.join(dir, old.name), old.t) < staleMs) continue;
+      fs68.rmSync(path63.join(dir, old.name), { recursive: true, force: true });
+      removed.push(old.name);
+    }
+  } catch {
+  }
+  sweepJobFrames(root, except, staleMs, now);
+  return removed;
+}
+function newestChange(folder, own2) {
+  let newest = own2;
+  const look = (p) => {
+    try {
+      newest = Math.max(newest, fs68.lstatSync(p).mtimeMs);
+    } catch {
+    }
+  };
+  for (const dir of [folder, path63.join(folder, "frames")]) {
+    look(dir);
+    try {
+      for (const n of fs68.readdirSync(dir)) look(path63.join(dir, n));
+    } catch {
+    }
+  }
+  return newest;
+}
+var fs68, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
+var init_paths2 = __esm({
+  "src/segment/paths.ts"() {
+    "use strict";
+    fs68 = __toESM(require("node:fs"), 1);
+    path63 = __toESM(require("node:path"), 1);
+    init_quarantine();
+    init_instance();
+    init_dialogs();
+    HELPER_SCRIPT = path63.join("segment", "chroma_segment.py");
+    HELPER_DEPS = "torch, transformers>=5.25,<6, numpy and pillow";
+    pathFor = (platform) => platform === "win32" ? path63.win32 : path63.posix;
+    jobsDir = (root, env = process.env) => {
+      const id = instanceId(env);
+      return id ? path63.join(root, "jobs", `inst-${id}`) : path63.join(root, "jobs");
+    };
+    jobDir = (root, jobId, env = process.env) => path63.join(jobsDir(root, env), jobId);
+    logsDir = (root) => path63.join(root, "logs");
+    workerLogPath = (root, env = process.env) => {
+      const id = instanceId(env);
+      return path63.join(logsDir(root), id ? `worker-${id}.log` : "worker.log");
+    };
+    HELPER_ENV_DROP = [
+      "HUGGINGFACE_HUB_CACHE",
+      "HF_ASSETS_CACHE",
+      "HF_XET_CACHE",
+      "TRANSFORMERS_CACHE",
+      "PYTORCH_TRANSFORMERS_CACHE",
+      "PYTORCH_PRETRAINED_BERT_CACHE"
+    ];
+    frameName2 = (i) => `f_${String(i).padStart(5, "0")}.png`;
+    JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
+    STALE_FRAMES_MS = 60 * 6e4;
+  }
+});
+
+// src/segment/install.ts
+function defaultDeps() {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    env: process.env,
+    spawn: childProcess4.spawn,
+    spawnSync: childProcess4.spawnSync,
+    download: (req) => httpsDownload(req),
+    fs: nodeFs,
+    kill: (pid, signal) => process.kill(pid, signal),
+    now: () => Date.now(),
+    homedir: () => os6.homedir(),
+    checkModel: (hfHome, name, hash2) => checkModel(hfHome, name, nodeFs, process.platform, hash2)
+  };
+}
+function withDeps(partial2) {
+  const d = { ...defaultDeps(), ...partial2 ?? {} };
+  if (!partial2?.checkModel) d.checkModel = (hfHome, name, hash2) => checkModel(hfHome, name, d.fs, d.platform, hash2);
+  if (partial2?.spawn && !partial2.spawnSync) d.spawnSync = void 0;
+  return d;
+}
+function rootLayout(root, platform, overrides = {}) {
+  const p = platform === "win32" ? path64.win32 : path64.posix;
+  const venv = p.join(root, "venv");
+  const helper = helperDirs(root, platform, overrides.hfHome);
+  return {
+    root,
+    uvDir: p.join(root, "uv"),
+    uvExe: p.join(root, "uv", platform === "win32" ? "uv.exe" : "uv"),
+    pyDir: p.join(root, "py"),
+    venv,
+    venvPython: managedPython(root, platform),
+    sitePackages: platform === "win32" ? p.join(venv, "Lib", "site-packages") : p.join(venv, "lib", "python3.12", "site-packages"),
+    cacheDir: overrides.cacheDir ?? p.join(root, "cache"),
+    hfHome: helper.hfHome,
+    torchHome: helper.torchHome,
+    cudaCache: helper.cudaCache,
+    tmp: p.join(root, "tmp"),
+    binDir: p.join(root, "bin"),
+    logs: p.join(root, "logs"),
+    log: p.join(root, "logs", "install.log"),
+    state: p.join(root, "state.json"),
+    marker: p.join(root, ".chroma-seg")
+  };
+}
+function pathApi(platform) {
+  return platform === "win32" ? path64.win32 : path64.posix;
+}
+function isInside3(child, parent, platform) {
+  const p = pathApi(platform);
+  const rel = p.relative(p.resolve(parent), p.resolve(child));
+  return rel !== "" && !rel.startsWith("..") && !p.isAbsolute(rel);
+}
+function envGet(env, name, platform) {
+  if (env[name] !== void 0) return env[name];
+  if (platform !== "win32") return void 0;
+  const lower2 = name.toLowerCase();
+  for (const k of Object.keys(env)) if (k.toLowerCase() === lower2) return env[k];
+  return void 0;
+}
+function systemRoot(deps) {
+  return envGet(deps.env, "SystemRoot", deps.platform) || envGet(deps.env, "windir", deps.platform) || "C:\\Windows";
+}
+function firstExisting(deps, candidates) {
+  for (const c of candidates) {
+    try {
+      if (deps.fs.existsSync(c)) return c;
+    } catch {
+    }
+  }
+  return null;
+}
+function systemTool(deps, name) {
+  if (deps.platform === "win32") {
+    const sys32 = path64.win32.join(systemRoot(deps), "System32");
+    if (name === "tar") return firstExisting(deps, [path64.win32.join(sys32, "tar.exe")]);
+    if (name === "taskkill") return firstExisting(deps, [path64.win32.join(sys32, "taskkill.exe")]);
+    if (name === "reg") return firstExisting(deps, [path64.win32.join(sys32, "reg.exe")]);
+    if (name === "powershell") return firstExisting(deps, [path64.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")]);
+    return null;
+  }
+  if (name === "tar") return firstExisting(deps, ["/usr/bin/tar", "/bin/tar"]);
+  if (name === "df") return firstExisting(deps, ["/bin/df", "/usr/bin/df"]);
+  return null;
+}
+function nvidiaSmiCandidates(deps) {
+  if (deps.platform === "win32") {
+    const programFiles = envGet(deps.env, "ProgramW6432", deps.platform) || envGet(deps.env, "ProgramFiles", deps.platform) || "C:\\Program Files";
+    return [
+      path64.win32.join(systemRoot(deps), "System32", "nvidia-smi.exe"),
+      path64.win32.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
+    ];
+  }
+  if (deps.platform === "linux") return ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"];
+  return [];
+}
+function iso(ms) {
+  return new Date(ms).toISOString();
+}
+function gb2(bytes) {
+  return `${(bytes / 1e9).toFixed(1)} GB`;
+}
+async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
+  const pid = child.pid;
+  if (pid === void 0) return;
+  if (deps.platform === "win32") {
+    const taskkill = systemTool(deps, "taskkill");
+    if (taskkill) {
+      await new Promise((resolve15) => {
+        let done = false;
+        const finish2 = () => {
+          if (!done) {
+            done = true;
+            resolve15();
+          }
+        };
+        try {
+          const k = deps.spawn(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
+          k.on("error", finish2);
+          k.on("exit", finish2);
+          setTimeout(finish2, Math.max(graceMs, 1e3) * 3);
+        } catch {
+          finish2();
+        }
+      });
+      return;
+    }
+    try {
+      child.kill();
+    } catch {
+    }
+    return;
+  }
+  try {
+    deps.kill(-pid, "SIGTERM");
+  } catch {
+    return;
+  }
+  await new Promise((resolve15) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve15();
+    const t = setTimeout(() => {
+      try {
+        deps.kill(-pid, "SIGKILL");
+      } catch {
+      }
+      resolve15();
+    }, graceMs);
+    child.once("exit", () => {
+      clearTimeout(t);
+      resolve15();
+    });
+  });
+}
+function killTreeSync(pid, deps) {
+  if (deps.platform === "win32") {
+    const taskkill = systemTool(deps, "taskkill");
+    if (!taskkill || !deps.spawnSync) return;
+    try {
+      deps.spawnSync(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore", timeout: 1e4 });
+    } catch {
+    }
+    return;
+  }
+  try {
+    deps.kill(-pid, "SIGKILL");
+  } catch {
+  }
+}
+function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
+  const keep = opts.keepLines ?? 200;
+  return new Promise((resolve15, reject) => {
+    if (opts.cancel?.cancelled) {
+      resolve15({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
+      return;
+    }
+    let child;
+    try {
+      child = deps.spawn(file2, args, {
+        cwd: opts.cwd,
+        env: opts.env,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        // POSIX: its own process group, so a cancel reaches everything it starts.
+        detached: deps.platform !== "win32"
+      });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    const tracked = opts.cancel?.children;
+    tracked?.add(child);
+    const out = { stdout: [], stderr: [] };
+    const partial2 = { stdout: "", stderr: "" };
+    let timedOut = false;
+    let cancelled = false;
+    let settled = false;
+    let exited = null;
+    const pushLine = (stream, line) => {
+      const list3 = out[stream];
+      list3.push(line);
+      if (list3.length > keep) list3.shift();
+      try {
+        opts.onLine?.(line, stream);
+      } catch {
+      }
+    };
+    const decoders = { stdout: new import_node_string_decoder.StringDecoder("utf8"), stderr: new import_node_string_decoder.StringDecoder("utf8") };
+    const onData = (stream) => (chunk2) => {
+      const text = partial2[stream] + (Buffer.isBuffer(chunk2) ? decoders[stream].write(chunk2) : chunk2);
+      const lines = text.split(/\r\n|\n|\r/);
+      partial2[stream] = lines.pop() ?? "";
+      for (const l of lines) if (l.length > 0) pushLine(stream, l);
+    };
+    child.stdout?.on("data", onData("stdout"));
+    child.stderr?.on("data", onData("stderr"));
+    const finish2 = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unCancel();
+      tracked?.delete(child);
+      for (const s of ["stdout", "stderr"]) {
+        if (partial2[s].length > 0) pushLine(s, partial2[s]);
+        partial2[s] = "";
+      }
+      resolve15({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
+    };
+    const killAndSettle = () => {
+      void killTree(child, deps, graceMs);
+      setTimeout(finish2, graceMs * 4);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killAndSettle();
+    }, opts.timeoutMs);
+    const unCancel = opts.cancel ? opts.cancel.onCancel(() => {
+      cancelled = true;
+      killAndSettle();
+    }) : () => void 0;
+    child.on("error", (e) => {
+      tracked?.delete(child);
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unCancel();
+      reject(e);
+    });
+    child.on("exit", (code, signal) => {
+      exited = { code, signal };
+      tracked?.delete(child);
+      setTimeout(finish2, graceMs);
+    });
+    child.on("close", (code, signal) => {
+      if (!exited) exited = { code, signal };
+      finish2();
+    });
+  });
+}
+function httpsDownload(req, deps = {}) {
+  const request3 = deps.request ?? https2.request;
+  const fsx = deps.fs ?? nodeFs;
+  const t = {
+    connectMs: req.timeouts?.connectMs ?? DEFAULT_TIMEOUTS.downloadConnectMs,
+    idleMs: req.timeouts?.idleMs ?? DEFAULT_TIMEOUTS.downloadIdleMs,
+    totalMs: req.timeouts?.totalMs ?? DEFAULT_TIMEOUTS.downloadTotalMs
+  };
+  const part2 = `${req.dest}.part`;
+  const expected = req.sha256.toLowerCase();
+  return new Promise((resolve15, reject) => {
+    let settled = false;
+    let current = null;
+    let sink = null;
+    const totalTimer = setTimeout(() => fail7(new InstallError("timeout", `Download of ${req.url} took longer than ${Math.round(t.totalMs / 1e3)} s`)), t.totalMs);
+    const unCancel = req.cancel ? req.cancel.onCancel(() => fail7(new InstallError("cancelled", "Cancelled during the download"))) : () => void 0;
+    const cleanup = async () => {
+      clearTimeout(totalTimer);
+      unCancel();
+      if (sink) {
+        const s = sink;
+        sink = null;
+        await new Promise((r) => {
+          if (s.destroyed || s.writableFinished) return r();
+          s.once("close", () => r());
+          s.destroy();
+        });
+      }
+      try {
+        await fsx.unlink(part2);
+      } catch {
+      }
+    };
+    function fail7(e) {
+      if (settled) return;
+      settled = true;
+      try {
+        current?.destroy(e);
+      } catch {
+      }
+      void cleanup().then(() => reject(e));
+    }
+    const get2 = (url3, redirects) => {
+      let parsed;
+      try {
+        parsed = new URL(url3);
+      } catch {
+        fail7(new InstallError("download_failed", `Not a URL: ${url3}`));
+        return;
+      }
+      if (parsed.protocol !== "https:") {
+        fail7(new InstallError("download_failed", `Refused a download over ${parsed.protocol.replace(":", "")}: ${url3} (https only)`));
+        return;
+      }
+      let connectTimer = null;
+      let idleTimer = null;
+      const clearTimers = () => {
+        if (connectTimer) clearTimeout(connectTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        connectTimer = idleTimer = null;
+      };
+      const armIdle = (r5) => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => r5.destroy(new InstallError("timeout", `No data from ${parsed.host} for ${Math.round(t.idleMs / 1e3)} s`)), t.idleMs);
+      };
+      const r = request3(parsed.toString(), { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
+        clearTimers();
+        const status = res.statusCode ?? 0;
+        if (REDIRECTS.has(status)) {
+          res.resume();
+          const loc = res.headers.location;
+          if (!loc) return fail7(new InstallError("download_failed", `HTTP ${status} without a Location from ${parsed.host}`));
+          if (redirects >= MAX_REDIRECTS) return fail7(new InstallError("download_failed", `More than ${MAX_REDIRECTS} redirects from ${req.url}`));
+          return get2(new URL(loc, parsed).toString(), redirects + 1);
+        }
+        if (status !== 200) {
+          res.resume();
+          return fail7(new InstallError("download_failed", `HTTP ${status} from ${parsed.host} for ${req.url}`));
+        }
+        const announced = Number(res.headers["content-length"]);
+        const total2 = Number.isFinite(announced) && announced > 0 ? announced : null;
+        if (req.bytes !== void 0 && total2 !== null && total2 !== req.bytes) {
+          res.resume();
+          return fail7(new InstallError("size_mismatch", `${req.url} is ${total2} bytes, the manifest says ${req.bytes}`));
+        }
+        const hash2 = crypto21.createHash("sha256");
+        let done = 0;
+        let lastReport = 0;
+        sink = fsx.createWriteStream(part2);
+        sink.on("error", (e) => fail7(new InstallError("download_failed", `Cannot write ${part2}: ${e.message}`)));
+        armIdle(r);
+        res.on("data", (chunk2) => {
+          if (settled) return;
+          armIdle(r);
+          hash2.update(chunk2);
+          done += chunk2.length;
+          if (sink && !sink.write(chunk2)) {
+            res.pause();
+            sink.once("drain", () => res.resume());
+          }
+          const now = Date.now();
+          if (req.onProgress && now - lastReport >= 250) {
+            lastReport = now;
+            req.onProgress(done, total2 ?? req.bytes ?? null);
+          }
+        });
+        res.on("error", (e) => fail7(new InstallError("download_failed", `Download of ${req.url} broke off: ${e.message}`)));
+        res.on("end", () => {
+          clearTimers();
+          if (settled) return;
+          const s = sink;
+          if (!s) return;
+          s.end(() => {
+            if (settled) return;
+            const got = hash2.digest("hex");
+            if (total2 !== null && done !== total2) return fail7(new InstallError("download_failed", `${req.url} ended after ${done} of ${total2} bytes`));
+            if (got !== expected) return fail7(new InstallError("sha_mismatch", `sha256 of ${req.url} is ${got}, the manifest says ${expected}: the file was deleted`));
+            sink = null;
+            fsx.rename(part2, req.dest).then(
+              () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(totalTimer);
+                unCancel();
+                req.onProgress?.(done, done);
+                resolve15({ bytes: done, sha256: got, url: url3 });
+              },
+              (e) => fail7(new InstallError("download_failed", `Cannot rename ${part2}: ${e.message}`))
+            );
+          });
+        });
+      });
+      current = r;
+      connectTimer = setTimeout(() => r.destroy(new InstallError("timeout", `No answer from ${parsed.host} in ${Math.round(t.connectMs / 1e3)} s`)), t.connectMs);
+      r.on("error", (e) => {
+        clearTimers();
+        fail7(e instanceof InstallError ? e : new InstallError("download_failed", `Download of ${url3} failed: ${e.message}`));
+      });
+      r.end();
+    };
+    get2(req.url, 0);
+  });
+}
+function parseNvidiaSmi(text, withComputeCap = true) {
+  const out = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = line.split(",").map((s) => s.trim());
+    const tail = withComputeCap ? 3 : 2;
+    if (parts.length < tail + 1) continue;
+    const fields = parts.slice(-tail);
+    const name = parts.slice(0, parts.length - tail).join(", ");
+    const mem = Number(fields[0]);
+    const cc = withComputeCap && /^\d+\.\d+$/.test(fields[1]) ? fields[1] : null;
+    const driver = fields[tail - 1];
+    out.push({ name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null });
+  }
+  return out;
+}
+async function probeGpus(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
+  const smi = firstExisting(deps, nvidiaSmiCandidates(deps));
+  if (!smi) return { nvidia_smi: null, gpus: [] };
+  const env = baseEnv(deps, null);
+  try {
+    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    if (r.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r.stdout.join("\n")) };
+    const r219 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    if (r219.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r219.stdout.join("\n"), false) };
+    return { nvidia_smi: smi, gpus: [], error: (r219.stderr.concat(r219.stdout).join(" ") || `exit ${r219.code}`).slice(0, 300) };
+  } catch (e) {
+    return { nvidia_smi: smi, gpus: [], error: e instanceof Error ? e.message : String(e) };
+  }
+}
+function parseDfAvailableBytes2(text) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /\s(\d+)\s+(\d+)\s+(\d+)\s+\d+%/.exec(lines[i]);
+    if (m) return parseInt(m[3], 10) * 1024;
+  }
+  return null;
+}
+async function freeBytes(dir, deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
+  try {
+    if (deps.platform === "win32") {
+      const m = /^([A-Za-z]):[\\/]/.exec(dir);
+      const ps = systemTool(deps, "powershell");
+      if (!m || !ps) return null;
+      const r5 = await runProgram(deps, ps, ["-NoProfile", "-NonInteractive", "-Command", `(Get-PSDrive -Name ${m[1].toUpperCase()}).Free`], { env: baseEnv(deps, null), timeoutMs });
+      const text = r5.stdout.join("").trim();
+      return r5.code === 0 && /^\d+$/.test(text) ? Number(text) : null;
+    }
+    const df = systemTool(deps, "df");
+    if (!df) return null;
+    let probe = dir;
+    while (probe && !deps.fs.existsSync(probe) && path64.posix.dirname(probe) !== probe) probe = path64.posix.dirname(probe);
+    const r = await runProgram(deps, df, ["-Pk", probe], { env: baseEnv(deps, null), timeoutMs });
+    return r.code === 0 ? parseDfAvailableBytes2(r.stdout.join("\n")) : null;
+  } catch {
+    return null;
+  }
+}
+async function longPathsEnabled(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
+  if (deps.platform !== "win32") return true;
+  const reg = systemTool(deps, "reg");
+  if (!reg) return null;
+  try {
+    const r = await runProgram(deps, reg, ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "/v", "LongPathsEnabled"], { env: baseEnv(deps, null), timeoutMs });
+    const m = /LongPathsEnabled\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(r.stdout.join("\n"));
+    if (m) return parseInt(m[1], 16) === 1;
+    return r.code === 1 ? false : null;
+  } catch {
+    return null;
+  }
+}
+function longPathNeed(layout, lockSpec) {
+  const venvDepth = layout.sitePackages.length + 1;
+  const cacheDepth = layout.cacheDir.length + UV_CACHE_ARCHIVE_PREFIX_CHARS;
+  const deepest = Math.max(venvDepth, cacheDepth) + lockSpec.deepest_path_chars;
+  return { deepest, needed: deepest > WIN_MAX_PATH_CHARS };
+}
+function driverMajor(driver) {
+  if (!driver) return null;
+  const m = /^(\d+)/.exec(driver);
+  return m ? Number(m[1]) : null;
+}
+function compareDriver(a, b) {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+function chooseBuild(input2) {
+  const reason = unsupportedReason(input2.platform, input2.arch);
+  const key = platformKey(input2.platform, input2.arch);
+  if (reason || !key) return { supported: false, reason: reason ?? "unsupported platform", platform_key: null, device: "cpu", backend: "cpu", lock: null, gpu: null, notes: [] };
+  if (key === "mac-arm64") return { supported: true, platform_key: key, device: "mps", backend: "mps", lock: lockFor(key, "mps"), gpu: null, notes: [] };
+  const notes = [];
+  const cpu = (note, gpu2) => {
+    notes.push(note);
+    return { supported: true, platform_key: key, device: "cpu", backend: "cpu", lock: lockFor(key, "cpu"), gpu: gpu2, notes };
+  };
+  const ranked = input2.gpus.slice().sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
+  const gpu = ranked[0] ?? null;
+  if (input2.device === "cpu") return cpu("CPU build as asked (no CUDA download); segmentation runs on the processor, slower.", gpu);
+  if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, about 9 s a frame with large.", null);
+  const major = driverMajor(gpu.driver);
+  if (major === null || major < CUDA12_MIN_DRIVER_MAJOR) {
+    return cpu(
+      `NVIDIA driver ${gpu.driver ?? "unknown"} on ${gpu.name} is older than ${CUDA12_MIN_DRIVER_MAJOR}, which PyTorch's CUDA 12 builds need: the CPU build. Update the NVIDIA driver and install again to use the GPU.`,
+      gpu
+    );
+  }
+  const cc = gpu.compute_capability === null ? null : Number(gpu.compute_capability);
+  let backend;
+  if (cc === null) {
+    backend = "cu126";
+    notes.push(`nvidia-smi does not report ${gpu.name}'s compute capability: the CUDA 12.6 build, which has the widest range of GPUs.`);
+  } else if (cc >= CUDA_BUILDS.cu128.min_compute_capability) {
+    backend = "cu128";
+    if (cc > CUDA_BUILDS.cu128.max_compute_capability) notes.push(`${gpu.name} (compute capability ${gpu.compute_capability}) is newer than the build's kernels: the self-test will tell whether it runs.`);
+  } else if (cc >= CUDA_BUILDS.cu126.min_compute_capability) {
+    backend = "cu126";
+    notes.push(
+      `${gpu.name} has compute capability ${gpu.compute_capability}; PyTorch's CUDA 12.8 build starts at 7.5, so this installs the CUDA 12.6 build of the same torch 2.11.0, which still has kernels for it.`
+    );
+  } else {
+    return cpu(`${gpu.name} has compute capability ${gpu.compute_capability}, older than any PyTorch CUDA build supports (5.0): the CPU build.`, gpu);
+  }
+  const ga = CUDA_BUILDS[backend].toolkit_driver[input2.platform === "win32" ? "win32" : "linux"];
+  if (gpu.driver && compareDriver(gpu.driver, ga) < 0) {
+    notes.push(`Driver ${gpu.driver} is older than ${ga}, the one CUDA ${backend === "cu128" ? "12.8" : "12.6"} shipped with; it runs through CUDA's minor-version compatibility. If the self-test fails, update the NVIDIA driver.`);
+  }
+  if (ranked.length > 1) notes.push(`${ranked.length} NVIDIA GPUs; chose for ${gpu.name}.`);
+  return { supported: true, platform_key: key, device: "cuda", backend, lock: lockFor(key, backend), gpu, notes };
+}
+async function readState2(file2, fsx = nodeFs) {
+  try {
+    const j = JSON.parse((await fsx.readFile(file2)).toString("utf8"));
+    return j && j.schema === 1 ? j : null;
+  } catch {
+    return null;
+  }
+}
+async function writeState(file2, state, fsx) {
+  const tmp = `${file2}.tmp`;
+  await fsx.writeFile(tmp, JSON.stringify(state, null, 1));
+  await renameRetry(fsx, tmp, file2, 8, 50);
+}
+function baseEnv(deps, layout) {
+  const env = {};
+  const names = deps.platform === "win32" ? PASS_WIN.concat(PASS_NET) : PASS_POSIX.concat(PASS_NET);
+  for (const n of names) {
+    const v = envGet(deps.env, n, deps.platform);
+    if (v !== void 0 && v !== "") env[n] = v;
+  }
+  if (deps.platform === "win32") {
+    const sr = systemRoot(deps);
+    env.SystemRoot = sr;
+    env.PATH = [path64.win32.join(sr, "System32"), sr, path64.win32.join(sr, "System32", "Wbem")].join(";");
+  } else {
+    env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+  }
+  env.NO_COLOR = "1";
+  if (layout) {
+    const p = pathApi(deps.platform);
+    if (deps.platform === "win32") {
+      env.TEMP = layout.tmp;
+      env.TMP = layout.tmp;
+    } else {
+      env.TMPDIR = layout.tmp;
+      env.HOME = p.join(layout.tmp, "home");
+      env.XDG_CACHE_HOME = p.join(layout.tmp, "xdg", "cache");
+      env.XDG_DATA_HOME = p.join(layout.tmp, "xdg", "data");
+      env.XDG_CONFIG_HOME = p.join(layout.tmp, "xdg", "config");
+      env.XDG_STATE_HOME = p.join(layout.tmp, "xdg", "state");
+      env.XDG_BIN_HOME = layout.binDir;
+    }
+  }
+  return env;
+}
+function uvEnv(deps, layout) {
+  const p = pathApi(deps.platform);
+  const env = baseEnv(deps, layout);
+  env.UV_CACHE_DIR = layout.cacheDir;
+  env.UV_PYTHON_INSTALL_DIR = layout.pyDir;
+  env.UV_PYTHON_BIN_DIR = layout.binDir;
+  env.UV_TOOL_DIR = p.join(layout.tmp, "uv-tools");
+  env.UV_TOOL_BIN_DIR = layout.binDir;
+  env.UV_CREDENTIALS_DIR = p.join(layout.tmp, "uv-credentials");
+  env.UV_NO_CONFIG = "1";
+  env.UV_PYTHON_PREFERENCE = "only-managed";
+  env.UV_PYTHON_DOWNLOADS = "manual";
+  env.UV_NO_MODIFY_PATH = "1";
+  env.UV_PYTHON_INSTALL_BIN = "0";
+  env.UV_PYTHON_INSTALL_REGISTRY = "0";
+  env.UV_NO_ENV_FILE = "1";
+  if (deps.platform !== "darwin") env.UV_LINK_MODE = "hardlink";
+  return env;
+}
+function helperRunEnv(deps, layout, online, login = false) {
+  const env = { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+  if (online && login) env.HF_TOKEN_PATH = hfTokenPath(deps);
+  return env;
+}
+function hfTokenPath(deps) {
+  const p = pathApi(deps.platform);
+  const own2 = envGet(deps.env, "HF_TOKEN_PATH", deps.platform);
+  if (own2) return own2;
+  const home = envGet(deps.env, "HF_HOME", deps.platform);
+  return p.join(home || p.join(deps.homedir(), ".cache", "huggingface"), "token");
+}
+async function realHfAccess(deps, layout, helperScript) {
+  if (!helperScript || !deps.fs.existsSync(helperScript) || !deps.fs.existsSync(layout.venvPython)) return { checked: false, logged_in: null, access: null, note: "The runtime is not installed yet, so the Hugging Face login is checked just before SAM 3 is downloaded." };
+  try {
+    const r = await runProgram(deps, layout.venvPython, ["-I", "-u", helperScript, "hf_access"], { env: helperRunEnv(deps, layout, true, true), timeoutMs: 3e4 });
+    const j = lastJson(r.stdout);
+    if (!j || j.ok !== true) return { checked: false, logged_in: null, access: null, note: "The Hugging Face check did not answer." };
+    const b = (v) => typeof v === "boolean" ? v : null;
+    return { checked: true, logged_in: b(j.logged_in), access: b(j.access), ...typeof j.error === "string" ? { note: String(j.message ?? j.error).slice(0, 200) } : {} };
+  } catch (e) {
+    return { checked: false, logged_in: null, access: null, note: `The Hugging Face check failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+  }
+}
+async function sam3Refusal(deps, layout, helperScript, notes) {
+  const hf = await (deps.hfAccess ?? realHfAccess)(deps, layout, helperScript);
+  if (hf.note) notes.push(hf.note);
+  if (hf.checked && hf.logged_in === false) return { code: "hf_login_missing", message: HF_LOGIN_MESSAGE };
+  if (hf.checked && hf.access === false) return { code: "hf_access_missing", message: HF_ACCESS_MESSAGE };
+  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
+  if (!revision) return { code: "sam3_revision_unset", message: SAM3_REVISION_MESSAGE };
+  return null;
+}
+function sam3Pin(deps) {
+  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
+  if (deps.sam3Files !== void 0) return { revision, files: deps.sam3Files };
+  return { revision, files: revision !== null && revision === SAM3_REVISION ? SAM3_FILES : null };
+}
+async function checkSam3(hfHome, fsx, platform, revision, files = null, hash2 = false, repo = SAM3_REPO) {
+  const p = pathApi(platform);
+  const root = p.join(hfHome, "hub", `models--${repo.replace("/", "--")}`, "snapshots");
+  if (revision && files) {
+    const r = await checkFiles(p.join(root, revision), files, fsx, platform, hash2);
+    let bytes = 0;
+    for (const f of files) {
+      try {
+        bytes += (await fsx.stat(p.join(root, revision, f.path))).size;
+      } catch {
+      }
+    }
+    const present2 = files.some((f) => !r.problems.includes(`${f.path} missing`));
+    return { present: present2, ok: r.ok, revision, bytes, problems: r.problems };
+  }
+  let revs = [];
+  if (revision) revs = [revision];
+  else {
+    try {
+      revs = await fsx.readdir(root);
+    } catch {
+      revs = [];
+    }
+  }
+  let best = { present: false, ok: false, revision, bytes: 0, problems: ["config.json missing"] };
+  for (const r of revs) {
+    const dir = p.join(root, r);
+    const problems = [];
+    let bytes = 0;
+    let present2 = false;
+    const size = async (f) => {
+      try {
+        return (await fsx.stat(p.join(dir, f))).size;
+      } catch {
+        return null;
+      }
+    };
+    for (const f of ["config.json", "model.safetensors"]) {
+      const sz = await size(f);
+      if (sz === null || sz === 0) problems.push(`${f} missing`);
+      else {
+        present2 = true;
+        bytes += sz;
+      }
+    }
+    for (const group of SAM3_ONE_OF) {
+      let any2 = false;
+      for (const f of group) if (await size(f) !== null) any2 = true;
+      if (!any2) problems.push(`one of ${group.join(", ")} missing`);
+    }
+    const c = { present: present2, ok: present2 && problems.length === 0, revision: r, bytes, problems };
+    if (c.ok) return c;
+    if (!best.present || c.present) best = c;
+  }
+  return best;
+}
+function sam3Mirror(deps) {
+  return deps.sam3Mirror ?? { repo: SAM3_MIRROR_REPO, revision: SAM3_MIRROR_REVISION };
+}
+async function findSam3(hfHome, deps, hash2 = false) {
+  const pin = sam3Pin(deps);
+  const mirror = sam3Mirror(deps);
+  const sources = [
+    { source: "mirror", repo: mirror.repo, revision: mirror.revision },
+    { source: "meta", repo: SAM3_REPO, revision: pin.revision }
+  ];
+  let partial2 = null;
+  let last = null;
+  for (const s of sources) {
+    last = await checkSam3(hfHome, deps.fs, deps.platform, s.revision, pin.files, hash2, s.repo);
+    if (last.ok) return { ...last, source: s.source, repo: s.repo };
+    if (last.present && !partial2) partial2 = { ...last, source: s.source, repo: s.repo };
+  }
+  return partial2 ?? { ...last, source: null, repo: null };
+}
+function snapshotDir(hfHome, spec, platform) {
+  const p = pathApi(platform);
+  return p.join(hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "snapshots", spec.revision);
+}
+async function hashFile(file2, fsx, kind, size) {
+  const h = crypto21.createHash(kind === "sha256" ? "sha256" : "sha1");
+  if (kind === "git") h.update(`blob ${size}\0`);
+  await new Promise((resolve15, reject) => {
+    const s = fsx.createReadStream(file2, { highWaterMark: 4 << 20 });
+    s.on("data", (c) => h.update(c));
+    s.on("error", reject);
+    s.on("end", () => resolve15());
+  });
+  return h.digest("hex");
+}
+async function checkModel(hfHome, name, fsx, platform, hash2) {
+  const spec = MODELS[name];
+  const r = await checkFiles(snapshotDir(hfHome, spec, platform), spec.files, fsx, platform, hash2);
+  return { model: name, ...r };
+}
+async function checkFiles(dir, files, fsx, platform, hash2) {
+  const problems = [];
+  let present2 = true;
+  for (const f of files) {
+    const file2 = pathApi(platform).join(dir, f.path);
+    let size;
+    try {
+      size = (await fsx.stat(file2)).size;
+    } catch {
+      present2 = false;
+      problems.push(`${f.path} missing`);
+      continue;
+    }
+    if (size !== f.bytes) {
+      problems.push(`${f.path} is ${size} bytes, expected ${f.bytes}`);
+      continue;
+    }
+    if (hash2) {
+      if (f.sha256) {
+        const got = await hashFile(file2, fsx, "sha256", size);
+        if (got !== f.sha256) problems.push(`${f.path} sha256 ${got}, expected ${f.sha256}`);
+      } else if (f.git_oid) {
+        const got = await hashFile(file2, fsx, "git", size);
+        if (got !== f.git_oid) problems.push(`${f.path} git blob ${got}, expected ${f.git_oid}`);
+      }
+    }
+  }
+  return { present: present2, ok: present2 && problems.length === 0, problems };
+}
+async function pinMainRef(layout, spec, deps) {
+  const p = pathApi(deps.platform);
+  const refs = p.join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "refs");
+  const main = p.join(refs, "main");
+  let current = null;
+  try {
+    current = (await deps.fs.readFile(main)).toString("utf8").trim();
+  } catch {
+    current = null;
+  }
+  if (current === spec.revision) return;
+  if (current !== null && !isInside3(layout.hfHome, layout.root, deps.platform)) return;
+  await deps.fs.mkdir(refs);
+  await deps.fs.writeFile(main, spec.revision);
+}
+async function removeTree(target, root, deps, counts = { files: 0, dirs: 0, links: 0 }, limiter = new Limiter(WALK_CONCURRENCY)) {
+  if (!isInside3(target, root, deps.platform)) throw new InstallError("root_invalid", `Refused to delete ${target}: it is not inside ${root}`);
+  const fsx = deps.fs;
+  let st;
+  try {
+    st = await limiter.run(() => fsx.lstat(target));
+  } catch (e) {
+    if (e.code === "ENOENT") return counts;
+    throw e;
+  }
+  if (st.isSymbolicLink()) {
+    try {
+      await limiter.run(() => fsx.unlink(target));
+    } catch {
+      await limiter.run(() => fsx.rmdir(target));
+    }
+    counts.links++;
+    return counts;
+  }
+  if (st.isDirectory()) {
+    const names = await limiter.run(() => fsx.readdir(target));
+    await Promise.all(names.map((name) => removeTree(pathApi(deps.platform).join(target, name), root, deps, counts, limiter)));
+    await limiter.run(() => fsx.rmdir(target));
+    counts.dirs++;
+    return counts;
+  }
+  try {
+    await limiter.run(() => fsx.unlink(target));
+  } catch (e) {
+    const code = e.code;
+    if (code !== "EPERM" && code !== "EACCES") throw e;
+    await limiter.run(async () => {
+      await fsx.chmod(target, 438);
+      await fsx.unlink(target);
+    });
+  }
+  counts.files++;
+  return counts;
+}
+function rootProblem(root, deps) {
+  const p = pathApi(deps.platform);
+  if (!root || !p.isAbsolute(root)) return `The segmentation folder must be an absolute path, not "${root}".`;
+  const resolved = p.resolve(root);
+  if (p.parse(resolved).root === resolved) return `The segmentation folder cannot be a drive's top folder (${resolved}).`;
+  if (deps.platform === "win32" && /^\\\\/.test(resolved)) return `The segmentation folder must be on a local drive, not a network share (${resolved}).`;
+  const home = deps.homedir();
+  if (home && (p.resolve(home) === resolved || isInside3(home, resolved, deps.platform))) return `The segmentation folder cannot be the home folder or a folder above it (${resolved}).`;
+  return null;
+}
+async function unknownEntries(root, fsx) {
+  let names;
+  try {
+    names = await fsx.readdir(root);
+  } catch {
+    return [];
+  }
+  const known = new Set(KNOWN_ENTRIES);
+  return names.filter((n) => !known.has(n));
+}
+function lockDirOf(helperScript, opts, platform) {
+  if (opts.lockDir) return opts.lockDir;
+  return helperScript ? pathApi(platform).dirname(helperScript) : null;
+}
+async function planInstall(root, helperScript, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
+  const p = pathApi(deps.platform);
+  const notes = [];
+  const base = (choice2) => ({
+    ok: false,
+    root,
+    supported: choice2?.supported ?? false,
+    platform_key: choice2?.platform_key ?? null,
+    device: choice2?.device ?? "cpu",
+    backend: choice2?.backend ?? "cpu",
+    lock: null,
+    models: [],
+    gpu: choice2?.gpu ?? null,
+    gpus: [],
+    sizes: null,
+    free_bytes: null,
+    required_free_bytes: null,
+    long_paths: null,
+    notes,
+    summary: ""
+  });
+  const refuse3 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
+  const unsupported = unsupportedReason(deps.platform, deps.arch);
+  if (unsupported) return refuse3(base(null), "unsupported_platform", unsupported);
+  const rp = rootProblem(root, deps);
+  if (rp) return refuse3(base(null), "root_invalid", rp);
+  const probe = await probeGpus(deps, t.probeMs);
+  if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
+  const choice = chooseBuild({ platform: deps.platform, arch: deps.arch, gpus: probe.gpus, device: opts.device });
+  notes.push(...choice.notes);
+  const plan2 = base(choice);
+  plan2.gpus = probe.gpus;
+  if (!choice.lock) return refuse3(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
+  const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
+  const bad4 = models.filter((m) => m !== "sam3" && !MODEL_NAMES.includes(m));
+  if (bad4.length) return refuse3(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
+  const wantsSam3 = models.includes("sam3");
+  if (wantsSam3 && !models.some((m) => m !== "sam3")) {
+    models.unshift(DEFAULT_MODEL[choice.device]);
+    notes.push(`SAM 2.1 ${DEFAULT_MODEL[choice.device]} is installed with SAM 3: it is the fallback for machines and jobs SAM 3 cannot run, and the install's self-test runs on it.`);
+  }
+  plan2.models = models;
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  if (wantsSam3) {
+    plan2.sam3 = { license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url }, page: SAM3_PAGE_URL, bytes: SAM3_BYTES, steps: SAM3_PANEL_STEPS };
+    const alreadyHere = (await findSam3(layout.hfHome, deps)).ok;
+    if (!alreadyHere && choice.device !== "cuda") return refuse3(plan2, "sam3_device_unsupported", choice.device === "mps" ? SAM3_APPLE_MESSAGE : SAM3_NO_GPU_MESSAGE);
+  }
+  const lockDir = lockDirOf(helperScript, opts, deps.platform);
+  const lockPath = lockDir ? opts.lockDir ? path64.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
+  plan2.lock = lockPath ? { file: choice.lock.file, path: lockPath } : null;
+  plan2.sizes = estimateSizes(choice.lock, models);
+  plan2.required_free_bytes = requiredFreeBytes(plan2.sizes);
+  if (deps.platform === "win32") {
+    const need = longPathNeed(layout, choice.lock);
+    const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
+    plan2.long_paths = { deepest_chars: need.deepest, limit_chars: WIN_MAX_PATH_CHARS, needed: need.needed, enabled };
+    if (need.needed && enabled !== true) {
+      return refuse3(
+        plan2,
+        "long_paths",
+        `The segmentation folder ${root} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over ${WIN_MAX_PATH_CHARS}, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). Set the segment root setting to a short folder such as C:\\chroma-seg, or have an administrator set LongPathsEnabled to 1, then install again.`
+      );
+    }
+    const venvDrive = /^([A-Za-z]):/.exec(layout.venv)?.[1]?.toUpperCase();
+    const cacheDrive = /^([A-Za-z]):/.exec(layout.cacheDir)?.[1]?.toUpperCase();
+    if (venvDrive && cacheDrive && venvDrive !== cacheDrive) notes.push(`The uv cache (${layout.cacheDir}) is on another drive than the venv: uv copies instead of hardlinking, so the packages take their space twice.`);
+  }
+  plan2.free_bytes = await freeBytes(root, deps, t.probeMs);
+  if (plan2.free_bytes === null) notes.push(`Free space on ${root}'s drive could not be read; the install needs about ${gb2(plan2.required_free_bytes)}.`);
+  else if (plan2.free_bytes < plan2.required_free_bytes) {
+    return refuse3(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
+  }
+  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse3(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
+  const unknown2 = await unknownEntries(root, deps.fs);
+  if (unknown2.length > 0 && !deps.fs.existsSync(layout.marker)) {
+    return refuse3(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
+  }
+  if (opts.requireHelper !== false && (!helperScript || !deps.fs.existsSync(helperScript))) {
+    return refuse3(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
+  }
+  const s = plan2.sizes;
+  const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
+  plan2.ok = true;
+  const sam2 = models.filter((m) => m !== "sam3");
+  plan2.summary = `Downloads about ${gb2(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${sam2.join(", ")} weights${wantsSam3 ? ` and SAM 3 (about ${gb2(SAM3_BYTES)})` : ""}) and uses about ${gb2(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.` + (wantsSam3 ? ` SAM 3 is Meta's, under the ${SAM3_LICENSE.name} (${SAM3_LICENSE.url}), not Apache-2.0 like SAM 2.1: use and distribution are allowed under its own terms, with trade-control restrictions. Its weights come from a public, unmodified copy of Meta's files (${sam3Mirror(deps).repo} on Hugging Face), and from ${SAM3_REPO} only if that copy is gone.` : "");
+  return plan2;
+}
+function rootKey(root, platform) {
+  const r = pathApi(platform).resolve(root);
+  return platform === "win32" || platform === "darwin" ? r.toLowerCase() : r;
+}
+function runningInstall(root, platform = process.platform) {
+  const j = jobs.get(rootKey(root, platform));
+  return j ? j.progress() : null;
+}
+function startInstall(root, helperScript, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const key = rootKey(root, deps.platform);
+  const existing = jobs.get(key);
+  if (existing && existing.progress().state === "running") throw new InstallError("install_running", `An install into ${root} is already running (job ${existing.id}).`);
+  const id = `seg-install-${deps.now().toString(36)}-${crypto21.randomBytes(3).toString("hex")}`;
+  const cancel = new CancelSignal();
+  const startedMs = deps.now();
+  const progress = {
+    id,
+    root,
+    state: "running",
+    step: "preflight",
+    step_index: 1,
+    steps_total: STEPS.length,
+    percent: 0,
+    message: "Checking this machine",
+    started_at: iso(startedMs),
+    updated_at: iso(startedMs)
+  };
+  const report2 = (patch) => {
+    Object.assign(progress, patch, { updated_at: iso(deps.now()) });
+    try {
+      opts.onProgress?.({ ...progress });
+    } catch {
+    }
+  };
+  const job = {
+    id,
+    root,
+    promise: Promise.resolve(null),
+    progress: () => ({ ...progress }),
+    cancel: () => cancel.cancel(),
+    killNow: () => {
+      for (const child of Array.from(cancel.children)) {
+        if (child.pid !== void 0) killTreeSync(child.pid, deps);
+      }
+      cancel.cancel();
+    }
+  };
+  jobs.set(key, job);
+  const failed = (e) => ({
+    ok: false,
+    root,
+    status: "partial",
+    error: { code: e instanceof InstallError ? e.code : "internal", step: e instanceof InstallError ? e.step : progress.step, message: e instanceof Error ? e.message : String(e) },
+    notes: [],
+    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
+    log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log
+  });
+  job.promise = runInstall(root, helperScript, opts, deps, cancel, report2, startedMs).catch(failed).then((outcome) => {
+    report2({
+      state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
+      percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
+      message: outcome.ok ? outcome.stopped_after ? `Stopped after ${outcome.stopped_after}` : "Installed" : outcome.error?.message ?? "Failed",
+      error: outcome.error ? { code: outcome.error.code, message: outcome.error.message } : void 0
+    });
+    return outcome;
+  });
+  return job;
+}
+function killInstallsSync() {
+  let n = 0;
+  for (const job of Array.from(jobs.values())) {
+    if (job.progress().state !== "running") continue;
+    job.killNow();
+    n++;
+  }
+  return n;
+}
+async function cancelInstall(root, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const job = jobs.get(rootKey(root, platform));
+  if (!job || job.progress().state !== "running") return { cancelled: false, progress: job ? job.progress() : null };
+  job.cancel();
+  await Promise.race([job.promise, new Promise((r) => setTimeout(r, opts.waitMs ?? 3e4).unref?.())]);
+  return { cancelled: true, progress: job.progress() };
+}
+function stepBase(step3) {
+  let s = 0;
+  for (const n of STEPS) {
+    if (n === step3) break;
+    s += STEP_WEIGHT[n];
+  }
+  return s;
+}
+function stepProgress(ctx, step3, fraction, message) {
+  const f = Math.min(1, Math.max(0, fraction));
+  const patch = { step: step3, step_index: STEPS.indexOf(step3) + 1, percent: Math.round((stepBase(step3) + STEP_WEIGHT[step3] * f) * 10) / 10 };
+  if (message) patch.message = message;
+  if (step3 !== "weights") patch.download_percent = void 0;
+  ctx.report(patch);
+}
+async function saveState2(ctx) {
+  ctx.state.updated_at = iso(ctx.deps.now());
+  await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
+}
+function exitError(step3, code, r) {
+  const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
+  return new InstallError(code, `${step3} failed (exit ${r.code}): ${tail || "no output"}`, step3);
+}
+async function runStep(ctx, step3, code, file2, args, env, timeoutMs, onLine, returnOnExit = false) {
+  ctx.log(`$ ${[file2, ...args].map((a) => /\s/.test(a) ? `"${a}"` : a).join(" ")}
+`);
+  ctx.log(`  env: ${Object.keys(env).filter((k) => /^(UV_|HF_|TORCH_|CUDA_|PYTORCH_|TEMP|TMP|HOME|XDG_|PATH$)/.test(k)).map((k) => `${k}=${env[k]}`).join(" ")}
+`);
+  const r = await runProgram(ctx.deps, file2, args, {
+    env,
+    cwd: ctx.layout.root,
+    timeoutMs,
+    cancel: ctx.cancel,
+    onLine: (line, stream) => {
+      ctx.log(`  ${stream === "stderr" ? "!" : ">"} ${line}
+`);
+      onLine?.(line, stream);
+    }
+  }, ctx.t.killGraceMs);
+  ctx.log(`  exit ${r.code}${r.signal ? ` (${r.signal})` : ""}${r.timedOut ? " (timed out)" : ""}${r.cancelled ? " (cancelled)" : ""}
+`);
+  if (r.cancelled || ctx.cancel.cancelled) throw new InstallError("cancelled", `Cancelled during ${step3}`, step3);
+  if (r.timedOut) throw new InstallError("timeout", `${step3} took longer than ${Math.round(timeoutMs / 1e3)} s and was stopped`, step3);
+  if (r.code !== 0 && !returnOnExit) throw exitError(step3, code, r);
+  return r;
+}
+async function renameRetry(fsx, from, to, tries = 5, delayMs = 400) {
+  for (let i = 1; ; i++) {
+    try {
+      await fsx.rename(from, to);
+      return;
+    } catch (e) {
+      const code = e.code;
+      if (i >= tries || code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw e;
+      await new Promise((r) => setTimeout(r, delayMs * i));
+    }
+  }
+}
+async function lexists(fsx, p) {
+  try {
+    await fsx.lstat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function lastJson(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i].trim();
+    if (!l.startsWith("{")) continue;
+    try {
+      const j = JSON.parse(l);
+      if (j && typeof j === "object" && "ok" in j) return j;
+    } catch {
+    }
+  }
+  return null;
+}
+async function cleanStart(ctx) {
+  const removed = [];
+  for (const name of INSTALL_ENTRIES) {
+    const target = pathApi(ctx.deps.platform).join(ctx.layout.root, name);
+    if (!await lexists(ctx.deps.fs, target)) continue;
+    await removeTree(target, ctx.layout.root, ctx.deps);
+    removed.push(name);
+  }
+  return removed;
+}
+async function stepUv(ctx, platform) {
+  const { deps, layout } = ctx;
+  const p = pathApi(deps.platform);
+  const asset = UV_ASSETS[platform];
+  const dlDir = p.join(layout.tmp, "downloads");
+  await deps.fs.mkdir(dlDir);
+  const archive = p.join(dlDir, p.basename(new URL(asset.url).pathname));
+  stepProgress(ctx, "uv", 0, `Downloading uv ${UV_VERSION} (${(asset.bytes / 1e6).toFixed(0)} MB)`);
+  ctx.log(`download ${asset.url} -> ${archive} (sha256 ${asset.sha256})
+`);
+  const res = await deps.download({
+    url: asset.url,
+    dest: archive,
+    sha256: asset.sha256,
+    bytes: asset.bytes,
+    cancel: ctx.cancel,
+    timeouts: { connectMs: ctx.t.downloadConnectMs, idleMs: ctx.t.downloadIdleMs, totalMs: ctx.t.downloadTotalMs },
+    onProgress: (done, total2) => stepProgress(ctx, "uv", total2 ? 0.7 * done / total2 : 0)
+  });
+  ctx.log(`  ${res.bytes} bytes from ${res.url}, sha256 ok
+`);
+  const tar = systemTool(deps, "tar");
+  if (!tar) throw new InstallError("extract_failed", "No system tar (Windows: %SystemRoot%\\System32\\tar.exe; macOS and Linux: /usr/bin/tar).", "uv");
+  const partial2 = p.join(layout.root, "uv.partial");
+  if (deps.fs.existsSync(partial2)) await removeTree(partial2, layout.root, deps);
+  await deps.fs.mkdir(partial2);
+  const args = asset.archive === "zip" ? ["-x", "-f", archive, "-C", partial2] : ["-x", "-z", "-f", archive, "-C", partial2, "--strip-components", String(asset.strip)];
+  await runStep(ctx, "uv", "extract_failed", tar, args, baseEnv(deps, layout), ctx.t.extractMs);
+  const exe = p.join(partial2, asset.exe);
+  if (!deps.fs.existsSync(exe)) throw new InstallError("extract_failed", `uv's archive did not hold ${asset.exe}`, "uv");
+  if (deps.platform !== "win32") await deps.fs.chmod(exe, 493);
+  await renameRetry(deps.fs, partial2, layout.uvDir);
+  await deps.fs.unlink(archive).catch(() => void 0);
+  const v = await runStep(ctx, "uv", "uv_failed", layout.uvExe, ["--version"], uvEnv(deps, layout), ctx.t.uvMs);
+  const line = v.stdout.join(" ").trim();
+  if (!new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(line)) throw new InstallError("uv_failed", `uv says "${line}", expected uv ${UV_VERSION}`, "uv");
+}
+async function stepPackages(ctx, lockSpec, lockPath) {
+  const { deps, layout } = ctx;
+  const args = [
+    "pip",
+    "install",
+    "--python",
+    layout.venvPython,
+    "--require-hashes",
+    "--no-build",
+    "--strict",
+    "-r",
+    lockPath,
+    "--index-url",
+    lockSpec.index_url,
+    ...lockSpec.extra_index_urls.flatMap((u) => ["--extra-index-url", u]),
+    "--index-strategy",
+    lockSpec.index_strategy
+  ];
+  let announced = 0;
+  let downloaded = 0;
+  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and transformers (${gb2(lockSpec.download_bytes)} to download)`);
+  await runStep(ctx, "packages", "packages_failed", layout.uvExe, args, uvEnv(deps, layout), ctx.t.packagesMs, (line) => {
+    const l = line.trim();
+    if (/^Resolved \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.03, l);
+    else if (/^Downloading \S+/.test(l)) {
+      announced++;
+      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
+    } else if (/^Downloaded \S+/.test(l)) {
+      downloaded++;
+      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
+    } else if (/^Prepared \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.9, l);
+    else if (/^Installed \d+ packages?/.test(l)) stepProgress(ctx, "packages", 1, l);
+  });
+}
+async function discardWeights(ctx, spec) {
+  const { deps, layout } = ctx;
+  const dir = pathApi(deps.platform).join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`);
+  if (!isInside3(dir, layout.root, deps.platform)) {
+    ctx.log(`weights ${spec.repo}: failed its hashes but lives outside ${layout.root} (${dir}); left in place, delete it by hand
+`);
+    return;
+  }
+  try {
+    await removeTree(dir, layout.root, deps);
+    ctx.log(`weights ${spec.repo}: failed its hashes, deleted ${dir}
+`);
+  } catch (e) {
+    ctx.log(`weights ${spec.repo}: failed its hashes and could not be deleted (${e instanceof Error ? e.message : String(e)}): delete ${dir} by hand
+`);
+  }
+}
+async function fetchSam3(ctx, helperScript, source, revision, before, total2) {
+  const { deps, layout } = ctx;
+  const env = helperRunEnv(deps, layout, true, source === "meta");
+  const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", "sam3", "--source", source, "--revision", revision], env, ctx.t.fetchMs, (line, stream) => {
+    if (stream !== "stdout" || !line.startsWith("{")) return;
+    try {
+      const j = JSON.parse(line);
+      if (j.event !== "progress" || typeof j.done !== "number" || j.unit !== void 0 && j.unit !== "B") return;
+      const of = j.unit === "B" ? SAM3_BYTES : j.total;
+      if (typeof of !== "number" || of <= 0) return;
+      const fraction = Math.min(1, j.done / of);
+      ctx.report({ download_percent: Math.floor(fraction * 100) });
+      stepProgress(ctx, "weights", (before + SAM3_BYTES * fraction) / total2);
+    } catch {
+    }
+  }, true);
+  const answer = lastJson(r.stdout);
+  if (r.code !== 0 && !(answer && answer.ok === false && typeof answer.error === "string")) throw exitError("weights", "fetch_failed", r);
+  return answer;
+}
+async function stepSam3Weights(ctx, helperScript, before, total2) {
+  const { deps, layout } = ctx;
+  const { revision: metaRevision, files } = sam3Pin(deps);
+  let check2 = await findSam3(layout.hfHome, deps, true);
+  if (check2.ok) {
+    ctx.log(`weights sam3: already in ${layout.hfHome} from ${check2.repo} at ${check2.revision}${files ? ", sizes and hashes ok" : ""}
+`);
+  } else {
+    const mirror = sam3Mirror(deps);
+    let source = "mirror";
+    let repo2 = mirror.repo;
+    let revision2 = mirror.revision;
+    stepProgress(ctx, "weights", before / total2, `Downloading SAM 3 (about ${(SAM3_BYTES / 1e6).toFixed(0)} MB)`);
+    ctx.log(`weights sam3: from the public copy ${repo2} at ${revision2}, without a login
+`);
+    let final = await fetchSam3(ctx, helperScript, source, revision2, before, total2);
+    if (final && final.ok === false && final.error === "mirror_gone") {
+      ctx.log(`weights sam3: the public copy is gone (${String(final.message ?? "")}); trying ${SAM3_REPO}
+`);
+      const why = await sam3Refusal(deps, layout, helperScript, ctx.notes);
+      if (why || !metaRevision) throw new InstallError(why?.code ?? "sam3_revision_unset", `The public copy of SAM 3 (${mirror.repo}) is gone. ${why?.message ?? SAM3_REVISION_MESSAGE}`, "weights");
+      source = "meta";
+      repo2 = SAM3_REPO;
+      revision2 = metaRevision;
+      final = await fetchSam3(ctx, helperScript, source, revision2, before, total2);
+    }
+    if (final && final.ok === false) {
+      const code = String(final.error ?? "");
+      if (code === "hf_login_missing" || code === "hf_access_missing" || code === "sam3_revision_unset") {
+        throw new InstallError(code, code === "hf_login_missing" ? HF_LOGIN_MESSAGE : code === "hf_access_missing" ? HF_ACCESS_MESSAGE : SAM3_REVISION_MESSAGE, "weights");
+      }
+      throw new InstallError("fetch_failed", `The download of SAM 3 from ${repo2} failed: ${code} ${String(final.message ?? "")}`.trim(), "weights");
+    }
+    const problems = Array.isArray(final?.problems) ? final.problems.map(String) : [];
+    const hubUnasked = !!final && final.verified === null && problems.length === 0;
+    if (hubUnasked && files) {
+      ctx.log(`weights sam3: Hugging Face could not be asked for its sizes and hashes (${String(final.hub_error ?? "no reason given")}); checking against the manifest's instead
+`);
+    } else if (!final || final.verified !== true || problems.length > 0) {
+      await discardWeights(ctx, { repo: repo2 });
+      const why = hubUnasked ? `Hugging Face could not be asked (${String(final.hub_error ?? "no reason given")}) and this build pins no hashes to check against` : problems.join("; ") || "no verification came back";
+      throw new InstallError("weights_mismatch", `SAM 3 from ${repo2} at ${revision2} could not be checked against Hugging Face's sizes and hashes: ${why}`, "weights");
+    }
+    const got = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision2, files, true, repo2);
+    if (!got.ok) {
+      await discardWeights(ctx, { repo: repo2 });
+      throw new InstallError("weights_mismatch", `SAM 3 from ${repo2} at ${revision2} ${files ? "does not match the manifest" : "is not complete"} in ${layout.hfHome}: ${got.problems.join("; ")}`, "weights");
+    }
+    check2 = { ...got, source, repo: repo2 };
+  }
+  const repo = check2.repo;
+  const revision = check2.revision;
+  await pinMainRef(layout, { repo, revision }, deps);
+  ctx.state.sam3 = { repo, revision, source: check2.source, bytes: check2.bytes, verified_at: iso(deps.now()), ...ctx.state.sam3?.selftest ? { selftest: ctx.state.sam3.selftest } : {} };
+  await saveState2(ctx);
+  stepProgress(ctx, "weights", (before + SAM3_BYTES) / total2, "SAM 3 checked");
+}
+async function stepWeights(ctx, helperScript, models) {
+  const { deps, layout } = ctx;
+  const bytesOf = (m) => m === "sam3" ? SAM3_BYTES : MODELS[m].bytes;
+  const total2 = models.reduce((s, m) => s + bytesOf(m), 0);
+  let before = 0;
+  for (const m of models) {
+    if (m === "sam3") {
+      await stepSam3Weights(ctx, helperScript, before, total2);
+      before += SAM3_BYTES;
+      continue;
+    }
+    const spec = MODELS[m];
+    const existing = await deps.checkModel(layout.hfHome, m, true);
+    if (!existing.ok) {
+      stepProgress(ctx, "weights", before / total2, `Downloading SAM 2.1 ${m} (${(spec.bytes / 1e6).toFixed(0)} MB)`);
+      const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", m, "--revision", spec.revision], helperRunEnv(deps, layout, true), ctx.t.fetchMs, (line, stream) => {
+        if (stream !== "stdout" || !line.startsWith("{")) return;
+        try {
+          const j = JSON.parse(line);
+          if (j.event === "progress" && typeof j.done === "number" && typeof j.total === "number" && j.total > 0) {
+            stepProgress(ctx, "weights", (before + spec.bytes * Math.min(j.done, j.total) / j.total) / total2);
+          }
+        } catch {
+        }
+      });
+      const final = lastJson(r.stdout);
+      if (final && final.ok === false) throw new InstallError("fetch_failed", `fetch ${m}: ${String(final.error ?? "")} ${String(final.message ?? "")}`.trim(), "weights");
+    } else {
+      ctx.log(`weights ${m}: already in ${layout.hfHome} at ${spec.revision}, hashes ok
+`);
+    }
+    const check2 = existing.ok ? existing : await deps.checkModel(layout.hfHome, m, true);
+    if (!check2.ok) {
+      await discardWeights(ctx, spec);
+      throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check2.problems.join("; ")}`, "weights");
+    }
+    await pinMainRef(layout, spec, deps);
+    ctx.state.models[m] = { repo: spec.repo, revision: spec.revision, bytes: spec.bytes, verified_at: iso(deps.now()) };
+    await saveState2(ctx);
+    before += spec.bytes;
+    stepProgress(ctx, "weights", before / total2, `SAM 2.1 ${m} checked`);
+  }
+}
+async function stepSelftest(ctx, helperScript, model2, device) {
+  const { deps, layout } = ctx;
+  stepProgress(ctx, "selftest", 0, `Self-test: SAM 2.1 ${model2} on ${device} (a cold start can take a minute)`);
+  let r;
+  try {
+    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model2, "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+  } catch (e) {
+    if (e instanceof InstallError && e.code === "selftest_failed" && device === "cuda") {
+      e.message += ". If this is a CUDA error, update the NVIDIA driver, or install the CPU build (device cpu).";
+    }
+    throw e;
+  }
+  const j = lastJson(r.stdout);
+  const res = {
+    ok: j?.ok === true,
+    iou: typeof j?.iou === "number" ? j.iou : null,
+    model: typeof j?.model === "string" ? j.model : null,
+    device: typeof j?.device === "string" ? j.device : null,
+    dtype: typeof j?.dtype === "string" ? j.dtype : null,
+    seconds: typeof j?.seconds === "number" ? j.seconds : null,
+    at: iso(deps.now())
+  };
+  if (!res.ok || res.iou === null || res.iou < 0.9) throw new InstallError("selftest_failed", `Self-test failed: ${j ? JSON.stringify(j).slice(0, 400) : "no result line"}`, "selftest");
+  if (res.device && res.device !== device) throw new InstallError("selftest_failed", `Self-test ran on ${res.device}, not ${device}: the ${device} build cannot use this machine's GPU.`, "selftest");
+  stepProgress(ctx, "selftest", 1, `Self-test passed (IoU ${res.iou})`);
+  return res;
+}
+async function stepSam3Selftest(ctx, helperScript, device) {
+  const { deps, layout } = ctx;
+  if (!ctx.state.sam3) return;
+  stepProgress(ctx, "selftest", 0.5, `Self-test: SAM 3 on ${device}`);
+  let message = null;
+  let ok = false;
+  let iou = null;
+  try {
+    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+    const j = lastJson(r.stdout);
+    ok = j?.ok === true;
+    iou = typeof j?.iou === "number" ? j.iou : null;
+    if (!ok) message = j ? JSON.stringify(j).slice(0, 300) : "no result line";
+  } catch (e) {
+    if (e instanceof InstallError && e.code === "cancelled" || ctx.cancel.cancelled) throw e;
+    message = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
+  }
+  ctx.state.sam3.selftest = { ok, iou, message, at: iso(deps.now()) };
+  if (!ok) ctx.notes.push(`SAM 3 was downloaded but its self-test failed (${message}); ae_segment will not pick it on its own until a self-test passes. SAM 2.1 is unaffected.`);
+  await saveState2(ctx);
+}
+async function openLog(deps, layout) {
+  await deps.fs.mkdir(layout.logs);
+  const old = `${layout.log}.1`;
+  if (deps.fs.existsSync(layout.log)) {
+    await deps.fs.unlink(old).catch(() => void 0);
+    await deps.fs.rename(layout.log, old).catch(() => void 0);
+  }
+  await deps.fs.writeFile(layout.log, "");
+  let buffer = "";
+  let chain = Promise.resolve();
+  const flush = () => {
+    if (!buffer) return chain;
+    const text = buffer;
+    buffer = "";
+    chain = chain.then(() => deps.fs.appendFile(layout.log, text)).catch(() => void 0);
+    return chain;
+  };
+  const timer = setInterval(() => void flush(), 1e3);
+  timer.unref?.();
+  return {
+    log: (s) => {
+      buffer += s;
+      if (buffer.length > 64 * 1024) void flush();
+    },
+    flush: async () => {
+      await flush();
+      clearInterval(timer);
+    }
+  };
+}
+function versionsFor(lockSpec) {
+  return {
+    uv: UV_VERSION,
+    python: PYTHON_VERSION,
+    torch: lockSpec.torch,
+    torchvision: lockSpec.torchvision,
+    transformers: PACKAGE_VERSIONS.transformers,
+    accelerate: PACKAGE_VERSIONS.accelerate,
+    huggingface_hub: PACKAGE_VERSIONS["huggingface-hub"],
+    numpy: PACKAGE_VERSIONS.numpy,
+    pillow: PACKAGE_VERSIONS.pillow
+  };
+}
+async function runInstall(root, helperScript, opts, deps, cancel, report2, startedMs) {
+  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  const notes = [];
+  const outcome = (o) => ({
+    root,
+    notes,
+    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
+    log: layout.log,
+    ...o
+  });
+  report2({ step: "preflight", step_index: 1, message: "Checking this machine" });
+  const lateStepsNeeded = !opts.stopAfter || STEPS.indexOf(opts.stopAfter) >= STEPS.indexOf("weights");
+  const plan2 = await planInstall(root, helperScript, { ...opts, deps, requireHelper: lateStepsNeeded });
+  notes.push(...plan2.notes);
+  const lockSpec = plan2.platform_key ? lockFor(plan2.platform_key, plan2.backend) : null;
+  if (plan2.refusal || !plan2.lock || !lockSpec) {
+    const r = plan2.refusal ?? { code: "internal", message: "No plan" };
+    return outcome({ ok: false, status: "partial", error: { code: r.code, step: "preflight", message: r.message } });
+  }
+  if (cancel.cancelled) return outcome({ ok: false, status: "partial", error: { code: "cancelled", step: "preflight", message: "Cancelled before the install started" } });
+  const lockText = (await deps.fs.readFile(plan2.lock.path)).toString("utf8");
+  if (!new RegExp(`^torch==${lockSpec.torch.replace(/[.+]/g, "\\$&")} `, "m").test(lockText)) {
+    return outcome({ ok: false, status: "partial", error: { code: "lock_mismatch", step: "preflight", message: `${plan2.lock.file} does not pin torch ${lockSpec.torch} as the manifest says: regenerate it (scripts/compile-segment-locks.sh).` } });
+  }
+  const lockSha = crypto21.createHash("sha256").update(lockText).digest("hex");
+  const prior = await readState2(layout.state, deps.fs);
+  const priorComplete = prior?.status === "complete" && deps.fs.existsSync(layout.venvPython) && deps.fs.existsSync(layout.uvExe);
+  const addOnly = !!prior && priorComplete && !opts.reinstall && prior.lock?.file === plan2.lock.file;
+  const missingOf = async (list3) => {
+    const out = [];
+    for (const m of list3) {
+      const ok = m === "sam3" ? (await findSam3(layout.hfHome, deps)).ok : (await deps.checkModel(layout.hfHome, m, false)).ok;
+      if (!ok) out.push(m);
+    }
+    return out;
+  };
+  if (addOnly && prior) {
+    const missing = await missingOf(plan2.models);
+    if (missing.length === 0) {
+      return outcome({ ok: true, status: "complete", already_installed: true, device: prior.device ?? void 0, backend: prior.backend ?? void 0, lock: prior.lock?.file, versions: prior.versions, models: plan2.models, selftest: prior.selftest });
+    }
+  }
+  await deps.fs.mkdir(layout.root);
+  if (!deps.fs.existsSync(layout.marker)) await deps.fs.writeFile(layout.marker, JSON.stringify({ made_by: "chroma-ae-mcp segmentation installer", at: iso(deps.now()) }) + "\n");
+  const { log, flush } = await openLog(deps, layout);
+  log(`chroma-ae-mcp segmentation runtime install ${iso(startedMs)}
+root ${root}
+plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, models: plan2.models, gpu: plan2.gpu, notes: plan2.notes })}
+`);
+  const state = addOnly && prior ? { ...prior, phase: "running", updated_at: iso(deps.now()), error: null } : {
+    schema: 1,
+    status: "partial",
+    phase: "running",
+    started_at: iso(startedMs),
+    updated_at: iso(startedMs),
+    platform: plan2.platform_key,
+    device: plan2.device,
+    backend: plan2.backend,
+    gpu: plan2.gpu,
+    lock: { file: plan2.lock.file, sha256: lockSha },
+    versions: null,
+    models: {},
+    selftest: null,
+    steps: {},
+    error: null,
+    paths: { python: layout.venvPython, uv: layout.uvExe, cache: layout.cacheDir, hf_home: layout.hfHome }
+  };
+  const ctx = { deps, layout, t, cancel, state, log, flushLog: flush, report: report2, notes };
+  let current = "preflight";
+  const begin = async (step3) => {
+    if (cancel.cancelled) throw new InstallError("cancelled", `Cancelled before ${step3}`, step3);
+    current = step3;
+    state.steps[step3] = { state: "running", started_at: iso(deps.now()) };
+    await saveState2(ctx);
+    stepProgress(ctx, step3, 0);
+    log(`
+== ${step3} ${iso(deps.now())}
+`);
+  };
+  const end = async (step3, how = "done") => {
+    const rec = state.steps[step3];
+    if (rec) {
+      rec.state = how;
+      rec.ended_at = iso(deps.now());
+      rec.seconds = Math.round((Date.parse(rec.ended_at) - Date.parse(rec.started_at)) / 100) / 10;
+    }
+    await saveState2(ctx);
+    stepProgress(ctx, step3, 1);
+  };
+  const stopHere = async (step3) => {
+    if (opts.stopAfter !== step3) return null;
+    state.phase = "stopped";
+    await saveState2(ctx);
+    log(`stopped after ${step3} as asked
+`);
+    await flush();
+    return outcome({ ok: true, status: "partial", stopped_after: step3, device: plan2.device, backend: plan2.backend, lock: plan2.lock?.file, versions: state.versions, models: plan2.models });
+  };
+  try {
+    if (addOnly) {
+      if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
+      const missing = await missingOf(plan2.models);
+      await begin("weights");
+      await stepWeights(ctx, helperScript, missing);
+      await end("weights");
+      if (missing.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
+      state.phase = "complete";
+      state.status = "complete";
+      await saveState2(ctx);
+      await flush();
+      return outcome({ ok: true, status: "complete", device: state.device ?? void 0, backend: state.backend ?? void 0, lock: state.lock?.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
+    }
+    const removed = await cleanStart(ctx);
+    if (removed.length) log(`clean start: removed ${removed.join(", ")} (kept cache/ and hf/: both are checked by hash)
+`);
+    await deps.fs.mkdir(layout.tmp);
+    if (deps.platform !== "win32") await deps.fs.mkdir(pathApi(deps.platform).join(layout.tmp, "home"));
+    state.steps.preflight = { state: "done", started_at: iso(startedMs), ended_at: iso(deps.now()) };
+    await saveState2(ctx);
+    stepProgress(ctx, "preflight", 1, plan2.summary);
+    let stop = await stopHere("preflight");
+    if (stop) return stop;
+    await begin("uv");
+    await stepUv(ctx, lockSpec.platform);
+    await end("uv");
+    if (stop = await stopHere("uv")) return stop;
+    await begin("python");
+    stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
+    await runStep(ctx, "python", "python_failed", layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(deps, layout), t.pythonMs);
+    await end("python");
+    if (stop = await stopHere("python")) return stop;
+    await begin("venv");
+    await runStep(ctx, "venv", "venv_failed", layout.uvExe, ["venv", layout.venv, "--python", PYTHON_VERSION, "--no-project"], uvEnv(deps, layout), t.venvMs);
+    if (!deps.fs.existsSync(layout.venvPython)) throw new InstallError("venv_failed", `uv venv did not make ${layout.venvPython}`, "venv");
+    await end("venv");
+    if (stop = await stopHere("venv")) return stop;
+    await begin("packages");
+    await stepPackages(ctx, lockSpec, plan2.lock.path);
+    state.versions = versionsFor(lockSpec);
+    await end("packages");
+    if (stop = await stopHere("packages")) return stop;
+    if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
+    await begin("weights");
+    await stepWeights(ctx, helperScript, plan2.models);
+    await end("weights");
+    if (stop = await stopHere("weights")) return stop;
+    await begin("selftest");
+    const sam2Models = plan2.models.filter((m) => m !== "sam3");
+    const testModel = sam2Models.includes(DEFAULT_MODEL[plan2.device]) ? DEFAULT_MODEL[plan2.device] : sam2Models[0];
+    state.selftest = await stepSelftest(ctx, helperScript, testModel, plan2.device);
+    if (plan2.models.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
+    await end("selftest");
+    if (stop = await stopHere("selftest")) return stop;
+    await begin("prune");
+    await runStep(ctx, "prune", "uv_failed", layout.uvExe, ["cache", "prune"], uvEnv(deps, layout), t.pruneMs);
+    await removeTree(layout.tmp, layout.root, deps).catch((e) => log(`could not delete tmp: ${e.message}
+`));
+    await end("prune");
+    state.status = "complete";
+    state.phase = "complete";
+    state.completed_at = iso(deps.now());
+    await saveState2(ctx);
+    log(`complete ${state.completed_at}
+`);
+    await flush();
+    return outcome({ ok: true, status: "complete", device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
+  } catch (e) {
+    const err = e instanceof InstallError ? e : new InstallError("internal", e instanceof Error ? e.message : String(e), current);
+    if (!err.step) err.step = current;
+    const cancelled = err.code === "cancelled" || cancel.cancelled;
+    const rec = state.steps[current];
+    if (rec && rec.state === "running") {
+      rec.state = cancelled ? "cancelled" : "failed";
+      rec.ended_at = iso(deps.now());
+    }
+    state.status = addOnly ? "complete" : "partial";
+    state.phase = addOnly ? "complete" : cancelled ? "cancelled" : "failed";
+    state.error = { code: cancelled ? "cancelled" : err.code, step: err.step, message: err.message };
+    try {
+      await saveState2(ctx);
+    } catch {
+    }
+    log(`
+${cancelled ? "CANCELLED" : "FAILED"} in ${err.step}: ${err.code}: ${err.message}
+`);
+    await flush();
+    return outcome({ ok: false, status: state.status, error: state.error, device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models });
+  } finally {
+    await flush();
+  }
+}
+async function diskUsage(dir, fsx = nodeFs) {
+  const seen = /* @__PURE__ */ new Set();
+  const limiter = new Limiter(WALK_CONCURRENCY);
+  let total2 = 0;
+  const walk = async (p) => {
+    let st;
+    try {
+      st = await limiter.run(() => fsx.lstat(p));
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) return;
+    if (st.isDirectory()) {
+      let names = [];
+      try {
+        names = await limiter.run(() => fsx.readdir(p));
+      } catch {
+        return;
+      }
+      await Promise.all(names.map((n) => walk(path64.join(p, n))));
+      return;
+    }
+    if (st.nlink > 1 && st.ino) {
+      const k = `${st.dev}:${st.ino}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+    }
+    total2 += st.size;
+  };
+  await walk(dir);
+  return total2;
+}
+async function installStatus(root, helperScript, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  const state = await readState2(layout.state, deps.fs);
+  const job = runningInstall(root, deps.platform);
+  const running2 = job?.state === "running";
+  const venvExists = deps.fs.existsSync(layout.venvPython);
+  const complete = state?.status === "complete" && venvExists;
+  const anyEntry = INSTALL_ENTRIES.some((n) => deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
+  const models = {};
+  for (const m of MODEL_NAMES) {
+    const c = await deps.checkModel(layout.hfHome, m, false);
+    models[m] = { present: c.ok, bytes: MODELS[m].bytes, revision: MODELS[m].revision };
+  }
+  const { revision: pinned } = sam3Pin(deps);
+  const s3 = await findSam3(layout.hfHome, deps);
+  const sam3 = {
+    repo: SAM3_REPO,
+    license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url },
+    page: SAM3_PAGE_URL,
+    present: s3.ok,
+    usable: s3.ok && state?.sam3?.selftest?.ok !== false,
+    bytes: s3.bytes,
+    revision: s3.ok ? s3.revision : null,
+    pinned_revision: pinned,
+    source: s3.ok && s3.source ? { kind: s3.source, repo: s3.repo, revision: s3.revision } : null,
+    selftest: state?.sam3?.selftest ?? null,
+    steps: SAM3_PANEL_STEPS
+  };
+  const setting = opts.segmentPython || null;
+  const python = setting ? { source: "setting", path: setting, exists: deps.fs.existsSync(setting) } : venvExists ? { source: "managed", path: layout.venvPython, exists: true } : { source: null, path: null, exists: false };
+  const unsupported = unsupportedReason(deps.platform, deps.arch);
+  const status = {
+    root,
+    state: running2 ? "installing" : complete ? "complete" : state || anyEntry ? "partial" : "not_installed",
+    installed: complete && !running2,
+    python,
+    helper: { path: helperScript, exists: !!helperScript && deps.fs.existsSync(helperScript) },
+    versions: state?.versions ?? null,
+    device: state?.device ?? null,
+    backend: state?.backend ?? null,
+    gpu: state?.gpu ?? null,
+    models,
+    sam3,
+    selftest: state?.selftest ?? null,
+    last_error: state?.error ?? null,
+    interrupted: !running2 && state?.phase === "running",
+    disk_bytes: opts.measureDisk && deps.fs.existsSync(root) ? await diskUsage(root, deps.fs) : null,
+    supported: unsupported === null,
+    reason: unsupported ?? void 0,
+    plan: null,
+    job,
+    state_file: layout.state,
+    log: layout.log
+  };
+  if (opts.probe !== false && !complete && !running2 && unsupported === null) {
+    status.plan = await planInstall(root, helperScript, { ...opts, deps });
+    status.gpu = status.gpu ?? status.plan.gpu;
+  }
+  return status;
+}
+async function removeRuntime(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const counts = { files: 0, dirs: 0, links: 0 };
+  const result = { ok: false, root, removed: [], kept: [], root_removed: false, counts };
+  const problem = rootProblem(root, deps);
+  if (problem) return { ...result, error: { code: "root_invalid", message: problem } };
+  const job = runningInstall(root, deps.platform);
+  if (job?.state === "running") return { ...result, error: { code: "install_running", message: `An install into ${root} is running (job ${job.id}): cancel it first.` } };
+  let st;
+  try {
+    st = await deps.fs.lstat(root);
+  } catch {
+    return { ...result, ok: true };
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) return { ...result, error: { code: "root_invalid", message: `${root} is a link or a file, not the segmentation folder: nothing deleted.` } };
+  const p = pathApi(deps.platform);
+  if (!await lexists(deps.fs, p.join(root, ".chroma-seg"))) {
+    const present2 = await deps.fs.readdir(root).catch(() => []);
+    return { ...result, kept: present2, error: { code: "root_not_ours", message: `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.` } };
+  }
+  const scope = opts.scope ?? "all";
+  const names = scope === "managed" ? MANAGED_ENTRIES : KNOWN_ENTRIES;
+  for (const name of names) {
+    if (name === ".chroma-seg") continue;
+    const target = p.join(root, name);
+    if (!await lexists(deps.fs, target)) continue;
+    await removeTree(target, root, deps, counts);
+    result.removed.push(name);
+  }
+  if (scope === "all") {
+    const marker = p.join(root, ".chroma-seg");
+    if (deps.fs.existsSync(marker)) {
+      await removeTree(marker, root, deps, counts);
+      result.removed.push(".chroma-seg");
+    }
+  }
+  result.kept = await deps.fs.readdir(root).catch(() => []);
+  if (scope === "all" && result.kept.length === 0) {
+    await deps.fs.rmdir(root);
+    result.root_removed = true;
+  }
+  result.ok = true;
+  return result;
+}
+async function removeSam3(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const fail7 = (code, message) => ({ ok: false, removed: [], error: { code, message } });
+  const problem = rootProblem(root, deps);
+  if (problem) return fail7("root_invalid", problem);
+  if (runningInstall(root, deps.platform)?.state === "running") return fail7("install_running", "A segmentation install is running: cancel it first.");
+  const layout = rootLayout(root, deps.platform);
+  if (!await lexists(deps.fs, layout.marker)) return fail7("root_not_ours", `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.`);
+  const p = pathApi(deps.platform);
+  const hub = p.join(layout.hfHome, "hub");
+  const removed = [];
+  for (const repo of [sam3Mirror(deps).repo, SAM3_REPO]) {
+    const name = `models--${repo.replace("/", "--")}`;
+    for (const target of [p.join(hub, name), p.join(hub, ".locks", name)]) {
+      if (!await lexists(deps.fs, target)) continue;
+      await removeTree(target, root, deps);
+      removed.push(p.relative(root, target));
+    }
+  }
+  const state = await readState2(layout.state, deps.fs);
+  if (state?.sam3) {
+    delete state.sam3;
+    state.updated_at = iso(deps.now());
+    await writeState(layout.state, state, deps.fs);
+  }
+  return { ok: true, removed };
+}
+var childProcess4, crypto21, fs69, https2, os6, path64, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, HF_LOGIN_MESSAGE, HF_ACCESS_MESSAGE, SAM3_NO_GPU_MESSAGE, SAM3_APPLE_MESSAGE, SAM3_REVISION_MESSAGE, SAM3_ONE_OF, Limiter, WALK_CONCURRENCY, jobs;
+var init_install = __esm({
+  "src/segment/install.ts"() {
+    "use strict";
+    childProcess4 = __toESM(require("node:child_process"), 1);
+    crypto21 = __toESM(require("node:crypto"), 1);
+    fs69 = __toESM(require("node:fs"), 1);
+    https2 = __toESM(require("node:https"), 1);
+    os6 = __toESM(require("node:os"), 1);
+    path64 = __toESM(require("node:path"), 1);
+    import_node_string_decoder = require("node:string_decoder");
+    init_manifest2();
+    init_paths2();
+    STEPS = ["preflight", "uv", "python", "venv", "packages", "weights", "selftest", "prune"];
+    STEP_WEIGHT = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, weights: 23, selftest: 8, prune: 2 };
+    InstallError = class extends Error {
+      code;
+      step;
+      constructor(code, message, step3 = null) {
+        super(message);
+        this.name = "InstallError";
+        this.code = code;
+        this.step = step3;
+      }
+    };
+    CancelSignal = class {
+      flag = false;
+      handlers = /* @__PURE__ */ new Set();
+      /** The programs running under this signal now (runProgram adds and removes them): the shutdown kills them at once. */
+      children = /* @__PURE__ */ new Set();
+      get cancelled() {
+        return this.flag;
+      }
+      onCancel(fn) {
+        if (this.flag) {
+          fn();
+          return () => void 0;
+        }
+        this.handlers.add(fn);
+        return () => this.handlers.delete(fn);
+      }
+      cancel() {
+        if (this.flag) return;
+        this.flag = true;
+        for (const fn of Array.from(this.handlers)) {
+          try {
+            fn();
+          } catch {
+          }
+        }
+        this.handlers.clear();
+      }
+    };
+    nodeFs = {
+      existsSync: (p) => fs69.existsSync(p),
+      mkdir: async (p) => {
+        await fs69.promises.mkdir(p, { recursive: true });
+      },
+      readFile: (p) => fs69.promises.readFile(p),
+      writeFile: (p, d) => fs69.promises.writeFile(p, d),
+      appendFile: (p, d) => fs69.promises.appendFile(p, d),
+      rename: (a, b) => fs69.promises.rename(a, b),
+      lstat: (p) => fs69.promises.lstat(p),
+      stat: (p) => fs69.promises.stat(p),
+      readdir: (p) => fs69.promises.readdir(p),
+      unlink: (p) => fs69.promises.unlink(p),
+      rmdir: (p) => fs69.promises.rmdir(p),
+      chmod: (p, m) => fs69.promises.chmod(p, m),
+      createReadStream: (p, opts) => fs69.createReadStream(p, opts),
+      createWriteStream: (p) => fs69.createWriteStream(p)
+    };
+    DEFAULT_TIMEOUTS = {
+      probeMs: 2e4,
+      downloadConnectMs: 3e4,
+      downloadIdleMs: 6e4,
+      downloadTotalMs: 15 * 6e4,
+      extractMs: 2 * 6e4,
+      uvMs: 6e4,
+      pythonMs: 15 * 6e4,
+      venvMs: 5 * 6e4,
+      // 2.6 to 4 GB of wheels on a slow line; uv's own HTTP timeouts catch a stalled transfer long before this.
+      packagesMs: 3 * 60 * 6e4,
+      fetchMs: 2 * 60 * 6e4,
+      // Cold CUDA start took 31 s on the spike; the CPU is slower still.
+      selftestMs: 20 * 6e4,
+      pruneMs: 10 * 6e4,
+      killGraceMs: 3e3
+    };
+    INSTALL_ENTRIES = ["uv", "uv.partial", "py", "venv", "bin", "tmp", "state.json", "state.json.tmp"];
+    MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"];
+    KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", ".chroma-seg"];
+    REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
+    MAX_REDIRECTS = 5;
+    PASS_WIN = [
+      "SystemRoot",
+      "windir",
+      "SystemDrive",
+      "ComSpec",
+      "PATHEXT",
+      "NUMBER_OF_PROCESSORS",
+      "PROCESSOR_ARCHITECTURE",
+      "PROCESSOR_ARCHITEW6432",
+      "PROCESSOR_IDENTIFIER",
+      "OS",
+      "USERPROFILE",
+      "USERNAME",
+      "USERDOMAIN",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "ProgramData",
+      "ProgramFiles",
+      "ProgramFiles(x86)",
+      "ProgramW6432",
+      "CommonProgramFiles",
+      "ALLUSERSPROFILE",
+      "PUBLIC",
+      "HOMEDRIVE",
+      "HOMEPATH",
+      "COMPUTERNAME"
+    ];
+    PASS_POSIX = ["USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"];
+    PASS_NET = [
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "NO_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy",
+      "no_proxy",
+      "SSL_CERT_FILE",
+      "SSL_CERT_DIR",
+      "REQUESTS_CA_BUNDLE",
+      "CURL_CA_BUNDLE",
+      "UV_NATIVE_TLS",
+      "UV_SYSTEM_CERTS",
+      "UV_HTTP_TIMEOUT"
+    ];
+    HF_LOGIN_MESSAGE = "SAM 3 needs a Hugging Face login on this computer, and there is none. Tell the person to log in once with `hf auth login` in a terminal (Hugging Face's own tool asks for a token from huggingface.co/settings/tokens and keeps it itself). This tool never asks for, takes, prints or stores a token. Nothing was downloaded.";
+    HF_ACCESS_MESSAGE = `The Hugging Face account that is logged in has no access to ${SAM3_REPO} yet. The person requests access on the model page, ${SAM3_PAGE_URL} (it asks for contact details and agreement to the ${SAM3_LICENSE.name}), and Meta approves each request by hand, which can take time. Nothing was downloaded.`;
+    SAM3_NO_GPU_MESSAGE = "SAM 3 is not downloaded here: it needs an NVIDIA GPU, and none that this runtime can use was found (nvidia-smi, the driver). SAM 2.1 still works. Nothing was downloaded.";
+    SAM3_APPLE_MESSAGE = "SAM 3 is not downloaded here: it is not run on Apple GPUs (it was never tried there). SAM 2.1 still works. Nothing was downloaded.";
+    SAM3_REVISION_MESSAGE = `SAM 3 cannot be installed by this build: it pins no commit of ${SAM3_REPO} to download. Nothing was downloaded. SAM 2.1 still works.`;
+    SAM3_ONE_OF = [["tokenizer.json", "vocab.json"], ["processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json"]];
+    Limiter = class {
+      constructor(max) {
+        this.max = max;
+      }
+      max;
+      active = 0;
+      waiting = [];
+      async run(fn) {
+        if (this.active >= this.max) await new Promise((r) => this.waiting.push(r));
+        this.active++;
+        try {
+          return await fn();
+        } finally {
+          this.active--;
+          this.waiting.shift()?.();
+        }
+      }
+    };
+    WALK_CONCURRENCY = 32;
+    jobs = /* @__PURE__ */ new Map();
+  }
+});
+
+// src/segment/jobs.ts
+function newSegJobId() {
+  return `seg_${Date.now().toString(36)}_${crypto22.randomBytes(3).toString("hex")}`;
+}
+var crypto22, MAX_JOB_WAIT_S, KEEP_FINISHED, HOLD_MAX_MS, SegmentJobs;
+var init_jobs = __esm({
+  "src/segment/jobs.ts"() {
+    "use strict";
+    crypto22 = __toESM(require("node:crypto"), 1);
+    init_wait_for_change();
+    MAX_JOB_WAIT_S = 60;
+    KEEP_FINISHED = 20;
+    HOLD_MAX_MS = 24 * 36e5;
+    SegmentJobs = class {
+      constructor(keepFinished = KEEP_FINISHED, now = Date.now) {
+        this.keepFinished = keepFinished;
+        this.now = now;
+      }
+      keepFinished;
+      now;
+      jobs = /* @__PURE__ */ new Map();
+      listeners = /* @__PURE__ */ new Set();
+      create(kind, data, id = newSegJobId()) {
+        const t = this.now();
+        const job = { id, kind, state: "running", progress: null, result: null, error: null, started: t, updated: t, data };
+        this.jobs.set(id, job);
+        this.prune();
+        this.notify();
+        return job;
+      }
+      get(id) {
+        return this.jobs.get(id);
+      }
+      list() {
+        return [...this.jobs.values()];
+      }
+      /** A running job's progress; ignored once it has finished. */
+      progress(id, p) {
+        const job = this.jobs.get(id);
+        if (!job || job.state !== "running") return;
+        job.progress = { phase: String(p.phase), done: Number(p.done) || 0, total: Number(p.total) || 0 };
+        job.updated = this.now();
+        this.notify();
+      }
+      /**
+       * Ends a running job (the first end wins: a late result after a cancel is dropped). `hold`: a done job that is not
+       * written yet stays in memory (and its folder on disk, see isHeld) until `release` or HOLD_MAX_MS, however many
+       * other jobs finish: dropping it would leave an unknown_job and an orphan sequence folder.
+       */
+      finish(id, state, out = {}) {
+        const job = this.jobs.get(id);
+        if (!job || job.state !== "running") return false;
+        job.state = state;
+        if (out.hold) job.hold = true;
+        job.result = out.result ?? null;
+        job.error = out.error ?? null;
+        job.updated = this.now();
+        this.prune();
+        this.notify();
+        return true;
+      }
+      /** The job's result is used up (written, cancelled): it is kept or dropped like any finished job from now on. */
+      release(id) {
+        const job = this.jobs.get(id);
+        if (job) job.hold = false;
+      }
+      /** A finished job still held for its write (and younger than HOLD_MAX_MS). */
+      isHeld(id) {
+        const job = this.jobs.get(id);
+        return !!job && job.state !== "running" && job.hold === true && this.now() - job.updated < HOLD_MAX_MS;
+      }
+      /** Calls `wake` after every update; returns the function that stops it. */
+      onUpdate(wake) {
+        this.listeners.add(wake);
+        return () => {
+          this.listeners.delete(wake);
+        };
+      }
+      /** Waits up to `seconds` (at most MAX_JOB_WAIT_S) for the job to leave "running". A finished or unknown job is not waited for. */
+      async wait(id, seconds, tickMs) {
+        const job = this.jobs.get(id);
+        if (!job || job.state !== "running") return { waited_ms: 0, changed: false };
+        return waitForChange({
+          seconds,
+          maxSeconds: MAX_JOB_WAIT_S,
+          tickMs,
+          subscribe: (wake) => this.onUpdate(wake),
+          changed: () => this.jobs.get(id)?.state !== "running"
+        });
+      }
+      notify() {
+        for (const l of [...this.listeners]) {
+          try {
+            l();
+          } catch {
+          }
+        }
+      }
+      prune() {
+        const done = [...this.jobs.values()].filter((j) => j.state !== "running" && !this.isHeld(j.id)).sort((a, b) => b.updated - a.updated);
+        for (const j of done.slice(this.keepFinished)) this.jobs.delete(j.id);
+      }
+    };
+  }
+});
+
 // src/segment/worker.ts
 function installExitHook() {
   if (exitHookInstalled) return;
@@ -94684,26 +96616,26 @@ function segmentWorkers() {
 function modelCacheStamp(hubCache) {
   let repos;
   try {
-    repos = fs69.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
+    repos = fs70.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
   } catch {
     return "";
   }
   const parts = [];
   for (const repo of repos.slice(0, 50)) {
-    const dir = path64.join(hubCache, repo);
+    const dir = path65.join(hubCache, repo);
     let ref3 = "";
     try {
-      ref3 = fs69.readFileSync(path64.join(dir, "refs", "main"), "utf8").trim();
+      ref3 = fs70.readFileSync(path65.join(dir, "refs", "main"), "utf8").trim();
     } catch {
     }
     let snaps = [];
     try {
-      snaps = fs69.readdirSync(path64.join(dir, "snapshots")).sort();
+      snaps = fs70.readdirSync(path65.join(dir, "snapshots")).sort();
     } catch {
     }
     const files = snaps.slice(0, 20).map((s) => {
       try {
-        return `${s}:${fs69.readdirSync(path64.join(dir, "snapshots", s)).sort().join(",")}`;
+        return `${s}:${fs70.readdirSync(path65.join(dir, "snapshots", s)).sort().join(",")}`;
       } catch {
         return s;
       }
@@ -94712,13 +96644,13 @@ function modelCacheStamp(hubCache) {
   }
   return parts.join("|");
 }
-var childProcess4, fs69, path64, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
+var childProcess5, fs70, path65, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
 var init_worker = __esm({
   "src/segment/worker.ts"() {
     "use strict";
-    childProcess4 = __toESM(require("node:child_process"), 1);
-    fs69 = __toESM(require("node:fs"), 1);
-    path64 = __toESM(require("node:path"), 1);
+    childProcess5 = __toESM(require("node:child_process"), 1);
+    fs70 = __toESM(require("node:fs"), 1);
+    path65 = __toESM(require("node:path"), 1);
     init_paths2();
     SegmentWorkerError = class extends Error {
       constructor(code, message) {
@@ -94889,16 +96821,16 @@ var init_worker = __esm({
       }
       /** Frames of runs cut short earlier go, in the background; the job folders of requests in flight stay. */
       sweepFrames() {
-        const own2 = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path64.basename(path64.dirname(p.framesDir)));
+        const own2 = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path65.basename(path65.dirname(p.framesDir)));
         try {
           sweepJobFrames(this.root, own2, void 0, Date.now(), (dir) => {
-            fs69.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
+            fs70.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
           });
         } catch {
         }
       }
       async launch() {
-        const spawnFn = this.o.spawn ?? childProcess4.spawn;
+        const spawnFn = this.o.spawn ?? childProcess5.spawn;
         const args = [...this.o.pythonArgs ?? ["-I"], this.helper, "serve", "--idle", String(this.o.idleSeconds ?? 600)];
         const cold = !this.answeredOnce || this.invalidated;
         const startMs = cold ? this.o.firstStartTimeoutMs ?? this.o.startTimeoutMs ?? FIRST_START_TIMEOUT_MS : this.o.startTimeoutMs ?? 12e4;
@@ -94909,7 +96841,7 @@ var init_worker = __esm({
         this.invalidated = false;
         let cwd;
         try {
-          fs69.mkdirSync(this.root, { recursive: true });
+          fs70.mkdirSync(this.root, { recursive: true });
           cwd = this.root;
         } catch {
           cwd = void 0;
@@ -95109,19 +97041,19 @@ var init_worker = __esm({
         if (!file2) return;
         try {
           if (this.logBytes < 0) {
-            fs69.mkdirSync(path64.dirname(file2), { recursive: true });
+            fs70.mkdirSync(path65.dirname(file2), { recursive: true });
             try {
-              this.logBytes = fs69.statSync(file2).size;
+              this.logBytes = fs70.statSync(file2).size;
             } catch {
               this.logBytes = 0;
             }
           }
           const max = this.o.logMaxBytes ?? LOG_MAX_BYTES;
           if (this.logBytes + text.length > max && this.logBytes > 0) {
-            fs69.renameSync(file2, `${file2}.1`);
+            fs70.renameSync(file2, `${file2}.1`);
             this.logBytes = 0;
           }
-          fs69.appendFileSync(file2, text);
+          fs70.appendFileSync(file2, text);
           this.logBytes += Buffer.byteLength(text);
         } catch {
         }
@@ -95829,7 +97761,7 @@ async function detectOccluders(o) {
   for (let k = 0; k < n; k++) {
     const i = prep.at[k];
     const H = hAt(prep.track, o.times[i]);
-    const s = H ? sampleOf(decodePngFile(path65.join(o.framesDir, frameName2(i))), H, rb, prep.polyRef, W, Hc) : null;
+    const s = H ? sampleOf(decodePngFile(path66.join(o.framesDir, frameName2(i))), H, rb, prep.polyRef, W, Hc) : null;
     if (s) {
       sampled.push(s);
       frames.push(i);
@@ -95878,7 +97810,7 @@ function matteSources(result, objects, segDir, fileBase) {
     const h = helperObjs.find((x) => x.id === o.id) ?? {};
     const m = (Array.isArray(h.outputs) ? h.outputs : []).find((x) => x.kind === "matte_rgba");
     const num5 = (v) => typeof v === "number" ? v : v === null ? null : void 0;
-    out.set(o.id, { dir: m?.dir ?? path65.join(segDir, o.name), base: m?.base ?? `${fileBase}_${o.name}`, first: num5(h.first), last: num5(h.last) });
+    out.set(o.id, { dir: m?.dir ?? path66.join(segDir, o.name), base: m?.base ?? `${fileBase}_${o.name}`, first: num5(h.first), last: num5(h.last) });
   }
   return out;
 }
@@ -95886,9 +97818,9 @@ function samMaskReader(sources, W, Hc) {
   return (id, frame) => {
     const s = sources.get(id);
     if (!s || outside(s, frame)) return null;
-    const file2 = path65.join(s.dir, `${s.base}_${pad5(frame)}.png`);
-    if (!fs70.existsSync(file2)) return null;
-    const png = import_pngjs11.PNG.sync.read(fs70.readFileSync(file2));
+    const file2 = path66.join(s.dir, `${s.base}_${pad5(frame)}.png`);
+    if (!fs71.existsSync(file2)) return null;
+    const png = import_pngjs11.PNG.sync.read(fs71.readFileSync(file2));
     const m = new Uint8Array(W * Hc);
     if (png.width === W && png.height === Hc) {
       for (let i = 0; i < m.length; i++) m[i] = png.data[i * 4 + 3] >= 128 ? 1 : 0;
@@ -95904,14 +97836,14 @@ function samMaskReader(sources, W, Hc) {
   };
 }
 async function writeUnionSequence(o) {
-  fs70.mkdirSync(o.dir, { recursive: true });
-  const fileOf2 = (s, i) => path65.join(s.dir, `${s.base}_${pad5(i)}.png`);
+  fs71.mkdirSync(o.dir, { recursive: true });
+  const fileOf2 = (s, i) => path66.join(s.dir, `${s.base}_${pad5(i)}.png`);
   let size = null;
   for (const s of o.sources) {
     for (let i = 0; i < o.frames && !size; i++) {
       const f = fileOf2(s, i);
-      if (fs70.existsSync(f)) {
-        const p = import_pngjs11.PNG.sync.read(fs70.readFileSync(f));
+      if (fs71.existsSync(f)) {
+        const p = import_pngjs11.PNG.sync.read(fs71.readFileSync(f));
         size = { width: p.width, height: p.height };
       }
     }
@@ -95932,27 +97864,27 @@ async function writeUnionSequence(o) {
   let decoded = 0;
   for (let i = 0; i < o.frames; i++) {
     if (o.isCancelled?.()) throw new Cancelled();
-    const dest = path65.join(o.dir, `${o.base}_${pad5(i)}.png`);
-    const on = o.sources.filter((s) => !outside(s, i) && fs70.existsSync(fileOf2(s, i)));
+    const dest = path66.join(o.dir, `${o.base}_${pad5(i)}.png`);
+    const on = o.sources.filter((s) => !outside(s, i) && fs71.existsSync(fileOf2(s, i)));
     if (on.length) {
       first = first ?? i;
       last = i;
       present2++;
     }
-    if (!on.length) fs70.writeFileSync(dest, blank);
-    else if (on.length === 1) fs70.copyFileSync(fileOf2(on[0], i), dest);
+    if (!on.length) fs71.writeFileSync(dest, blank);
+    else if (on.length === 1) fs71.copyFileSync(fileOf2(on[0], i), dest);
     else {
       const png = new import_pngjs11.PNG({ width: size.width, height: size.height });
       const out = png.data;
       for (let k = 0; k < out.length; k += 4) out[k] = out[k + 1] = out[k + 2] = 255;
       for (const s of on) {
-        const p = import_pngjs11.PNG.sync.read(fs70.readFileSync(fileOf2(s, i)));
+        const p = import_pngjs11.PNG.sync.read(fs71.readFileSync(fileOf2(s, i)));
         decoded++;
         if (p.width !== size.width || p.height !== size.height) throw new Error(`${fileOf2(s, i)} is ${p.width}x${p.height}, the other mattes ${size.width}x${size.height}`);
         const a = p.data;
         for (let k = 3; k < out.length; k += 4) if (a[k] > out[k]) out[k] = a[k];
       }
-      fs70.writeFileSync(dest, import_pngjs11.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
+      fs71.writeFileSync(dest, import_pngjs11.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
       await (o.tick ?? yieldLoop10)();
     }
     if (i % 50 === 49) await (o.tick ?? yieldLoop10)();
@@ -95983,7 +97915,7 @@ async function runAuto(job, base, deps) {
   const { jobs: jobs2 } = deps;
   const dropFrames = () => {
     try {
-      fs70.rmSync(d.framesDir, { recursive: true, force: true });
+      fs71.rmSync(d.framesDir, { recursive: true, force: true });
     } catch {
     }
   };
@@ -96039,7 +97971,7 @@ async function runAuto(job, base, deps) {
     }
     jobs2.progress(job.id, { phase: "union", done: 0, total: d.frames });
     const sources = matteSources(final, d.objects, d.segDir, d.fileBase);
-    const dir = path65.join(d.segDir, UNION_OBJ);
+    const dir = path66.join(d.segDir, UNION_OBJ);
     const base2 = `${d.fileBase}_${UNION_OBJ}`;
     const u = await writeUnionSequence({ sources: [...sources.values()], frames: d.frames, dir, base: base2, isCancelled: () => d.cancelRequested });
     a.union = { dir, base: base2, first: u.first, last: u.last, frames: u.frames };
@@ -96111,12 +98043,12 @@ function autoResult(d) {
     notes
   };
 }
-var fs70, path65, import_pngjs11, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
+var fs71, path66, import_pngjs11, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
 var init_segment_auto = __esm({
   "src/tools/ext/segment-auto.ts"() {
     "use strict";
-    fs70 = __toESM(require("node:fs"), 1);
-    path65 = __toESM(require("node:path"), 1);
+    fs71 = __toESM(require("node:fs"), 1);
+    path66 = __toESM(require("node:path"), 1);
     import_pngjs11 = __toESM(require_png(), 1);
     init_zod();
     init_paths2();
@@ -96273,43 +98205,43 @@ function helperObjects(prompts, o) {
 function pngSize(file2) {
   let fd = null;
   try {
-    fd = fs71.openSync(file2, "r");
+    fd = fs72.openSync(file2, "r");
     const b = Buffer.alloc(24);
-    if (fs71.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
+    if (fs72.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
     return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
   } catch {
     return null;
   } finally {
-    if (fd !== null) fs71.closeSync(fd);
+    if (fd !== null) fs72.closeSync(fd);
   }
 }
 function moveFile(from, to) {
   try {
-    fs71.renameSync(from, to);
+    fs72.renameSync(from, to);
   } catch (err) {
     if (err.code !== "EXDEV") throw err;
-    fs71.copyFileSync(from, to);
-    fs71.rmSync(from, { force: true });
+    fs72.copyFileSync(from, to);
+    fs72.rmSync(from, { force: true });
   }
 }
 function isOurs2(dir) {
-  return fs71.existsSync(path66.join(dir, MARKER));
+  return fs72.existsSync(path67.join(dir, MARKER));
 }
 function ourSegFolders(plates, base) {
   let names = [];
   try {
-    names = fs71.readdirSync(plates);
+    names = fs72.readdirSync(plates);
   } catch {
     return [];
   }
   const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} seg( \\d+)?$`, "i");
-  return names.filter((n) => re.test(n)).map((n) => path66.join(plates, n)).filter(isOurs2);
+  return names.filter((n) => re.test(n)).map((n) => path67.join(plates, n)).filter(isOurs2);
 }
 function earlierRunFolders(plates, base, run2, current) {
   return ourSegFolders(plates, base).filter((dir) => {
     if (normPath4(dir) === normPath4(current)) return false;
     try {
-      const m = JSON.parse(fs71.readFileSync(path66.join(dir, MARKER), "utf8"));
+      const m = JSON.parse(fs72.readFileSync(path67.join(dir, MARKER), "utf8"));
       return m.name === run2.name && m.comp_id === run2.comp_id;
     } catch {
       return false;
@@ -96318,16 +98250,16 @@ function earlierRunFolders(plates, base, run2, current) {
 }
 function freshSegFolder(plates, base, jobId, run2) {
   for (let k = 1; k < 1e3; k++) {
-    const dir = path66.join(plates, segFolderName(base, k));
-    if (fs71.existsSync(dir)) continue;
-    fs71.mkdirSync(dir, { recursive: true });
-    fs71.writeFileSync(path66.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
+    const dir = path67.join(plates, segFolderName(base, k));
+    if (fs72.existsSync(dir)) continue;
+    fs72.mkdirSync(dir, { recursive: true });
+    fs72.writeFileSync(path67.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
     return dir;
   }
   throw new PlanarError("refused", `Every folder name from '${segFolderName(base, 1)}' to '${segFolderName(base, 999)}' is taken in ${plates}.`);
 }
 function removeOurs(dir) {
-  if (dir && isOurs2(dir)) fs71.rmSync(dir, { recursive: true, force: true });
+  if (dir && isOurs2(dir)) fs72.rmSync(dir, { recursive: true, force: true });
 }
 function segmentMismatches(after, want) {
   const m = [];
@@ -96353,23 +98285,26 @@ async function readHost8(ctx, opId, tag, host, args) {
   const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL5} ${tag}`, mutates: false, toolName: TOOL5 });
   return res.result;
 }
-function chooseModel(asked, probe, hasText) {
+function chooseModel(asked, probe, hasText, sam3Selftest) {
   const s3 = probe.sam3;
+  const failed = sam3Selftest && sam3Selftest.ok === false ? sam3Selftest : null;
   let model2;
   let by;
   if (asked) {
     model2 = asked;
     by = "asked";
-  } else if (s3?.usable && !s3.slow) {
+  } else if (s3?.usable && !s3.slow && !failed) {
     model2 = "sam3";
     by = "default: SAM 3 is installed and runs on this machine's GPU";
   } else {
     model2 = DEFAULT_SEGMENT_MODEL;
-    by = "default: SAM 2.1 large (SAM 3 is not installed, or not usable on a GPU here)";
+    by = failed && s3?.usable ? "default: SAM 2.1 large (SAM 3's self-test failed on this machine, so it is used only when asked for)" : "default: SAM 2.1 large (SAM 3 is not installed, or not usable on a GPU here)";
   }
   if (hasText && model2 !== "sam3") {
-    const why = asked ? `you asked for the model ${asked}` : s3 && !s3.present ? SAM3_MISSING : s3?.reason ? `SAM 3 cannot run here: ${s3.reason}` : SAM3_MISSING;
-    return { ok: false, error: "text_needs_sam3", message: `A text prompt needs SAM 3 and cannot run: ${why}${asked ? ". Leave model out, or pass sam3." : ""} Boxes and clicks work with SAM 2.1 without it.` };
+    const selftestWhy = failed && s3?.usable ? `SAM 3's self-test failed on this machine (${failed.message ?? "no message"}), so it is not picked on its own` : null;
+    const why = asked ? `you asked for the model ${asked}` : selftestWhy ?? (s3 && !s3.present ? SAM3_MISSING : s3?.reason ? `SAM 3 cannot run here: ${s3.reason}` : SAM3_MISSING);
+    const tail = asked ? ". Leave model out, or pass sam3." : selftestWhy ? ". Pass model sam3 to use it anyway." : "";
+    return { ok: false, error: "text_needs_sam3", message: `A text prompt needs SAM 3 and cannot run: ${why}${tail} Boxes and clicks work with SAM 2.1 without it.` };
   }
   if (model2 === "sam3") {
     if (!s3) return { ok: false, error: "sam3_unavailable", message: `This segmentation helper does not know SAM 3: ae_segment_setup { action: "install", reinstall: true } updates the runtime (with the user's yes), or the segment.python setting points at an older one.` };
@@ -96398,13 +98333,13 @@ function createSegmentTools(options = {}) {
     return {
       ok: false,
       error: broken ? "segment_runtime_missing" : "segment_worker_failed",
-      message: `${errMessage16(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow: ae_segment_setup status says what is wrong with the managed runtime (install with reinstall repairs it, with the user's agreement), or fix the Python the segment.python setting names.` : `The helper's log: ${path66.join(rt.root, "logs", "worker.log")}.`}`,
+      message: `${errMessage16(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow: ae_segment_setup status says what is wrong with the managed runtime (install with reinstall repairs it, with the user's agreement), or fix the Python the segment.python setting names.` : `The helper's log: ${path67.join(rt.root, "logs", "worker.log")}.`}`,
       python: rt.python
     };
   }
   function discard(job) {
     try {
-      fs71.rmSync(job.data.framesDir, { recursive: true, force: true });
+      fs72.rmSync(job.data.framesDir, { recursive: true, force: true });
       removeOurs(job.data.segDir);
     } catch {
     }
@@ -96453,9 +98388,9 @@ function createSegmentTools(options = {}) {
       const sources = mine.map((i) => {
         const h = helperObjs.find((o) => o.name === i.layer_name) ?? {};
         const out = (Array.isArray(h.outputs) ? h.outputs : []).find((q) => q.kind === "matte_rgba");
-        return { dir: out?.dir ?? path66.join(d.segDir, String(i.layer_name)), base: out?.base ?? `${d.fileBase}_${i.layer_name}`, first: typeof h.first === "number" ? h.first : null, last: typeof h.last === "number" ? h.last : null };
+        return { dir: out?.dir ?? path67.join(d.segDir, String(i.layer_name)), base: out?.base ?? `${d.fileBase}_${i.layer_name}`, first: typeof h.first === "number" ? h.first : null, last: typeof h.last === "number" ? h.last : null };
       });
-      const dir = path66.join(d.segDir, x.name);
+      const dir = path67.join(d.segDir, x.name);
       const base = `${d.fileBase}_${x.name}`;
       const u = await writeUnionSequence({ sources, frames: d.frames, dir, base, isCancelled: () => d.cancelRequested });
       const id = d.objects.find((o) => o.name === x.name)?.id ?? unions.length + 1;
@@ -96469,7 +98404,7 @@ function createSegmentTools(options = {}) {
     const d = job.data;
     const dropFrames = () => {
       try {
-        fs71.rmSync(d.framesDir, { recursive: true, force: true });
+        fs72.rmSync(d.framesDir, { recursive: true, force: true });
       } catch {
       }
     };
@@ -96549,11 +98484,11 @@ function createSegmentTools(options = {}) {
     const objects = layerObjs.map((o) => {
       const h = helperObjs.find((x) => x.id === o.id) ?? {};
       const out = (Array.isArray(h.outputs) ? h.outputs : []).find((x) => x.kind === "matte_rgba");
-      const dir = out?.dir ?? path66.join(d.segDir, o.name);
+      const dir = out?.dir ?? path67.join(d.segDir, o.name);
       const base = out?.base ?? `${d.fileBase}_${o.name}`;
-      return { o, h, dir, first: path66.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
+      return { o, h, dir, first: path67.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
     });
-    const missing = objects.filter((x) => !fs71.existsSync(x.first));
+    const missing = objects.filter((x) => !fs72.existsSync(x.first));
     if (missing.length) {
       return { ok: false, state: "done", job_id: job.id, error: "write_failed", message: `The matte sequence of ${missing.map((x) => `'${x.o.display}'`).join(", ")} is not on disk (${missing[0].first}). Run again.` };
     }
@@ -96753,7 +98688,8 @@ function createSegmentTools(options = {}) {
       return startFailure(err, rt.runtime);
     }
     const hasText = (prompts ?? []).some((p) => p.text !== void 0);
-    const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText);
+    const installed = await readState2(path67.join(rt.runtime.root, "state.json"));
+    const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText, installed?.sam3?.selftest ?? null);
     if (!chosen.ok) return { ok: false, error: chosen.error, message: chosen.message };
     const model2 = chosen.model;
     if (model2 !== "sam3" && SEGMENT_MODEL_NAMES.includes(model2) && probe.models && probe.models[model2] === false) {
@@ -96766,12 +98702,12 @@ function createSegmentTools(options = {}) {
     }
     const jobId = newSegJobId();
     const dir = jobDir(rt.runtime.root, jobId);
-    const framesDir = path66.join(dir, "frames");
+    const framesDir = path67.join(dir, "frames");
     const name = args.name ?? (prompts ? prompts[0].name : AUTO_NAME);
     const label2 = `${TOOL5}(${compId})`;
     const dropRender = () => {
       try {
-        fs71.rmSync(dir, { recursive: true, force: true });
+        fs72.rmSync(dir, { recursive: true, force: true });
       } catch {
       }
     };
@@ -96819,7 +98755,7 @@ function createSegmentTools(options = {}) {
         }
       },
       body: async (env, prep2) => {
-        fs71.mkdirSync(framesDir, { recursive: true });
+        fs72.mkdirSync(framesDir, { recursive: true });
         const t0 = Date.now();
         let size = null;
         for (let i = 0; i < prep2.times.length; i++) {
@@ -96827,7 +98763,7 @@ function createSegmentTools(options = {}) {
           const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: env.plateId, time: prep2.times[i], frameIndex: i, framesDir: env.framesDir, toolName: TOOL5 });
           env.budget.spend();
           if (!size) size = pngSize(shot.path);
-          moveFile(shot.path, path66.join(framesDir, frameName2(i)));
+          moveFile(shot.path, path67.join(framesDir, frameName2(i)));
           await yieldLoop11();
         }
         return { rendered: prep2.times.length, budget: false, seconds: (Date.now() - t0) / 1e3, size };
@@ -96875,11 +98811,11 @@ function createSegmentTools(options = {}) {
       size: [prep.width, prep.height],
       objects: prep.objects.map((o) => o.text ? { id: o.id, name: o.name, text: o.text.text, ...o.text.region ? { region: o.text.region } : {}, ...o.text.select ? { select: o.text.select } : {}, ...o.text.min_score !== void 0 ? { min_score: o.text.min_score } : {} } : { id: o.id, name: o.name, prompts: o.prompts }),
       ...hasText ? { max_instances: args.max_instances ?? 8 } : {},
-      outputs: [{ kind: "matte_rgba", dir: path66.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
+      outputs: [{ kind: "matte_rgba", dir: path67.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
       // the helper cleans by default
       ...args.clean === false ? { clean: false } : {},
-      review: { path: path66.join(dir, "review.png"), tiles: 6 },
-      stats_path: path66.join(dir, "stats.json")
+      review: { path: path67.join(dir, "review.png"), tiles: 6 },
+      stats_path: path67.join(dir, "stats.json")
     };
     const renderInfo = { frames: n, seconds: Math.round(body.seconds * 10) / 10, size: body.size ?? null, hidden_layers: prep.hidden, ...w !== prep.width ? { scaled_prompts: true } : {} };
     const job = jobs2.create(
@@ -96962,16 +98898,17 @@ function createSegmentTools(options = {}) {
     }
   ];
 }
-var fs71, path66, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, SelectSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, SAM3_MISSING, sharedWorker, segmentTools;
+var fs72, path67, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, SelectSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, SAM3_MISSING, sharedWorker, segmentTools;
 var init_segment = __esm({
   "src/tools/ext/segment.ts"() {
     "use strict";
-    fs71 = __toESM(require("node:fs"), 1);
-    path66 = __toESM(require("node:path"), 1);
+    fs72 = __toESM(require("node:fs"), 1);
+    path67 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
     init_receipts();
+    init_install();
     init_jobs();
     init_paths2();
     init_manifest2();
@@ -97099,1928 +99036,6 @@ var init_segment = __esm({
     SAM3_MISSING = `SAM 3 is not installed (its weights are not in the model cache). Only the person can install it, in the panel: ${SAM3_PANEL_STEPS} Tell them that; no tool installs SAM 3.`;
     sharedWorker = null;
     segmentTools = createSegmentTools();
-  }
-});
-
-// src/segment/install.ts
-function defaultDeps() {
-  return {
-    platform: process.platform,
-    arch: process.arch,
-    env: process.env,
-    spawn: childProcess5.spawn,
-    spawnSync: childProcess5.spawnSync,
-    download: (req) => httpsDownload(req),
-    fs: nodeFs,
-    kill: (pid, signal) => process.kill(pid, signal),
-    now: () => Date.now(),
-    homedir: () => os6.homedir(),
-    checkModel: (hfHome, name, hash2) => checkModel(hfHome, name, nodeFs, process.platform, hash2)
-  };
-}
-function withDeps(partial2) {
-  const d = { ...defaultDeps(), ...partial2 ?? {} };
-  if (!partial2?.checkModel) d.checkModel = (hfHome, name, hash2) => checkModel(hfHome, name, d.fs, d.platform, hash2);
-  if (partial2?.spawn && !partial2.spawnSync) d.spawnSync = void 0;
-  return d;
-}
-function rootLayout(root, platform, overrides = {}) {
-  const p = platform === "win32" ? path67.win32 : path67.posix;
-  const venv = p.join(root, "venv");
-  const helper = helperDirs(root, platform, overrides.hfHome);
-  return {
-    root,
-    uvDir: p.join(root, "uv"),
-    uvExe: p.join(root, "uv", platform === "win32" ? "uv.exe" : "uv"),
-    pyDir: p.join(root, "py"),
-    venv,
-    venvPython: managedPython(root, platform),
-    sitePackages: platform === "win32" ? p.join(venv, "Lib", "site-packages") : p.join(venv, "lib", "python3.12", "site-packages"),
-    cacheDir: overrides.cacheDir ?? p.join(root, "cache"),
-    hfHome: helper.hfHome,
-    torchHome: helper.torchHome,
-    cudaCache: helper.cudaCache,
-    tmp: p.join(root, "tmp"),
-    binDir: p.join(root, "bin"),
-    logs: p.join(root, "logs"),
-    log: p.join(root, "logs", "install.log"),
-    state: p.join(root, "state.json"),
-    marker: p.join(root, ".chroma-seg")
-  };
-}
-function pathApi(platform) {
-  return platform === "win32" ? path67.win32 : path67.posix;
-}
-function isInside3(child, parent, platform) {
-  const p = pathApi(platform);
-  const rel = p.relative(p.resolve(parent), p.resolve(child));
-  return rel !== "" && !rel.startsWith("..") && !p.isAbsolute(rel);
-}
-function envGet(env, name, platform) {
-  if (env[name] !== void 0) return env[name];
-  if (platform !== "win32") return void 0;
-  const lower2 = name.toLowerCase();
-  for (const k of Object.keys(env)) if (k.toLowerCase() === lower2) return env[k];
-  return void 0;
-}
-function systemRoot(deps) {
-  return envGet(deps.env, "SystemRoot", deps.platform) || envGet(deps.env, "windir", deps.platform) || "C:\\Windows";
-}
-function firstExisting(deps, candidates) {
-  for (const c of candidates) {
-    try {
-      if (deps.fs.existsSync(c)) return c;
-    } catch {
-    }
-  }
-  return null;
-}
-function systemTool(deps, name) {
-  if (deps.platform === "win32") {
-    const sys32 = path67.win32.join(systemRoot(deps), "System32");
-    if (name === "tar") return firstExisting(deps, [path67.win32.join(sys32, "tar.exe")]);
-    if (name === "taskkill") return firstExisting(deps, [path67.win32.join(sys32, "taskkill.exe")]);
-    if (name === "reg") return firstExisting(deps, [path67.win32.join(sys32, "reg.exe")]);
-    if (name === "powershell") return firstExisting(deps, [path67.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")]);
-    return null;
-  }
-  if (name === "tar") return firstExisting(deps, ["/usr/bin/tar", "/bin/tar"]);
-  if (name === "df") return firstExisting(deps, ["/bin/df", "/usr/bin/df"]);
-  return null;
-}
-function nvidiaSmiCandidates(deps) {
-  if (deps.platform === "win32") {
-    const programFiles = envGet(deps.env, "ProgramW6432", deps.platform) || envGet(deps.env, "ProgramFiles", deps.platform) || "C:\\Program Files";
-    return [
-      path67.win32.join(systemRoot(deps), "System32", "nvidia-smi.exe"),
-      path67.win32.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
-    ];
-  }
-  if (deps.platform === "linux") return ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"];
-  return [];
-}
-function iso(ms) {
-  return new Date(ms).toISOString();
-}
-function gb2(bytes) {
-  return `${(bytes / 1e9).toFixed(1)} GB`;
-}
-async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
-  const pid = child.pid;
-  if (pid === void 0) return;
-  if (deps.platform === "win32") {
-    const taskkill = systemTool(deps, "taskkill");
-    if (taskkill) {
-      await new Promise((resolve15) => {
-        let done = false;
-        const finish2 = () => {
-          if (!done) {
-            done = true;
-            resolve15();
-          }
-        };
-        try {
-          const k = deps.spawn(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
-          k.on("error", finish2);
-          k.on("exit", finish2);
-          setTimeout(finish2, Math.max(graceMs, 1e3) * 3);
-        } catch {
-          finish2();
-        }
-      });
-      return;
-    }
-    try {
-      child.kill();
-    } catch {
-    }
-    return;
-  }
-  try {
-    deps.kill(-pid, "SIGTERM");
-  } catch {
-    return;
-  }
-  await new Promise((resolve15) => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve15();
-    const t = setTimeout(() => {
-      try {
-        deps.kill(-pid, "SIGKILL");
-      } catch {
-      }
-      resolve15();
-    }, graceMs);
-    child.once("exit", () => {
-      clearTimeout(t);
-      resolve15();
-    });
-  });
-}
-function killTreeSync(pid, deps) {
-  if (deps.platform === "win32") {
-    const taskkill = systemTool(deps, "taskkill");
-    if (!taskkill || !deps.spawnSync) return;
-    try {
-      deps.spawnSync(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore", timeout: 1e4 });
-    } catch {
-    }
-    return;
-  }
-  try {
-    deps.kill(-pid, "SIGKILL");
-  } catch {
-  }
-}
-function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
-  const keep = opts.keepLines ?? 200;
-  return new Promise((resolve15, reject) => {
-    if (opts.cancel?.cancelled) {
-      resolve15({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
-      return;
-    }
-    let child;
-    try {
-      child = deps.spawn(file2, args, {
-        cwd: opts.cwd,
-        env: opts.env,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        // POSIX: its own process group, so a cancel reaches everything it starts.
-        detached: deps.platform !== "win32"
-      });
-    } catch (e) {
-      reject(e);
-      return;
-    }
-    const tracked = opts.cancel?.children;
-    tracked?.add(child);
-    const out = { stdout: [], stderr: [] };
-    const partial2 = { stdout: "", stderr: "" };
-    let timedOut = false;
-    let cancelled = false;
-    let settled = false;
-    let exited = null;
-    const pushLine = (stream, line) => {
-      const list3 = out[stream];
-      list3.push(line);
-      if (list3.length > keep) list3.shift();
-      try {
-        opts.onLine?.(line, stream);
-      } catch {
-      }
-    };
-    const decoders = { stdout: new import_node_string_decoder.StringDecoder("utf8"), stderr: new import_node_string_decoder.StringDecoder("utf8") };
-    const onData = (stream) => (chunk2) => {
-      const text = partial2[stream] + (Buffer.isBuffer(chunk2) ? decoders[stream].write(chunk2) : chunk2);
-      const lines = text.split(/\r\n|\n|\r/);
-      partial2[stream] = lines.pop() ?? "";
-      for (const l of lines) if (l.length > 0) pushLine(stream, l);
-    };
-    child.stdout?.on("data", onData("stdout"));
-    child.stderr?.on("data", onData("stderr"));
-    const finish2 = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unCancel();
-      tracked?.delete(child);
-      for (const s of ["stdout", "stderr"]) {
-        if (partial2[s].length > 0) pushLine(s, partial2[s]);
-        partial2[s] = "";
-      }
-      resolve15({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
-    };
-    const killAndSettle = () => {
-      void killTree(child, deps, graceMs);
-      setTimeout(finish2, graceMs * 4);
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killAndSettle();
-    }, opts.timeoutMs);
-    const unCancel = opts.cancel ? opts.cancel.onCancel(() => {
-      cancelled = true;
-      killAndSettle();
-    }) : () => void 0;
-    child.on("error", (e) => {
-      tracked?.delete(child);
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unCancel();
-      reject(e);
-    });
-    child.on("exit", (code, signal) => {
-      exited = { code, signal };
-      tracked?.delete(child);
-      setTimeout(finish2, graceMs);
-    });
-    child.on("close", (code, signal) => {
-      if (!exited) exited = { code, signal };
-      finish2();
-    });
-  });
-}
-function httpsDownload(req, deps = {}) {
-  const request3 = deps.request ?? https2.request;
-  const fsx = deps.fs ?? nodeFs;
-  const t = {
-    connectMs: req.timeouts?.connectMs ?? DEFAULT_TIMEOUTS.downloadConnectMs,
-    idleMs: req.timeouts?.idleMs ?? DEFAULT_TIMEOUTS.downloadIdleMs,
-    totalMs: req.timeouts?.totalMs ?? DEFAULT_TIMEOUTS.downloadTotalMs
-  };
-  const part2 = `${req.dest}.part`;
-  const expected = req.sha256.toLowerCase();
-  return new Promise((resolve15, reject) => {
-    let settled = false;
-    let current = null;
-    let sink = null;
-    const totalTimer = setTimeout(() => fail7(new InstallError("timeout", `Download of ${req.url} took longer than ${Math.round(t.totalMs / 1e3)} s`)), t.totalMs);
-    const unCancel = req.cancel ? req.cancel.onCancel(() => fail7(new InstallError("cancelled", "Cancelled during the download"))) : () => void 0;
-    const cleanup = async () => {
-      clearTimeout(totalTimer);
-      unCancel();
-      if (sink) {
-        const s = sink;
-        sink = null;
-        await new Promise((r) => {
-          if (s.destroyed || s.writableFinished) return r();
-          s.once("close", () => r());
-          s.destroy();
-        });
-      }
-      try {
-        await fsx.unlink(part2);
-      } catch {
-      }
-    };
-    function fail7(e) {
-      if (settled) return;
-      settled = true;
-      try {
-        current?.destroy(e);
-      } catch {
-      }
-      void cleanup().then(() => reject(e));
-    }
-    const get2 = (url3, redirects) => {
-      let parsed;
-      try {
-        parsed = new URL(url3);
-      } catch {
-        fail7(new InstallError("download_failed", `Not a URL: ${url3}`));
-        return;
-      }
-      if (parsed.protocol !== "https:") {
-        fail7(new InstallError("download_failed", `Refused a download over ${parsed.protocol.replace(":", "")}: ${url3} (https only)`));
-        return;
-      }
-      let connectTimer = null;
-      let idleTimer = null;
-      const clearTimers = () => {
-        if (connectTimer) clearTimeout(connectTimer);
-        if (idleTimer) clearTimeout(idleTimer);
-        connectTimer = idleTimer = null;
-      };
-      const armIdle = (r5) => {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => r5.destroy(new InstallError("timeout", `No data from ${parsed.host} for ${Math.round(t.idleMs / 1e3)} s`)), t.idleMs);
-      };
-      const r = request3(parsed.toString(), { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
-        clearTimers();
-        const status = res.statusCode ?? 0;
-        if (REDIRECTS.has(status)) {
-          res.resume();
-          const loc = res.headers.location;
-          if (!loc) return fail7(new InstallError("download_failed", `HTTP ${status} without a Location from ${parsed.host}`));
-          if (redirects >= MAX_REDIRECTS) return fail7(new InstallError("download_failed", `More than ${MAX_REDIRECTS} redirects from ${req.url}`));
-          return get2(new URL(loc, parsed).toString(), redirects + 1);
-        }
-        if (status !== 200) {
-          res.resume();
-          return fail7(new InstallError("download_failed", `HTTP ${status} from ${parsed.host} for ${req.url}`));
-        }
-        const announced = Number(res.headers["content-length"]);
-        const total2 = Number.isFinite(announced) && announced > 0 ? announced : null;
-        if (req.bytes !== void 0 && total2 !== null && total2 !== req.bytes) {
-          res.resume();
-          return fail7(new InstallError("size_mismatch", `${req.url} is ${total2} bytes, the manifest says ${req.bytes}`));
-        }
-        const hash2 = crypto22.createHash("sha256");
-        let done = 0;
-        let lastReport = 0;
-        sink = fsx.createWriteStream(part2);
-        sink.on("error", (e) => fail7(new InstallError("download_failed", `Cannot write ${part2}: ${e.message}`)));
-        armIdle(r);
-        res.on("data", (chunk2) => {
-          if (settled) return;
-          armIdle(r);
-          hash2.update(chunk2);
-          done += chunk2.length;
-          if (sink && !sink.write(chunk2)) {
-            res.pause();
-            sink.once("drain", () => res.resume());
-          }
-          const now = Date.now();
-          if (req.onProgress && now - lastReport >= 250) {
-            lastReport = now;
-            req.onProgress(done, total2 ?? req.bytes ?? null);
-          }
-        });
-        res.on("error", (e) => fail7(new InstallError("download_failed", `Download of ${req.url} broke off: ${e.message}`)));
-        res.on("end", () => {
-          clearTimers();
-          if (settled) return;
-          const s = sink;
-          if (!s) return;
-          s.end(() => {
-            if (settled) return;
-            const got = hash2.digest("hex");
-            if (total2 !== null && done !== total2) return fail7(new InstallError("download_failed", `${req.url} ended after ${done} of ${total2} bytes`));
-            if (got !== expected) return fail7(new InstallError("sha_mismatch", `sha256 of ${req.url} is ${got}, the manifest says ${expected}: the file was deleted`));
-            sink = null;
-            fsx.rename(part2, req.dest).then(
-              () => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(totalTimer);
-                unCancel();
-                req.onProgress?.(done, done);
-                resolve15({ bytes: done, sha256: got, url: url3 });
-              },
-              (e) => fail7(new InstallError("download_failed", `Cannot rename ${part2}: ${e.message}`))
-            );
-          });
-        });
-      });
-      current = r;
-      connectTimer = setTimeout(() => r.destroy(new InstallError("timeout", `No answer from ${parsed.host} in ${Math.round(t.connectMs / 1e3)} s`)), t.connectMs);
-      r.on("error", (e) => {
-        clearTimers();
-        fail7(e instanceof InstallError ? e : new InstallError("download_failed", `Download of ${url3} failed: ${e.message}`));
-      });
-      r.end();
-    };
-    get2(req.url, 0);
-  });
-}
-function parseNvidiaSmi(text, withComputeCap = true) {
-  const out = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    const parts = line.split(",").map((s) => s.trim());
-    const tail = withComputeCap ? 3 : 2;
-    if (parts.length < tail + 1) continue;
-    const fields = parts.slice(-tail);
-    const name = parts.slice(0, parts.length - tail).join(", ");
-    const mem = Number(fields[0]);
-    const cc = withComputeCap && /^\d+\.\d+$/.test(fields[1]) ? fields[1] : null;
-    const driver = fields[tail - 1];
-    out.push({ name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null });
-  }
-  return out;
-}
-async function probeGpus(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
-  const smi = firstExisting(deps, nvidiaSmiCandidates(deps));
-  if (!smi) return { nvidia_smi: null, gpus: [] };
-  const env = baseEnv(deps, null);
-  try {
-    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
-    if (r.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r.stdout.join("\n")) };
-    const r219 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
-    if (r219.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r219.stdout.join("\n"), false) };
-    return { nvidia_smi: smi, gpus: [], error: (r219.stderr.concat(r219.stdout).join(" ") || `exit ${r219.code}`).slice(0, 300) };
-  } catch (e) {
-    return { nvidia_smi: smi, gpus: [], error: e instanceof Error ? e.message : String(e) };
-  }
-}
-function parseDfAvailableBytes2(text) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const m = /\s(\d+)\s+(\d+)\s+(\d+)\s+\d+%/.exec(lines[i]);
-    if (m) return parseInt(m[3], 10) * 1024;
-  }
-  return null;
-}
-async function freeBytes(dir, deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
-  try {
-    if (deps.platform === "win32") {
-      const m = /^([A-Za-z]):[\\/]/.exec(dir);
-      const ps = systemTool(deps, "powershell");
-      if (!m || !ps) return null;
-      const r5 = await runProgram(deps, ps, ["-NoProfile", "-NonInteractive", "-Command", `(Get-PSDrive -Name ${m[1].toUpperCase()}).Free`], { env: baseEnv(deps, null), timeoutMs });
-      const text = r5.stdout.join("").trim();
-      return r5.code === 0 && /^\d+$/.test(text) ? Number(text) : null;
-    }
-    const df = systemTool(deps, "df");
-    if (!df) return null;
-    let probe = dir;
-    while (probe && !deps.fs.existsSync(probe) && path67.posix.dirname(probe) !== probe) probe = path67.posix.dirname(probe);
-    const r = await runProgram(deps, df, ["-Pk", probe], { env: baseEnv(deps, null), timeoutMs });
-    return r.code === 0 ? parseDfAvailableBytes2(r.stdout.join("\n")) : null;
-  } catch {
-    return null;
-  }
-}
-async function longPathsEnabled(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
-  if (deps.platform !== "win32") return true;
-  const reg = systemTool(deps, "reg");
-  if (!reg) return null;
-  try {
-    const r = await runProgram(deps, reg, ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "/v", "LongPathsEnabled"], { env: baseEnv(deps, null), timeoutMs });
-    const m = /LongPathsEnabled\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(r.stdout.join("\n"));
-    if (m) return parseInt(m[1], 16) === 1;
-    return r.code === 1 ? false : null;
-  } catch {
-    return null;
-  }
-}
-function longPathNeed(layout, lockSpec) {
-  const venvDepth = layout.sitePackages.length + 1;
-  const cacheDepth = layout.cacheDir.length + UV_CACHE_ARCHIVE_PREFIX_CHARS;
-  const deepest = Math.max(venvDepth, cacheDepth) + lockSpec.deepest_path_chars;
-  return { deepest, needed: deepest > WIN_MAX_PATH_CHARS };
-}
-function driverMajor(driver) {
-  if (!driver) return null;
-  const m = /^(\d+)/.exec(driver);
-  return m ? Number(m[1]) : null;
-}
-function compareDriver(a, b) {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d;
-  }
-  return 0;
-}
-function chooseBuild(input2) {
-  const reason = unsupportedReason(input2.platform, input2.arch);
-  const key = platformKey(input2.platform, input2.arch);
-  if (reason || !key) return { supported: false, reason: reason ?? "unsupported platform", platform_key: null, device: "cpu", backend: "cpu", lock: null, gpu: null, notes: [] };
-  if (key === "mac-arm64") return { supported: true, platform_key: key, device: "mps", backend: "mps", lock: lockFor(key, "mps"), gpu: null, notes: [] };
-  const notes = [];
-  const cpu = (note, gpu2) => {
-    notes.push(note);
-    return { supported: true, platform_key: key, device: "cpu", backend: "cpu", lock: lockFor(key, "cpu"), gpu: gpu2, notes };
-  };
-  const ranked = input2.gpus.slice().sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
-  const gpu = ranked[0] ?? null;
-  if (input2.device === "cpu") return cpu("CPU build as asked (no CUDA download); segmentation runs on the processor, slower.", gpu);
-  if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, about 9 s a frame with large.", null);
-  const major = driverMajor(gpu.driver);
-  if (major === null || major < CUDA12_MIN_DRIVER_MAJOR) {
-    return cpu(
-      `NVIDIA driver ${gpu.driver ?? "unknown"} on ${gpu.name} is older than ${CUDA12_MIN_DRIVER_MAJOR}, which PyTorch's CUDA 12 builds need: the CPU build. Update the NVIDIA driver and install again to use the GPU.`,
-      gpu
-    );
-  }
-  const cc = gpu.compute_capability === null ? null : Number(gpu.compute_capability);
-  let backend;
-  if (cc === null) {
-    backend = "cu126";
-    notes.push(`nvidia-smi does not report ${gpu.name}'s compute capability: the CUDA 12.6 build, which has the widest range of GPUs.`);
-  } else if (cc >= CUDA_BUILDS.cu128.min_compute_capability) {
-    backend = "cu128";
-    if (cc > CUDA_BUILDS.cu128.max_compute_capability) notes.push(`${gpu.name} (compute capability ${gpu.compute_capability}) is newer than the build's kernels: the self-test will tell whether it runs.`);
-  } else if (cc >= CUDA_BUILDS.cu126.min_compute_capability) {
-    backend = "cu126";
-    notes.push(
-      `${gpu.name} has compute capability ${gpu.compute_capability}; PyTorch's CUDA 12.8 build starts at 7.5, so this installs the CUDA 12.6 build of the same torch 2.11.0, which still has kernels for it.`
-    );
-  } else {
-    return cpu(`${gpu.name} has compute capability ${gpu.compute_capability}, older than any PyTorch CUDA build supports (5.0): the CPU build.`, gpu);
-  }
-  const ga = CUDA_BUILDS[backend].toolkit_driver[input2.platform === "win32" ? "win32" : "linux"];
-  if (gpu.driver && compareDriver(gpu.driver, ga) < 0) {
-    notes.push(`Driver ${gpu.driver} is older than ${ga}, the one CUDA ${backend === "cu128" ? "12.8" : "12.6"} shipped with; it runs through CUDA's minor-version compatibility. If the self-test fails, update the NVIDIA driver.`);
-  }
-  if (ranked.length > 1) notes.push(`${ranked.length} NVIDIA GPUs; chose for ${gpu.name}.`);
-  return { supported: true, platform_key: key, device: "cuda", backend, lock: lockFor(key, backend), gpu, notes };
-}
-async function readState2(file2, fsx = nodeFs) {
-  try {
-    const j = JSON.parse((await fsx.readFile(file2)).toString("utf8"));
-    return j && j.schema === 1 ? j : null;
-  } catch {
-    return null;
-  }
-}
-async function writeState(file2, state, fsx) {
-  const tmp = `${file2}.tmp`;
-  await fsx.writeFile(tmp, JSON.stringify(state, null, 1));
-  await renameRetry(fsx, tmp, file2, 8, 50);
-}
-function baseEnv(deps, layout) {
-  const env = {};
-  const names = deps.platform === "win32" ? PASS_WIN.concat(PASS_NET) : PASS_POSIX.concat(PASS_NET);
-  for (const n of names) {
-    const v = envGet(deps.env, n, deps.platform);
-    if (v !== void 0 && v !== "") env[n] = v;
-  }
-  if (deps.platform === "win32") {
-    const sr = systemRoot(deps);
-    env.SystemRoot = sr;
-    env.PATH = [path67.win32.join(sr, "System32"), sr, path67.win32.join(sr, "System32", "Wbem")].join(";");
-  } else {
-    env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
-  }
-  env.NO_COLOR = "1";
-  if (layout) {
-    const p = pathApi(deps.platform);
-    if (deps.platform === "win32") {
-      env.TEMP = layout.tmp;
-      env.TMP = layout.tmp;
-    } else {
-      env.TMPDIR = layout.tmp;
-      env.HOME = p.join(layout.tmp, "home");
-      env.XDG_CACHE_HOME = p.join(layout.tmp, "xdg", "cache");
-      env.XDG_DATA_HOME = p.join(layout.tmp, "xdg", "data");
-      env.XDG_CONFIG_HOME = p.join(layout.tmp, "xdg", "config");
-      env.XDG_STATE_HOME = p.join(layout.tmp, "xdg", "state");
-      env.XDG_BIN_HOME = layout.binDir;
-    }
-  }
-  return env;
-}
-function uvEnv(deps, layout) {
-  const p = pathApi(deps.platform);
-  const env = baseEnv(deps, layout);
-  env.UV_CACHE_DIR = layout.cacheDir;
-  env.UV_PYTHON_INSTALL_DIR = layout.pyDir;
-  env.UV_PYTHON_BIN_DIR = layout.binDir;
-  env.UV_TOOL_DIR = p.join(layout.tmp, "uv-tools");
-  env.UV_TOOL_BIN_DIR = layout.binDir;
-  env.UV_CREDENTIALS_DIR = p.join(layout.tmp, "uv-credentials");
-  env.UV_NO_CONFIG = "1";
-  env.UV_PYTHON_PREFERENCE = "only-managed";
-  env.UV_PYTHON_DOWNLOADS = "manual";
-  env.UV_NO_MODIFY_PATH = "1";
-  env.UV_PYTHON_INSTALL_BIN = "0";
-  env.UV_PYTHON_INSTALL_REGISTRY = "0";
-  env.UV_NO_ENV_FILE = "1";
-  if (deps.platform !== "darwin") env.UV_LINK_MODE = "hardlink";
-  return env;
-}
-function helperRunEnv(deps, layout, online, login = false) {
-  const env = { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
-  if (online && login) env.HF_TOKEN_PATH = hfTokenPath(deps);
-  return env;
-}
-function hfTokenPath(deps) {
-  const p = pathApi(deps.platform);
-  const own2 = envGet(deps.env, "HF_TOKEN_PATH", deps.platform);
-  if (own2) return own2;
-  const home = envGet(deps.env, "HF_HOME", deps.platform);
-  return p.join(home || p.join(deps.homedir(), ".cache", "huggingface"), "token");
-}
-async function realHfAccess(deps, layout, helperScript) {
-  if (!helperScript || !deps.fs.existsSync(helperScript) || !deps.fs.existsSync(layout.venvPython)) return { checked: false, logged_in: null, access: null, note: "The runtime is not installed yet, so the Hugging Face login is checked just before SAM 3 is downloaded." };
-  try {
-    const r = await runProgram(deps, layout.venvPython, ["-I", "-u", helperScript, "hf_access"], { env: helperRunEnv(deps, layout, true, true), timeoutMs: 3e4 });
-    const j = lastJson(r.stdout);
-    if (!j || j.ok !== true) return { checked: false, logged_in: null, access: null, note: "The Hugging Face check did not answer." };
-    const b = (v) => typeof v === "boolean" ? v : null;
-    return { checked: true, logged_in: b(j.logged_in), access: b(j.access), ...typeof j.error === "string" ? { note: String(j.message ?? j.error).slice(0, 200) } : {} };
-  } catch (e) {
-    return { checked: false, logged_in: null, access: null, note: `The Hugging Face check failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
-  }
-}
-async function sam3Refusal(deps, layout, helperScript, notes) {
-  const hf = await (deps.hfAccess ?? realHfAccess)(deps, layout, helperScript);
-  if (hf.note) notes.push(hf.note);
-  if (hf.checked && hf.logged_in === false) return { code: "hf_login_missing", message: HF_LOGIN_MESSAGE };
-  if (hf.checked && hf.access === false) return { code: "hf_access_missing", message: HF_ACCESS_MESSAGE };
-  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
-  if (!revision) return { code: "sam3_revision_unset", message: SAM3_REVISION_MESSAGE };
-  return null;
-}
-function sam3Pin(deps) {
-  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
-  if (deps.sam3Files !== void 0) return { revision, files: deps.sam3Files };
-  return { revision, files: revision !== null && revision === SAM3_REVISION ? SAM3_FILES : null };
-}
-async function checkSam3(hfHome, fsx, platform, revision, files = null, hash2 = false, repo = SAM3_REPO) {
-  const p = pathApi(platform);
-  const root = p.join(hfHome, "hub", `models--${repo.replace("/", "--")}`, "snapshots");
-  if (revision && files) {
-    const r = await checkFiles(p.join(root, revision), files, fsx, platform, hash2);
-    let bytes = 0;
-    for (const f of files) {
-      try {
-        bytes += (await fsx.stat(p.join(root, revision, f.path))).size;
-      } catch {
-      }
-    }
-    const present2 = files.some((f) => !r.problems.includes(`${f.path} missing`));
-    return { present: present2, ok: r.ok, revision, bytes, problems: r.problems };
-  }
-  let revs = [];
-  if (revision) revs = [revision];
-  else {
-    try {
-      revs = await fsx.readdir(root);
-    } catch {
-      revs = [];
-    }
-  }
-  let best = { present: false, ok: false, revision, bytes: 0, problems: ["config.json missing"] };
-  for (const r of revs) {
-    const dir = p.join(root, r);
-    const problems = [];
-    let bytes = 0;
-    let present2 = false;
-    const size = async (f) => {
-      try {
-        return (await fsx.stat(p.join(dir, f))).size;
-      } catch {
-        return null;
-      }
-    };
-    for (const f of ["config.json", "model.safetensors"]) {
-      const sz = await size(f);
-      if (sz === null || sz === 0) problems.push(`${f} missing`);
-      else {
-        present2 = true;
-        bytes += sz;
-      }
-    }
-    for (const group of SAM3_ONE_OF) {
-      let any2 = false;
-      for (const f of group) if (await size(f) !== null) any2 = true;
-      if (!any2) problems.push(`one of ${group.join(", ")} missing`);
-    }
-    const c = { present: present2, ok: present2 && problems.length === 0, revision: r, bytes, problems };
-    if (c.ok) return c;
-    if (!best.present || c.present) best = c;
-  }
-  return best;
-}
-function sam3Mirror(deps) {
-  return deps.sam3Mirror ?? { repo: SAM3_MIRROR_REPO, revision: SAM3_MIRROR_REVISION };
-}
-async function findSam3(hfHome, deps, hash2 = false) {
-  const pin = sam3Pin(deps);
-  const mirror = sam3Mirror(deps);
-  const sources = [
-    { source: "mirror", repo: mirror.repo, revision: mirror.revision },
-    { source: "meta", repo: SAM3_REPO, revision: pin.revision }
-  ];
-  let partial2 = null;
-  let last = null;
-  for (const s of sources) {
-    last = await checkSam3(hfHome, deps.fs, deps.platform, s.revision, pin.files, hash2, s.repo);
-    if (last.ok) return { ...last, source: s.source, repo: s.repo };
-    if (last.present && !partial2) partial2 = { ...last, source: s.source, repo: s.repo };
-  }
-  return partial2 ?? { ...last, source: null, repo: null };
-}
-function snapshotDir(hfHome, spec, platform) {
-  const p = pathApi(platform);
-  return p.join(hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "snapshots", spec.revision);
-}
-async function hashFile(file2, fsx, kind, size) {
-  const h = crypto22.createHash(kind === "sha256" ? "sha256" : "sha1");
-  if (kind === "git") h.update(`blob ${size}\0`);
-  await new Promise((resolve15, reject) => {
-    const s = fsx.createReadStream(file2, { highWaterMark: 4 << 20 });
-    s.on("data", (c) => h.update(c));
-    s.on("error", reject);
-    s.on("end", () => resolve15());
-  });
-  return h.digest("hex");
-}
-async function checkModel(hfHome, name, fsx, platform, hash2) {
-  const spec = MODELS[name];
-  const r = await checkFiles(snapshotDir(hfHome, spec, platform), spec.files, fsx, platform, hash2);
-  return { model: name, ...r };
-}
-async function checkFiles(dir, files, fsx, platform, hash2) {
-  const problems = [];
-  let present2 = true;
-  for (const f of files) {
-    const file2 = pathApi(platform).join(dir, f.path);
-    let size;
-    try {
-      size = (await fsx.stat(file2)).size;
-    } catch {
-      present2 = false;
-      problems.push(`${f.path} missing`);
-      continue;
-    }
-    if (size !== f.bytes) {
-      problems.push(`${f.path} is ${size} bytes, expected ${f.bytes}`);
-      continue;
-    }
-    if (hash2) {
-      if (f.sha256) {
-        const got = await hashFile(file2, fsx, "sha256", size);
-        if (got !== f.sha256) problems.push(`${f.path} sha256 ${got}, expected ${f.sha256}`);
-      } else if (f.git_oid) {
-        const got = await hashFile(file2, fsx, "git", size);
-        if (got !== f.git_oid) problems.push(`${f.path} git blob ${got}, expected ${f.git_oid}`);
-      }
-    }
-  }
-  return { present: present2, ok: present2 && problems.length === 0, problems };
-}
-async function pinMainRef(layout, spec, deps) {
-  const p = pathApi(deps.platform);
-  const refs = p.join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "refs");
-  const main = p.join(refs, "main");
-  let current = null;
-  try {
-    current = (await deps.fs.readFile(main)).toString("utf8").trim();
-  } catch {
-    current = null;
-  }
-  if (current === spec.revision) return;
-  if (current !== null && !isInside3(layout.hfHome, layout.root, deps.platform)) return;
-  await deps.fs.mkdir(refs);
-  await deps.fs.writeFile(main, spec.revision);
-}
-async function removeTree(target, root, deps, counts = { files: 0, dirs: 0, links: 0 }, limiter = new Limiter(WALK_CONCURRENCY)) {
-  if (!isInside3(target, root, deps.platform)) throw new InstallError("root_invalid", `Refused to delete ${target}: it is not inside ${root}`);
-  const fsx = deps.fs;
-  let st;
-  try {
-    st = await limiter.run(() => fsx.lstat(target));
-  } catch (e) {
-    if (e.code === "ENOENT") return counts;
-    throw e;
-  }
-  if (st.isSymbolicLink()) {
-    try {
-      await limiter.run(() => fsx.unlink(target));
-    } catch {
-      await limiter.run(() => fsx.rmdir(target));
-    }
-    counts.links++;
-    return counts;
-  }
-  if (st.isDirectory()) {
-    const names = await limiter.run(() => fsx.readdir(target));
-    await Promise.all(names.map((name) => removeTree(pathApi(deps.platform).join(target, name), root, deps, counts, limiter)));
-    await limiter.run(() => fsx.rmdir(target));
-    counts.dirs++;
-    return counts;
-  }
-  try {
-    await limiter.run(() => fsx.unlink(target));
-  } catch (e) {
-    const code = e.code;
-    if (code !== "EPERM" && code !== "EACCES") throw e;
-    await limiter.run(async () => {
-      await fsx.chmod(target, 438);
-      await fsx.unlink(target);
-    });
-  }
-  counts.files++;
-  return counts;
-}
-function rootProblem(root, deps) {
-  const p = pathApi(deps.platform);
-  if (!root || !p.isAbsolute(root)) return `The segmentation folder must be an absolute path, not "${root}".`;
-  const resolved = p.resolve(root);
-  if (p.parse(resolved).root === resolved) return `The segmentation folder cannot be a drive's top folder (${resolved}).`;
-  if (deps.platform === "win32" && /^\\\\/.test(resolved)) return `The segmentation folder must be on a local drive, not a network share (${resolved}).`;
-  const home = deps.homedir();
-  if (home && (p.resolve(home) === resolved || isInside3(home, resolved, deps.platform))) return `The segmentation folder cannot be the home folder or a folder above it (${resolved}).`;
-  return null;
-}
-async function unknownEntries(root, fsx) {
-  let names;
-  try {
-    names = await fsx.readdir(root);
-  } catch {
-    return [];
-  }
-  const known = new Set(KNOWN_ENTRIES);
-  return names.filter((n) => !known.has(n));
-}
-function lockDirOf(helperScript, opts, platform) {
-  if (opts.lockDir) return opts.lockDir;
-  return helperScript ? pathApi(platform).dirname(helperScript) : null;
-}
-async function planInstall(root, helperScript, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
-  const p = pathApi(deps.platform);
-  const notes = [];
-  const base = (choice2) => ({
-    ok: false,
-    root,
-    supported: choice2?.supported ?? false,
-    platform_key: choice2?.platform_key ?? null,
-    device: choice2?.device ?? "cpu",
-    backend: choice2?.backend ?? "cpu",
-    lock: null,
-    models: [],
-    gpu: choice2?.gpu ?? null,
-    gpus: [],
-    sizes: null,
-    free_bytes: null,
-    required_free_bytes: null,
-    long_paths: null,
-    notes,
-    summary: ""
-  });
-  const refuse3 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
-  const unsupported = unsupportedReason(deps.platform, deps.arch);
-  if (unsupported) return refuse3(base(null), "unsupported_platform", unsupported);
-  const rp = rootProblem(root, deps);
-  if (rp) return refuse3(base(null), "root_invalid", rp);
-  const probe = await probeGpus(deps, t.probeMs);
-  if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
-  const choice = chooseBuild({ platform: deps.platform, arch: deps.arch, gpus: probe.gpus, device: opts.device });
-  notes.push(...choice.notes);
-  const plan2 = base(choice);
-  plan2.gpus = probe.gpus;
-  if (!choice.lock) return refuse3(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
-  const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
-  const bad4 = models.filter((m) => m !== "sam3" && !MODEL_NAMES.includes(m));
-  if (bad4.length) return refuse3(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
-  const wantsSam3 = models.includes("sam3");
-  if (wantsSam3 && !models.some((m) => m !== "sam3")) {
-    models.unshift(DEFAULT_MODEL[choice.device]);
-    notes.push(`SAM 2.1 ${DEFAULT_MODEL[choice.device]} is installed with SAM 3: it is the fallback for machines and jobs SAM 3 cannot run, and the install's self-test runs on it.`);
-  }
-  plan2.models = models;
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
-  if (wantsSam3) {
-    plan2.sam3 = { license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url }, page: SAM3_PAGE_URL, bytes: SAM3_BYTES, steps: SAM3_PANEL_STEPS };
-    const alreadyHere = (await findSam3(layout.hfHome, deps)).ok;
-    if (!alreadyHere && choice.device !== "cuda") return refuse3(plan2, "sam3_device_unsupported", choice.device === "mps" ? SAM3_APPLE_MESSAGE : SAM3_NO_GPU_MESSAGE);
-  }
-  const lockDir = lockDirOf(helperScript, opts, deps.platform);
-  const lockPath = lockDir ? opts.lockDir ? path67.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
-  plan2.lock = lockPath ? { file: choice.lock.file, path: lockPath } : null;
-  plan2.sizes = estimateSizes(choice.lock, models);
-  plan2.required_free_bytes = requiredFreeBytes(plan2.sizes);
-  if (deps.platform === "win32") {
-    const need = longPathNeed(layout, choice.lock);
-    const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
-    plan2.long_paths = { deepest_chars: need.deepest, limit_chars: WIN_MAX_PATH_CHARS, needed: need.needed, enabled };
-    if (need.needed && enabled !== true) {
-      return refuse3(
-        plan2,
-        "long_paths",
-        `The segmentation folder ${root} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over ${WIN_MAX_PATH_CHARS}, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). Set the segment root setting to a short folder such as C:\\chroma-seg, or have an administrator set LongPathsEnabled to 1, then install again.`
-      );
-    }
-    const venvDrive = /^([A-Za-z]):/.exec(layout.venv)?.[1]?.toUpperCase();
-    const cacheDrive = /^([A-Za-z]):/.exec(layout.cacheDir)?.[1]?.toUpperCase();
-    if (venvDrive && cacheDrive && venvDrive !== cacheDrive) notes.push(`The uv cache (${layout.cacheDir}) is on another drive than the venv: uv copies instead of hardlinking, so the packages take their space twice.`);
-  }
-  plan2.free_bytes = await freeBytes(root, deps, t.probeMs);
-  if (plan2.free_bytes === null) notes.push(`Free space on ${root}'s drive could not be read; the install needs about ${gb2(plan2.required_free_bytes)}.`);
-  else if (plan2.free_bytes < plan2.required_free_bytes) {
-    return refuse3(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
-  }
-  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse3(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
-  const unknown2 = await unknownEntries(root, deps.fs);
-  if (unknown2.length > 0 && !deps.fs.existsSync(layout.marker)) {
-    return refuse3(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
-  }
-  if (opts.requireHelper !== false && (!helperScript || !deps.fs.existsSync(helperScript))) {
-    return refuse3(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
-  }
-  const s = plan2.sizes;
-  const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
-  plan2.ok = true;
-  const sam2 = models.filter((m) => m !== "sam3");
-  plan2.summary = `Downloads about ${gb2(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${sam2.join(", ")} weights${wantsSam3 ? ` and SAM 3 (about ${gb2(SAM3_BYTES)})` : ""}) and uses about ${gb2(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.` + (wantsSam3 ? ` SAM 3 is Meta's, under the ${SAM3_LICENSE.name} (${SAM3_LICENSE.url}), not Apache-2.0 like SAM 2.1: use and distribution are allowed under its own terms, with trade-control restrictions. Its weights come from a public, unmodified copy of Meta's files (${sam3Mirror(deps).repo} on Hugging Face), and from ${SAM3_REPO} only if that copy is gone.` : "");
-  return plan2;
-}
-function rootKey(root, platform) {
-  const r = pathApi(platform).resolve(root);
-  return platform === "win32" || platform === "darwin" ? r.toLowerCase() : r;
-}
-function runningInstall(root, platform = process.platform) {
-  const j = jobs.get(rootKey(root, platform));
-  return j ? j.progress() : null;
-}
-function startInstall(root, helperScript, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const key = rootKey(root, deps.platform);
-  const existing = jobs.get(key);
-  if (existing && existing.progress().state === "running") throw new InstallError("install_running", `An install into ${root} is already running (job ${existing.id}).`);
-  const id = `seg-install-${deps.now().toString(36)}-${crypto22.randomBytes(3).toString("hex")}`;
-  const cancel = new CancelSignal();
-  const startedMs = deps.now();
-  const progress = {
-    id,
-    root,
-    state: "running",
-    step: "preflight",
-    step_index: 1,
-    steps_total: STEPS.length,
-    percent: 0,
-    message: "Checking this machine",
-    started_at: iso(startedMs),
-    updated_at: iso(startedMs)
-  };
-  const report2 = (patch) => {
-    Object.assign(progress, patch, { updated_at: iso(deps.now()) });
-    try {
-      opts.onProgress?.({ ...progress });
-    } catch {
-    }
-  };
-  const job = {
-    id,
-    root,
-    promise: Promise.resolve(null),
-    progress: () => ({ ...progress }),
-    cancel: () => cancel.cancel(),
-    killNow: () => {
-      for (const child of Array.from(cancel.children)) {
-        if (child.pid !== void 0) killTreeSync(child.pid, deps);
-      }
-      cancel.cancel();
-    }
-  };
-  jobs.set(key, job);
-  const failed = (e) => ({
-    ok: false,
-    root,
-    status: "partial",
-    error: { code: e instanceof InstallError ? e.code : "internal", step: e instanceof InstallError ? e.step : progress.step, message: e instanceof Error ? e.message : String(e) },
-    notes: [],
-    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
-    log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log
-  });
-  job.promise = runInstall(root, helperScript, opts, deps, cancel, report2, startedMs).catch(failed).then((outcome) => {
-    report2({
-      state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
-      percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
-      message: outcome.ok ? outcome.stopped_after ? `Stopped after ${outcome.stopped_after}` : "Installed" : outcome.error?.message ?? "Failed",
-      error: outcome.error ? { code: outcome.error.code, message: outcome.error.message } : void 0
-    });
-    return outcome;
-  });
-  return job;
-}
-function killInstallsSync() {
-  let n = 0;
-  for (const job of Array.from(jobs.values())) {
-    if (job.progress().state !== "running") continue;
-    job.killNow();
-    n++;
-  }
-  return n;
-}
-async function cancelInstall(root, opts = {}) {
-  const platform = opts.platform ?? process.platform;
-  const job = jobs.get(rootKey(root, platform));
-  if (!job || job.progress().state !== "running") return { cancelled: false, progress: job ? job.progress() : null };
-  job.cancel();
-  await Promise.race([job.promise, new Promise((r) => setTimeout(r, opts.waitMs ?? 3e4).unref?.())]);
-  return { cancelled: true, progress: job.progress() };
-}
-function stepBase(step3) {
-  let s = 0;
-  for (const n of STEPS) {
-    if (n === step3) break;
-    s += STEP_WEIGHT[n];
-  }
-  return s;
-}
-function stepProgress(ctx, step3, fraction, message) {
-  const f = Math.min(1, Math.max(0, fraction));
-  const patch = { step: step3, step_index: STEPS.indexOf(step3) + 1, percent: Math.round((stepBase(step3) + STEP_WEIGHT[step3] * f) * 10) / 10 };
-  if (message) patch.message = message;
-  if (step3 !== "weights") patch.download_percent = void 0;
-  ctx.report(patch);
-}
-async function saveState2(ctx) {
-  ctx.state.updated_at = iso(ctx.deps.now());
-  await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
-}
-function exitError(step3, code, r) {
-  const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
-  return new InstallError(code, `${step3} failed (exit ${r.code}): ${tail || "no output"}`, step3);
-}
-async function runStep(ctx, step3, code, file2, args, env, timeoutMs, onLine, returnOnExit = false) {
-  ctx.log(`$ ${[file2, ...args].map((a) => /\s/.test(a) ? `"${a}"` : a).join(" ")}
-`);
-  ctx.log(`  env: ${Object.keys(env).filter((k) => /^(UV_|HF_|TORCH_|CUDA_|PYTORCH_|TEMP|TMP|HOME|XDG_|PATH$)/.test(k)).map((k) => `${k}=${env[k]}`).join(" ")}
-`);
-  const r = await runProgram(ctx.deps, file2, args, {
-    env,
-    cwd: ctx.layout.root,
-    timeoutMs,
-    cancel: ctx.cancel,
-    onLine: (line, stream) => {
-      ctx.log(`  ${stream === "stderr" ? "!" : ">"} ${line}
-`);
-      onLine?.(line, stream);
-    }
-  }, ctx.t.killGraceMs);
-  ctx.log(`  exit ${r.code}${r.signal ? ` (${r.signal})` : ""}${r.timedOut ? " (timed out)" : ""}${r.cancelled ? " (cancelled)" : ""}
-`);
-  if (r.cancelled || ctx.cancel.cancelled) throw new InstallError("cancelled", `Cancelled during ${step3}`, step3);
-  if (r.timedOut) throw new InstallError("timeout", `${step3} took longer than ${Math.round(timeoutMs / 1e3)} s and was stopped`, step3);
-  if (r.code !== 0 && !returnOnExit) throw exitError(step3, code, r);
-  return r;
-}
-async function renameRetry(fsx, from, to, tries = 5, delayMs = 400) {
-  for (let i = 1; ; i++) {
-    try {
-      await fsx.rename(from, to);
-      return;
-    } catch (e) {
-      const code = e.code;
-      if (i >= tries || code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw e;
-      await new Promise((r) => setTimeout(r, delayMs * i));
-    }
-  }
-}
-async function lexists(fsx, p) {
-  try {
-    await fsx.lstat(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function lastJson(lines) {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const l = lines[i].trim();
-    if (!l.startsWith("{")) continue;
-    try {
-      const j = JSON.parse(l);
-      if (j && typeof j === "object" && "ok" in j) return j;
-    } catch {
-    }
-  }
-  return null;
-}
-async function cleanStart(ctx) {
-  const removed = [];
-  for (const name of INSTALL_ENTRIES) {
-    const target = pathApi(ctx.deps.platform).join(ctx.layout.root, name);
-    if (!await lexists(ctx.deps.fs, target)) continue;
-    await removeTree(target, ctx.layout.root, ctx.deps);
-    removed.push(name);
-  }
-  return removed;
-}
-async function stepUv(ctx, platform) {
-  const { deps, layout } = ctx;
-  const p = pathApi(deps.platform);
-  const asset = UV_ASSETS[platform];
-  const dlDir = p.join(layout.tmp, "downloads");
-  await deps.fs.mkdir(dlDir);
-  const archive = p.join(dlDir, p.basename(new URL(asset.url).pathname));
-  stepProgress(ctx, "uv", 0, `Downloading uv ${UV_VERSION} (${(asset.bytes / 1e6).toFixed(0)} MB)`);
-  ctx.log(`download ${asset.url} -> ${archive} (sha256 ${asset.sha256})
-`);
-  const res = await deps.download({
-    url: asset.url,
-    dest: archive,
-    sha256: asset.sha256,
-    bytes: asset.bytes,
-    cancel: ctx.cancel,
-    timeouts: { connectMs: ctx.t.downloadConnectMs, idleMs: ctx.t.downloadIdleMs, totalMs: ctx.t.downloadTotalMs },
-    onProgress: (done, total2) => stepProgress(ctx, "uv", total2 ? 0.7 * done / total2 : 0)
-  });
-  ctx.log(`  ${res.bytes} bytes from ${res.url}, sha256 ok
-`);
-  const tar = systemTool(deps, "tar");
-  if (!tar) throw new InstallError("extract_failed", "No system tar (Windows: %SystemRoot%\\System32\\tar.exe; macOS and Linux: /usr/bin/tar).", "uv");
-  const partial2 = p.join(layout.root, "uv.partial");
-  if (deps.fs.existsSync(partial2)) await removeTree(partial2, layout.root, deps);
-  await deps.fs.mkdir(partial2);
-  const args = asset.archive === "zip" ? ["-x", "-f", archive, "-C", partial2] : ["-x", "-z", "-f", archive, "-C", partial2, "--strip-components", String(asset.strip)];
-  await runStep(ctx, "uv", "extract_failed", tar, args, baseEnv(deps, layout), ctx.t.extractMs);
-  const exe = p.join(partial2, asset.exe);
-  if (!deps.fs.existsSync(exe)) throw new InstallError("extract_failed", `uv's archive did not hold ${asset.exe}`, "uv");
-  if (deps.platform !== "win32") await deps.fs.chmod(exe, 493);
-  await renameRetry(deps.fs, partial2, layout.uvDir);
-  await deps.fs.unlink(archive).catch(() => void 0);
-  const v = await runStep(ctx, "uv", "uv_failed", layout.uvExe, ["--version"], uvEnv(deps, layout), ctx.t.uvMs);
-  const line = v.stdout.join(" ").trim();
-  if (!new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(line)) throw new InstallError("uv_failed", `uv says "${line}", expected uv ${UV_VERSION}`, "uv");
-}
-async function stepPackages(ctx, lockSpec, lockPath) {
-  const { deps, layout } = ctx;
-  const args = [
-    "pip",
-    "install",
-    "--python",
-    layout.venvPython,
-    "--require-hashes",
-    "--no-build",
-    "--strict",
-    "-r",
-    lockPath,
-    "--index-url",
-    lockSpec.index_url,
-    ...lockSpec.extra_index_urls.flatMap((u) => ["--extra-index-url", u]),
-    "--index-strategy",
-    lockSpec.index_strategy
-  ];
-  let announced = 0;
-  let downloaded = 0;
-  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and transformers (${gb2(lockSpec.download_bytes)} to download)`);
-  await runStep(ctx, "packages", "packages_failed", layout.uvExe, args, uvEnv(deps, layout), ctx.t.packagesMs, (line) => {
-    const l = line.trim();
-    if (/^Resolved \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.03, l);
-    else if (/^Downloading \S+/.test(l)) {
-      announced++;
-      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
-    } else if (/^Downloaded \S+/.test(l)) {
-      downloaded++;
-      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
-    } else if (/^Prepared \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.9, l);
-    else if (/^Installed \d+ packages?/.test(l)) stepProgress(ctx, "packages", 1, l);
-  });
-}
-async function discardWeights(ctx, spec) {
-  const { deps, layout } = ctx;
-  const dir = pathApi(deps.platform).join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`);
-  if (!isInside3(dir, layout.root, deps.platform)) {
-    ctx.log(`weights ${spec.repo}: failed its hashes but lives outside ${layout.root} (${dir}); left in place, delete it by hand
-`);
-    return;
-  }
-  try {
-    await removeTree(dir, layout.root, deps);
-    ctx.log(`weights ${spec.repo}: failed its hashes, deleted ${dir}
-`);
-  } catch (e) {
-    ctx.log(`weights ${spec.repo}: failed its hashes and could not be deleted (${e instanceof Error ? e.message : String(e)}): delete ${dir} by hand
-`);
-  }
-}
-async function fetchSam3(ctx, helperScript, source, revision, before, total2) {
-  const { deps, layout } = ctx;
-  const env = helperRunEnv(deps, layout, true, source === "meta");
-  const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", "sam3", "--source", source, "--revision", revision], env, ctx.t.fetchMs, (line, stream) => {
-    if (stream !== "stdout" || !line.startsWith("{")) return;
-    try {
-      const j = JSON.parse(line);
-      if (j.event !== "progress" || typeof j.done !== "number" || j.unit !== void 0 && j.unit !== "B") return;
-      const of = j.unit === "B" ? SAM3_BYTES : j.total;
-      if (typeof of !== "number" || of <= 0) return;
-      const fraction = Math.min(1, j.done / of);
-      ctx.report({ download_percent: Math.floor(fraction * 100) });
-      stepProgress(ctx, "weights", (before + SAM3_BYTES * fraction) / total2);
-    } catch {
-    }
-  }, true);
-  const answer = lastJson(r.stdout);
-  if (r.code !== 0 && !(answer && answer.ok === false && typeof answer.error === "string")) throw exitError("weights", "fetch_failed", r);
-  return answer;
-}
-async function stepSam3Weights(ctx, helperScript, before, total2) {
-  const { deps, layout } = ctx;
-  const { revision: metaRevision, files } = sam3Pin(deps);
-  let check2 = await findSam3(layout.hfHome, deps, true);
-  if (check2.ok) {
-    ctx.log(`weights sam3: already in ${layout.hfHome} from ${check2.repo} at ${check2.revision}${files ? ", sizes and hashes ok" : ""}
-`);
-  } else {
-    const mirror = sam3Mirror(deps);
-    let source = "mirror";
-    let repo2 = mirror.repo;
-    let revision2 = mirror.revision;
-    stepProgress(ctx, "weights", before / total2, `Downloading SAM 3 (about ${(SAM3_BYTES / 1e6).toFixed(0)} MB)`);
-    ctx.log(`weights sam3: from the public copy ${repo2} at ${revision2}, without a login
-`);
-    let final = await fetchSam3(ctx, helperScript, source, revision2, before, total2);
-    if (final && final.ok === false && final.error === "mirror_gone") {
-      ctx.log(`weights sam3: the public copy is gone (${String(final.message ?? "")}); trying ${SAM3_REPO}
-`);
-      const why = await sam3Refusal(deps, layout, helperScript, ctx.notes);
-      if (why || !metaRevision) throw new InstallError(why?.code ?? "sam3_revision_unset", `The public copy of SAM 3 (${mirror.repo}) is gone. ${why?.message ?? SAM3_REVISION_MESSAGE}`, "weights");
-      source = "meta";
-      repo2 = SAM3_REPO;
-      revision2 = metaRevision;
-      final = await fetchSam3(ctx, helperScript, source, revision2, before, total2);
-    }
-    if (final && final.ok === false) {
-      const code = String(final.error ?? "");
-      if (code === "hf_login_missing" || code === "hf_access_missing" || code === "sam3_revision_unset") {
-        throw new InstallError(code, code === "hf_login_missing" ? HF_LOGIN_MESSAGE : code === "hf_access_missing" ? HF_ACCESS_MESSAGE : SAM3_REVISION_MESSAGE, "weights");
-      }
-      throw new InstallError("fetch_failed", `The download of SAM 3 from ${repo2} failed: ${code} ${String(final.message ?? "")}`.trim(), "weights");
-    }
-    const problems = Array.isArray(final?.problems) ? final.problems.map(String) : [];
-    if (!final || final.verified !== true || problems.length > 0) {
-      await discardWeights(ctx, { repo: repo2 });
-      throw new InstallError("weights_mismatch", `SAM 3 from ${repo2} at ${revision2} could not be checked against Hugging Face's sizes and hashes: ${problems.join("; ") || "no verification came back"}`, "weights");
-    }
-    const got = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision2, files, true, repo2);
-    if (!got.ok) {
-      await discardWeights(ctx, { repo: repo2 });
-      throw new InstallError("weights_mismatch", `SAM 3 from ${repo2} at ${revision2} ${files ? "does not match the manifest" : "is not complete"} in ${layout.hfHome}: ${got.problems.join("; ")}`, "weights");
-    }
-    check2 = { ...got, source, repo: repo2 };
-  }
-  const repo = check2.repo;
-  const revision = check2.revision;
-  await pinMainRef(layout, { repo, revision }, deps);
-  ctx.state.sam3 = { repo, revision, source: check2.source, bytes: check2.bytes, verified_at: iso(deps.now()), ...ctx.state.sam3?.selftest ? { selftest: ctx.state.sam3.selftest } : {} };
-  await saveState2(ctx);
-  stepProgress(ctx, "weights", (before + SAM3_BYTES) / total2, "SAM 3 checked");
-}
-async function stepWeights(ctx, helperScript, models) {
-  const { deps, layout } = ctx;
-  const bytesOf = (m) => m === "sam3" ? SAM3_BYTES : MODELS[m].bytes;
-  const total2 = models.reduce((s, m) => s + bytesOf(m), 0);
-  let before = 0;
-  for (const m of models) {
-    if (m === "sam3") {
-      await stepSam3Weights(ctx, helperScript, before, total2);
-      before += SAM3_BYTES;
-      continue;
-    }
-    const spec = MODELS[m];
-    const existing = await deps.checkModel(layout.hfHome, m, true);
-    if (!existing.ok) {
-      stepProgress(ctx, "weights", before / total2, `Downloading SAM 2.1 ${m} (${(spec.bytes / 1e6).toFixed(0)} MB)`);
-      const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", m, "--revision", spec.revision], helperRunEnv(deps, layout, true), ctx.t.fetchMs, (line, stream) => {
-        if (stream !== "stdout" || !line.startsWith("{")) return;
-        try {
-          const j = JSON.parse(line);
-          if (j.event === "progress" && typeof j.done === "number" && typeof j.total === "number" && j.total > 0) {
-            stepProgress(ctx, "weights", (before + spec.bytes * Math.min(j.done, j.total) / j.total) / total2);
-          }
-        } catch {
-        }
-      });
-      const final = lastJson(r.stdout);
-      if (final && final.ok === false) throw new InstallError("fetch_failed", `fetch ${m}: ${String(final.error ?? "")} ${String(final.message ?? "")}`.trim(), "weights");
-    } else {
-      ctx.log(`weights ${m}: already in ${layout.hfHome} at ${spec.revision}, hashes ok
-`);
-    }
-    const check2 = existing.ok ? existing : await deps.checkModel(layout.hfHome, m, true);
-    if (!check2.ok) {
-      await discardWeights(ctx, spec);
-      throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check2.problems.join("; ")}`, "weights");
-    }
-    await pinMainRef(layout, spec, deps);
-    ctx.state.models[m] = { repo: spec.repo, revision: spec.revision, bytes: spec.bytes, verified_at: iso(deps.now()) };
-    await saveState2(ctx);
-    before += spec.bytes;
-    stepProgress(ctx, "weights", before / total2, `SAM 2.1 ${m} checked`);
-  }
-}
-async function stepSelftest(ctx, helperScript, model2, device) {
-  const { deps, layout } = ctx;
-  stepProgress(ctx, "selftest", 0, `Self-test: SAM 2.1 ${model2} on ${device} (a cold start can take a minute)`);
-  let r;
-  try {
-    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model2, "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
-  } catch (e) {
-    if (e instanceof InstallError && e.code === "selftest_failed" && device === "cuda") {
-      e.message += ". If this is a CUDA error, update the NVIDIA driver, or install the CPU build (device cpu).";
-    }
-    throw e;
-  }
-  const j = lastJson(r.stdout);
-  const res = {
-    ok: j?.ok === true,
-    iou: typeof j?.iou === "number" ? j.iou : null,
-    model: typeof j?.model === "string" ? j.model : null,
-    device: typeof j?.device === "string" ? j.device : null,
-    dtype: typeof j?.dtype === "string" ? j.dtype : null,
-    seconds: typeof j?.seconds === "number" ? j.seconds : null,
-    at: iso(deps.now())
-  };
-  if (!res.ok || res.iou === null || res.iou < 0.9) throw new InstallError("selftest_failed", `Self-test failed: ${j ? JSON.stringify(j).slice(0, 400) : "no result line"}`, "selftest");
-  if (res.device && res.device !== device) throw new InstallError("selftest_failed", `Self-test ran on ${res.device}, not ${device}: the ${device} build cannot use this machine's GPU.`, "selftest");
-  stepProgress(ctx, "selftest", 1, `Self-test passed (IoU ${res.iou})`);
-  return res;
-}
-async function stepSam3Selftest(ctx, helperScript, device) {
-  const { deps, layout } = ctx;
-  if (!ctx.state.sam3) return;
-  stepProgress(ctx, "selftest", 0.5, `Self-test: SAM 3 on ${device}`);
-  let message = null;
-  let ok = false;
-  let iou = null;
-  try {
-    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
-    const j = lastJson(r.stdout);
-    ok = j?.ok === true;
-    iou = typeof j?.iou === "number" ? j.iou : null;
-    if (!ok) message = j ? JSON.stringify(j).slice(0, 300) : "no result line";
-  } catch (e) {
-    message = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
-  }
-  ctx.state.sam3.selftest = { ok, iou, message, at: iso(deps.now()) };
-  if (!ok) ctx.notes.push(`SAM 3 was downloaded but its self-test failed (${message}); ae_segment will not pick it on its own until a self-test passes. SAM 2.1 is unaffected.`);
-  await saveState2(ctx);
-}
-async function openLog(deps, layout) {
-  await deps.fs.mkdir(layout.logs);
-  const old = `${layout.log}.1`;
-  if (deps.fs.existsSync(layout.log)) {
-    await deps.fs.unlink(old).catch(() => void 0);
-    await deps.fs.rename(layout.log, old).catch(() => void 0);
-  }
-  await deps.fs.writeFile(layout.log, "");
-  let buffer = "";
-  let chain = Promise.resolve();
-  const flush = () => {
-    if (!buffer) return chain;
-    const text = buffer;
-    buffer = "";
-    chain = chain.then(() => deps.fs.appendFile(layout.log, text)).catch(() => void 0);
-    return chain;
-  };
-  const timer = setInterval(() => void flush(), 1e3);
-  timer.unref?.();
-  return {
-    log: (s) => {
-      buffer += s;
-      if (buffer.length > 64 * 1024) void flush();
-    },
-    flush: async () => {
-      await flush();
-      clearInterval(timer);
-    }
-  };
-}
-function versionsFor(lockSpec) {
-  return {
-    uv: UV_VERSION,
-    python: PYTHON_VERSION,
-    torch: lockSpec.torch,
-    torchvision: lockSpec.torchvision,
-    transformers: PACKAGE_VERSIONS.transformers,
-    accelerate: PACKAGE_VERSIONS.accelerate,
-    huggingface_hub: PACKAGE_VERSIONS["huggingface-hub"],
-    numpy: PACKAGE_VERSIONS.numpy,
-    pillow: PACKAGE_VERSIONS.pillow
-  };
-}
-async function runInstall(root, helperScript, opts, deps, cancel, report2, startedMs) {
-  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
-  const notes = [];
-  const outcome = (o) => ({
-    root,
-    notes,
-    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
-    log: layout.log,
-    ...o
-  });
-  report2({ step: "preflight", step_index: 1, message: "Checking this machine" });
-  const lateStepsNeeded = !opts.stopAfter || STEPS.indexOf(opts.stopAfter) >= STEPS.indexOf("weights");
-  const plan2 = await planInstall(root, helperScript, { ...opts, deps, requireHelper: lateStepsNeeded });
-  notes.push(...plan2.notes);
-  const lockSpec = plan2.platform_key ? lockFor(plan2.platform_key, plan2.backend) : null;
-  if (plan2.refusal || !plan2.lock || !lockSpec) {
-    const r = plan2.refusal ?? { code: "internal", message: "No plan" };
-    return outcome({ ok: false, status: "partial", error: { code: r.code, step: "preflight", message: r.message } });
-  }
-  if (cancel.cancelled) return outcome({ ok: false, status: "partial", error: { code: "cancelled", step: "preflight", message: "Cancelled before the install started" } });
-  const lockText = (await deps.fs.readFile(plan2.lock.path)).toString("utf8");
-  if (!new RegExp(`^torch==${lockSpec.torch.replace(/[.+]/g, "\\$&")} `, "m").test(lockText)) {
-    return outcome({ ok: false, status: "partial", error: { code: "lock_mismatch", step: "preflight", message: `${plan2.lock.file} does not pin torch ${lockSpec.torch} as the manifest says: regenerate it (scripts/compile-segment-locks.sh).` } });
-  }
-  const lockSha = crypto22.createHash("sha256").update(lockText).digest("hex");
-  const prior = await readState2(layout.state, deps.fs);
-  const priorComplete = prior?.status === "complete" && deps.fs.existsSync(layout.venvPython) && deps.fs.existsSync(layout.uvExe);
-  const addOnly = !!prior && priorComplete && !opts.reinstall && prior.lock?.file === plan2.lock.file;
-  const missingOf = async (list3) => {
-    const out = [];
-    for (const m of list3) {
-      const ok = m === "sam3" ? (await findSam3(layout.hfHome, deps)).ok : (await deps.checkModel(layout.hfHome, m, false)).ok;
-      if (!ok) out.push(m);
-    }
-    return out;
-  };
-  if (addOnly && prior) {
-    const missing = await missingOf(plan2.models);
-    if (missing.length === 0) {
-      return outcome({ ok: true, status: "complete", already_installed: true, device: prior.device ?? void 0, backend: prior.backend ?? void 0, lock: prior.lock?.file, versions: prior.versions, models: plan2.models, selftest: prior.selftest });
-    }
-  }
-  await deps.fs.mkdir(layout.root);
-  if (!deps.fs.existsSync(layout.marker)) await deps.fs.writeFile(layout.marker, JSON.stringify({ made_by: "chroma-ae-mcp segmentation installer", at: iso(deps.now()) }) + "\n");
-  const { log, flush } = await openLog(deps, layout);
-  log(`chroma-ae-mcp segmentation runtime install ${iso(startedMs)}
-root ${root}
-plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, models: plan2.models, gpu: plan2.gpu, notes: plan2.notes })}
-`);
-  const state = addOnly && prior ? { ...prior, phase: "running", updated_at: iso(deps.now()), error: null } : {
-    schema: 1,
-    status: "partial",
-    phase: "running",
-    started_at: iso(startedMs),
-    updated_at: iso(startedMs),
-    platform: plan2.platform_key,
-    device: plan2.device,
-    backend: plan2.backend,
-    gpu: plan2.gpu,
-    lock: { file: plan2.lock.file, sha256: lockSha },
-    versions: null,
-    models: {},
-    selftest: null,
-    steps: {},
-    error: null,
-    paths: { python: layout.venvPython, uv: layout.uvExe, cache: layout.cacheDir, hf_home: layout.hfHome }
-  };
-  const ctx = { deps, layout, t, cancel, state, log, flushLog: flush, report: report2, notes };
-  let current = "preflight";
-  const begin = async (step3) => {
-    if (cancel.cancelled) throw new InstallError("cancelled", `Cancelled before ${step3}`, step3);
-    current = step3;
-    state.steps[step3] = { state: "running", started_at: iso(deps.now()) };
-    await saveState2(ctx);
-    stepProgress(ctx, step3, 0);
-    log(`
-== ${step3} ${iso(deps.now())}
-`);
-  };
-  const end = async (step3, how = "done") => {
-    const rec = state.steps[step3];
-    if (rec) {
-      rec.state = how;
-      rec.ended_at = iso(deps.now());
-      rec.seconds = Math.round((Date.parse(rec.ended_at) - Date.parse(rec.started_at)) / 100) / 10;
-    }
-    await saveState2(ctx);
-    stepProgress(ctx, step3, 1);
-  };
-  const stopHere = async (step3) => {
-    if (opts.stopAfter !== step3) return null;
-    state.phase = "stopped";
-    await saveState2(ctx);
-    log(`stopped after ${step3} as asked
-`);
-    await flush();
-    return outcome({ ok: true, status: "partial", stopped_after: step3, device: plan2.device, backend: plan2.backend, lock: plan2.lock?.file, versions: state.versions, models: plan2.models });
-  };
-  try {
-    if (addOnly) {
-      if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
-      const missing = await missingOf(plan2.models);
-      await begin("weights");
-      await stepWeights(ctx, helperScript, missing);
-      await end("weights");
-      if (missing.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
-      state.phase = "complete";
-      state.status = "complete";
-      await saveState2(ctx);
-      await flush();
-      return outcome({ ok: true, status: "complete", device: state.device ?? void 0, backend: state.backend ?? void 0, lock: state.lock?.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
-    }
-    const removed = await cleanStart(ctx);
-    if (removed.length) log(`clean start: removed ${removed.join(", ")} (kept cache/ and hf/: both are checked by hash)
-`);
-    await deps.fs.mkdir(layout.tmp);
-    if (deps.platform !== "win32") await deps.fs.mkdir(pathApi(deps.platform).join(layout.tmp, "home"));
-    state.steps.preflight = { state: "done", started_at: iso(startedMs), ended_at: iso(deps.now()) };
-    await saveState2(ctx);
-    stepProgress(ctx, "preflight", 1, plan2.summary);
-    let stop = await stopHere("preflight");
-    if (stop) return stop;
-    await begin("uv");
-    await stepUv(ctx, lockSpec.platform);
-    await end("uv");
-    if (stop = await stopHere("uv")) return stop;
-    await begin("python");
-    stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
-    await runStep(ctx, "python", "python_failed", layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(deps, layout), t.pythonMs);
-    await end("python");
-    if (stop = await stopHere("python")) return stop;
-    await begin("venv");
-    await runStep(ctx, "venv", "venv_failed", layout.uvExe, ["venv", layout.venv, "--python", PYTHON_VERSION, "--no-project"], uvEnv(deps, layout), t.venvMs);
-    if (!deps.fs.existsSync(layout.venvPython)) throw new InstallError("venv_failed", `uv venv did not make ${layout.venvPython}`, "venv");
-    await end("venv");
-    if (stop = await stopHere("venv")) return stop;
-    await begin("packages");
-    await stepPackages(ctx, lockSpec, plan2.lock.path);
-    state.versions = versionsFor(lockSpec);
-    await end("packages");
-    if (stop = await stopHere("packages")) return stop;
-    if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
-    await begin("weights");
-    await stepWeights(ctx, helperScript, plan2.models);
-    await end("weights");
-    if (stop = await stopHere("weights")) return stop;
-    await begin("selftest");
-    const sam2Models = plan2.models.filter((m) => m !== "sam3");
-    const testModel = sam2Models.includes(DEFAULT_MODEL[plan2.device]) ? DEFAULT_MODEL[plan2.device] : sam2Models[0];
-    state.selftest = await stepSelftest(ctx, helperScript, testModel, plan2.device);
-    if (plan2.models.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
-    await end("selftest");
-    if (stop = await stopHere("selftest")) return stop;
-    await begin("prune");
-    await runStep(ctx, "prune", "uv_failed", layout.uvExe, ["cache", "prune"], uvEnv(deps, layout), t.pruneMs);
-    await removeTree(layout.tmp, layout.root, deps).catch((e) => log(`could not delete tmp: ${e.message}
-`));
-    await end("prune");
-    state.status = "complete";
-    state.phase = "complete";
-    state.completed_at = iso(deps.now());
-    await saveState2(ctx);
-    log(`complete ${state.completed_at}
-`);
-    await flush();
-    return outcome({ ok: true, status: "complete", device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
-  } catch (e) {
-    const err = e instanceof InstallError ? e : new InstallError("internal", e instanceof Error ? e.message : String(e), current);
-    if (!err.step) err.step = current;
-    const cancelled = err.code === "cancelled" || cancel.cancelled;
-    const rec = state.steps[current];
-    if (rec && rec.state === "running") {
-      rec.state = cancelled ? "cancelled" : "failed";
-      rec.ended_at = iso(deps.now());
-    }
-    state.status = addOnly ? "complete" : "partial";
-    state.phase = addOnly ? "complete" : cancelled ? "cancelled" : "failed";
-    state.error = { code: cancelled ? "cancelled" : err.code, step: err.step, message: err.message };
-    try {
-      await saveState2(ctx);
-    } catch {
-    }
-    log(`
-${cancelled ? "CANCELLED" : "FAILED"} in ${err.step}: ${err.code}: ${err.message}
-`);
-    await flush();
-    return outcome({ ok: false, status: state.status, error: state.error, device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models });
-  } finally {
-    await flush();
-  }
-}
-async function diskUsage(dir, fsx = nodeFs) {
-  const seen = /* @__PURE__ */ new Set();
-  const limiter = new Limiter(WALK_CONCURRENCY);
-  let total2 = 0;
-  const walk = async (p) => {
-    let st;
-    try {
-      st = await limiter.run(() => fsx.lstat(p));
-    } catch {
-      return;
-    }
-    if (st.isSymbolicLink()) return;
-    if (st.isDirectory()) {
-      let names = [];
-      try {
-        names = await limiter.run(() => fsx.readdir(p));
-      } catch {
-        return;
-      }
-      await Promise.all(names.map((n) => walk(path67.join(p, n))));
-      return;
-    }
-    if (st.nlink > 1 && st.ino) {
-      const k = `${st.dev}:${st.ino}`;
-      if (seen.has(k)) return;
-      seen.add(k);
-    }
-    total2 += st.size;
-  };
-  await walk(dir);
-  return total2;
-}
-async function installStatus(root, helperScript, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
-  const state = await readState2(layout.state, deps.fs);
-  const job = runningInstall(root, deps.platform);
-  const running2 = job?.state === "running";
-  const venvExists = deps.fs.existsSync(layout.venvPython);
-  const complete = state?.status === "complete" && venvExists;
-  const anyEntry = INSTALL_ENTRIES.some((n) => deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
-  const models = {};
-  for (const m of MODEL_NAMES) {
-    const c = await deps.checkModel(layout.hfHome, m, false);
-    models[m] = { present: c.ok, bytes: MODELS[m].bytes, revision: MODELS[m].revision };
-  }
-  const { revision: pinned } = sam3Pin(deps);
-  const s3 = await findSam3(layout.hfHome, deps);
-  const sam3 = {
-    repo: SAM3_REPO,
-    license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url },
-    page: SAM3_PAGE_URL,
-    present: s3.ok,
-    usable: s3.ok && state?.sam3?.selftest?.ok !== false,
-    bytes: s3.bytes,
-    revision: s3.ok ? s3.revision : null,
-    pinned_revision: pinned,
-    source: s3.ok && s3.source ? { kind: s3.source, repo: s3.repo, revision: s3.revision } : null,
-    selftest: state?.sam3?.selftest ?? null,
-    steps: SAM3_PANEL_STEPS
-  };
-  const setting = opts.segmentPython || null;
-  const python = setting ? { source: "setting", path: setting, exists: deps.fs.existsSync(setting) } : venvExists ? { source: "managed", path: layout.venvPython, exists: true } : { source: null, path: null, exists: false };
-  const unsupported = unsupportedReason(deps.platform, deps.arch);
-  const status = {
-    root,
-    state: running2 ? "installing" : complete ? "complete" : state || anyEntry ? "partial" : "not_installed",
-    installed: complete && !running2,
-    python,
-    helper: { path: helperScript, exists: !!helperScript && deps.fs.existsSync(helperScript) },
-    versions: state?.versions ?? null,
-    device: state?.device ?? null,
-    backend: state?.backend ?? null,
-    gpu: state?.gpu ?? null,
-    models,
-    sam3,
-    selftest: state?.selftest ?? null,
-    last_error: state?.error ?? null,
-    interrupted: !running2 && state?.phase === "running",
-    disk_bytes: opts.measureDisk && deps.fs.existsSync(root) ? await diskUsage(root, deps.fs) : null,
-    supported: unsupported === null,
-    reason: unsupported ?? void 0,
-    plan: null,
-    job,
-    state_file: layout.state,
-    log: layout.log
-  };
-  if (opts.probe !== false && !complete && !running2 && unsupported === null) {
-    status.plan = await planInstall(root, helperScript, { ...opts, deps });
-    status.gpu = status.gpu ?? status.plan.gpu;
-  }
-  return status;
-}
-async function removeRuntime(root, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const counts = { files: 0, dirs: 0, links: 0 };
-  const result = { ok: false, root, removed: [], kept: [], root_removed: false, counts };
-  const problem = rootProblem(root, deps);
-  if (problem) return { ...result, error: { code: "root_invalid", message: problem } };
-  const job = runningInstall(root, deps.platform);
-  if (job?.state === "running") return { ...result, error: { code: "install_running", message: `An install into ${root} is running (job ${job.id}): cancel it first.` } };
-  let st;
-  try {
-    st = await deps.fs.lstat(root);
-  } catch {
-    return { ...result, ok: true };
-  }
-  if (st.isSymbolicLink() || !st.isDirectory()) return { ...result, error: { code: "root_invalid", message: `${root} is a link or a file, not the segmentation folder: nothing deleted.` } };
-  const p = pathApi(deps.platform);
-  if (!await lexists(deps.fs, p.join(root, ".chroma-seg"))) {
-    const present2 = await deps.fs.readdir(root).catch(() => []);
-    return { ...result, kept: present2, error: { code: "root_not_ours", message: `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.` } };
-  }
-  const scope = opts.scope ?? "all";
-  const names = scope === "managed" ? MANAGED_ENTRIES : KNOWN_ENTRIES;
-  for (const name of names) {
-    if (name === ".chroma-seg") continue;
-    const target = p.join(root, name);
-    if (!await lexists(deps.fs, target)) continue;
-    await removeTree(target, root, deps, counts);
-    result.removed.push(name);
-  }
-  if (scope === "all") {
-    const marker = p.join(root, ".chroma-seg");
-    if (deps.fs.existsSync(marker)) {
-      await removeTree(marker, root, deps, counts);
-      result.removed.push(".chroma-seg");
-    }
-  }
-  result.kept = await deps.fs.readdir(root).catch(() => []);
-  if (scope === "all" && result.kept.length === 0) {
-    await deps.fs.rmdir(root);
-    result.root_removed = true;
-  }
-  result.ok = true;
-  return result;
-}
-async function removeSam3(root, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const fail7 = (code, message) => ({ ok: false, removed: [], error: { code, message } });
-  const problem = rootProblem(root, deps);
-  if (problem) return fail7("root_invalid", problem);
-  if (runningInstall(root, deps.platform)?.state === "running") return fail7("install_running", "A segmentation install is running: cancel it first.");
-  const layout = rootLayout(root, deps.platform);
-  if (!await lexists(deps.fs, layout.marker)) return fail7("root_not_ours", `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.`);
-  const p = pathApi(deps.platform);
-  const hub = p.join(layout.hfHome, "hub");
-  const removed = [];
-  for (const repo of [sam3Mirror(deps).repo, SAM3_REPO]) {
-    const name = `models--${repo.replace("/", "--")}`;
-    for (const target of [p.join(hub, name), p.join(hub, ".locks", name)]) {
-      if (!await lexists(deps.fs, target)) continue;
-      await removeTree(target, root, deps);
-      removed.push(p.relative(root, target));
-    }
-  }
-  const state = await readState2(layout.state, deps.fs);
-  if (state?.sam3) {
-    delete state.sam3;
-    state.updated_at = iso(deps.now());
-    await writeState(layout.state, state, deps.fs);
-  }
-  return { ok: true, removed };
-}
-var childProcess5, crypto22, fs72, https2, os6, path67, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, HF_LOGIN_MESSAGE, HF_ACCESS_MESSAGE, SAM3_NO_GPU_MESSAGE, SAM3_APPLE_MESSAGE, SAM3_REVISION_MESSAGE, SAM3_ONE_OF, Limiter, WALK_CONCURRENCY, jobs;
-var init_install = __esm({
-  "src/segment/install.ts"() {
-    "use strict";
-    childProcess5 = __toESM(require("node:child_process"), 1);
-    crypto22 = __toESM(require("node:crypto"), 1);
-    fs72 = __toESM(require("node:fs"), 1);
-    https2 = __toESM(require("node:https"), 1);
-    os6 = __toESM(require("node:os"), 1);
-    path67 = __toESM(require("node:path"), 1);
-    import_node_string_decoder = require("node:string_decoder");
-    init_manifest2();
-    init_paths2();
-    STEPS = ["preflight", "uv", "python", "venv", "packages", "weights", "selftest", "prune"];
-    STEP_WEIGHT = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, weights: 23, selftest: 8, prune: 2 };
-    InstallError = class extends Error {
-      code;
-      step;
-      constructor(code, message, step3 = null) {
-        super(message);
-        this.name = "InstallError";
-        this.code = code;
-        this.step = step3;
-      }
-    };
-    CancelSignal = class {
-      flag = false;
-      handlers = /* @__PURE__ */ new Set();
-      /** The programs running under this signal now (runProgram adds and removes them): the shutdown kills them at once. */
-      children = /* @__PURE__ */ new Set();
-      get cancelled() {
-        return this.flag;
-      }
-      onCancel(fn) {
-        if (this.flag) {
-          fn();
-          return () => void 0;
-        }
-        this.handlers.add(fn);
-        return () => this.handlers.delete(fn);
-      }
-      cancel() {
-        if (this.flag) return;
-        this.flag = true;
-        for (const fn of Array.from(this.handlers)) {
-          try {
-            fn();
-          } catch {
-          }
-        }
-        this.handlers.clear();
-      }
-    };
-    nodeFs = {
-      existsSync: (p) => fs72.existsSync(p),
-      mkdir: async (p) => {
-        await fs72.promises.mkdir(p, { recursive: true });
-      },
-      readFile: (p) => fs72.promises.readFile(p),
-      writeFile: (p, d) => fs72.promises.writeFile(p, d),
-      appendFile: (p, d) => fs72.promises.appendFile(p, d),
-      rename: (a, b) => fs72.promises.rename(a, b),
-      lstat: (p) => fs72.promises.lstat(p),
-      stat: (p) => fs72.promises.stat(p),
-      readdir: (p) => fs72.promises.readdir(p),
-      unlink: (p) => fs72.promises.unlink(p),
-      rmdir: (p) => fs72.promises.rmdir(p),
-      chmod: (p, m) => fs72.promises.chmod(p, m),
-      createReadStream: (p, opts) => fs72.createReadStream(p, opts),
-      createWriteStream: (p) => fs72.createWriteStream(p)
-    };
-    DEFAULT_TIMEOUTS = {
-      probeMs: 2e4,
-      downloadConnectMs: 3e4,
-      downloadIdleMs: 6e4,
-      downloadTotalMs: 15 * 6e4,
-      extractMs: 2 * 6e4,
-      uvMs: 6e4,
-      pythonMs: 15 * 6e4,
-      venvMs: 5 * 6e4,
-      // 2.6 to 4 GB of wheels on a slow line; uv's own HTTP timeouts catch a stalled transfer long before this.
-      packagesMs: 3 * 60 * 6e4,
-      fetchMs: 2 * 60 * 6e4,
-      // Cold CUDA start took 31 s on the spike; the CPU is slower still.
-      selftestMs: 20 * 6e4,
-      pruneMs: 10 * 6e4,
-      killGraceMs: 3e3
-    };
-    INSTALL_ENTRIES = ["uv", "uv.partial", "py", "venv", "bin", "tmp", "state.json", "state.json.tmp"];
-    MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"];
-    KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", ".chroma-seg"];
-    REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
-    MAX_REDIRECTS = 5;
-    PASS_WIN = [
-      "SystemRoot",
-      "windir",
-      "SystemDrive",
-      "ComSpec",
-      "PATHEXT",
-      "NUMBER_OF_PROCESSORS",
-      "PROCESSOR_ARCHITECTURE",
-      "PROCESSOR_ARCHITEW6432",
-      "PROCESSOR_IDENTIFIER",
-      "OS",
-      "USERPROFILE",
-      "USERNAME",
-      "USERDOMAIN",
-      "APPDATA",
-      "LOCALAPPDATA",
-      "ProgramData",
-      "ProgramFiles",
-      "ProgramFiles(x86)",
-      "ProgramW6432",
-      "CommonProgramFiles",
-      "ALLUSERSPROFILE",
-      "PUBLIC",
-      "HOMEDRIVE",
-      "HOMEPATH",
-      "COMPUTERNAME"
-    ];
-    PASS_POSIX = ["USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"];
-    PASS_NET = [
-      "HTTP_PROXY",
-      "HTTPS_PROXY",
-      "ALL_PROXY",
-      "NO_PROXY",
-      "http_proxy",
-      "https_proxy",
-      "all_proxy",
-      "no_proxy",
-      "SSL_CERT_FILE",
-      "SSL_CERT_DIR",
-      "REQUESTS_CA_BUNDLE",
-      "CURL_CA_BUNDLE",
-      "UV_NATIVE_TLS",
-      "UV_SYSTEM_CERTS",
-      "UV_HTTP_TIMEOUT"
-    ];
-    HF_LOGIN_MESSAGE = "SAM 3 needs a Hugging Face login on this computer, and there is none. Tell the person to log in once with `hf auth login` in a terminal (Hugging Face's own tool asks for a token from huggingface.co/settings/tokens and keeps it itself). This tool never asks for, takes, prints or stores a token. Nothing was downloaded.";
-    HF_ACCESS_MESSAGE = `The Hugging Face account that is logged in has no access to ${SAM3_REPO} yet. The person requests access on the model page, ${SAM3_PAGE_URL} (it asks for contact details and agreement to the ${SAM3_LICENSE.name}), and Meta approves each request by hand, which can take time. Nothing was downloaded.`;
-    SAM3_NO_GPU_MESSAGE = "SAM 3 is not downloaded here: it needs an NVIDIA GPU, and none that this runtime can use was found (nvidia-smi, the driver). SAM 2.1 still works. Nothing was downloaded.";
-    SAM3_APPLE_MESSAGE = "SAM 3 is not downloaded here: it is not run on Apple GPUs (it was never tried there). SAM 2.1 still works. Nothing was downloaded.";
-    SAM3_REVISION_MESSAGE = `SAM 3 cannot be installed by this build: it pins no commit of ${SAM3_REPO} to download. Nothing was downloaded. SAM 2.1 still works.`;
-    SAM3_ONE_OF = [["tokenizer.json", "vocab.json"], ["processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json"]];
-    Limiter = class {
-      constructor(max) {
-        this.max = max;
-      }
-      max;
-      active = 0;
-      waiting = [];
-      async run(fn) {
-        if (this.active >= this.max) await new Promise((r) => this.waiting.push(r));
-        this.active++;
-        try {
-          return await fn();
-        } finally {
-          this.active--;
-          this.waiting.shift()?.();
-        }
-      }
-    };
-    WALK_CONCURRENCY = 32;
-    jobs = /* @__PURE__ */ new Map();
   }
 });
 

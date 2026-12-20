@@ -89,9 +89,10 @@ class FakeSam3Worker implements SegmentWorkerLike {
       box_first: [10, 5, 40, 30],
       ...(i.why ? { dropped_because: i.why } : {}),
     }));
+    // Like the helper (first_instance_oid): kept instances count up from above every id the caller gave.
+    let nextId = Math.max(0, ...j.objects.map((q: any) => Number(q.id))) + 1;
     for (const i of this.instances.filter((x) => x.kept)) {
-      const o = j.objects.find((q: any) => q.name === i.object);
-      objects.push(this.sequence(o.id * 100 + i.instance, `${i.object}_${i.instance}`, out, n, i.first, i.last));
+      objects.push(this.sequence(nextId++, `${i.object}_${i.instance}`, out, n, i.first, i.last));
     }
     const found: Record<string, number> = {};
     for (const i of this.instances) found[i.object] = (found[i.object] ?? 0) + 1;

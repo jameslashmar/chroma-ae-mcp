@@ -1250,6 +1250,13 @@ def text_choice_needed(obj, kept):
     return bool(obj["select"]["implicit"] and len(kept) > 1)
 
 
+def first_instance_oid(text_objs):
+    """The id of a text job's first kept instance; the rest count up from it. Above every id the caller gave, because a
+    combined run gives the caller's ids to its union layers and the server matches results to layers by id, and
+    unique among the instances: obj.id * 100 + iid was not, once SAM 3's instance ids passed 100 with several phrases."""
+    return max([int(o["id"]) for o in text_objs] or [0]) + 1
+
+
 def text_writes_mattes(kept_objs, needs_choice):
     """Whether a text job writes mattes: only when it keeps instances and no object waits for the caller's choice (the
     server then writes no layers and deletes the sequences, so writing them was wasted time and disk)."""
@@ -2569,6 +2576,7 @@ def run_text_job(engine, job, spec, paths, emit, cancel, t_start):
     kept_ids = []
     needs_choice = []
     found = {}
+    next_oid = first_instance_oid(text_objs)
     for obj in text_objs:
         mine = sorted((r for r in insts.values() if r["text"] == obj["text"]), key=lambda r: r["iid"])
         kept, dropped = pick_instances(mine, obj, sx, sy)
@@ -2579,7 +2587,8 @@ def run_text_job(engine, job, spec, paths, emit, cancel, t_start):
             first = r["frames"][min(r["frames"])]
             b = first["box"]
             box = [max(0.0, b[0]), max(0.0, b[1]), min(float(W), max(b[2], b[0] + 1.0)), min(float(H), max(b[3], b[1] + 1.0))]
-            oid = obj["id"] * 100 + r["iid"]
+            oid = next_oid
+            next_oid += 1
             out_objs.append({"id": oid, "name": "%s_%d" % (obj["name"], r["iid"]), "prompts": [{"frame": min(r["frames"]), "box": box}]})
             kept_ids.append(r["iid"])
             candidates.append((r, True, obj["name"]))
