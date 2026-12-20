@@ -50,6 +50,7 @@ import {
   type InstallStatus,
   type StepTimeouts,
 } from "../../segment/install.js";
+import { moveRefusal } from "../../segment/activity.js";
 import { MAX_JOB_WAIT_S } from "../../segment/jobs.js";
 import { SAM3_PANEL_STEPS, type SetupModelName } from "../../segment/manifest.js";
 import { locateHelper, resolveRuntime, segRoot, workerLogPath } from "../../segment/paths.js";
@@ -433,6 +434,9 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
     }
     const w = where(ctx);
     const helper = helperPath();
+    // The person is moving the folder: an install now would write into it (or into where it is going).
+    const moving = moveRefusal(w.root, platform());
+    if (moving) return { ok: false, tool: TOOL, action: "install", error: "folder_moving", folder: w.root, message: `${moving} Nothing was installed.` };
     // One install per folder: a call while one runs continues that one.
     const running = api.runningInstall(w.root, platform());
     if (running?.state === "running") {
@@ -518,6 +522,8 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
   async function remove(args: AeSegmentSetupArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const w = where(ctx);
     const scope = w.seg?.python ? "managed" : "all";
+    const moving = moveRefusal(w.root, platform());
+    if (moving) return { ok: false, tool: TOOL, action: "remove", error: "folder_moving", folder: w.root, message: `${moving} Nothing was deleted.` };
     // Removing the whole runtime takes SAM 3 with it, so that waits until the person has removed SAM 3.
     if (scope === "all" && (await api.sam3Installed(w.root, options.installDeps))) {
       return { ok: false, tool: TOOL, action: "remove", error: "sam3_remove_in_panel", folder: w.root, message: `${SAM3_REMOVE_IN_PANEL_MESSAGE} SAM 3 is installed in ${w.root}, and removing the runtime would delete it too: ask the person to remove SAM 3 in the panel first, then call remove again.` };

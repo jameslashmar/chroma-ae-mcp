@@ -35,6 +35,7 @@ import {
   type InstallStatus,
   type StepTimeouts,
 } from "./install.js";
+import { moveRefusal } from "./activity.js";
 import { locateHelper, segRoot } from "./paths.js";
 import { onSegmentShutdown, segmentWorkers } from "./worker.js";
 
@@ -138,6 +139,8 @@ export function createSam3Panel(options: Sam3PanelOptions): Sam3Panel {
     if (instanceId() !== null) return refuse("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects.");
     const root = rootNow();
     if (downloading()) return status();
+    const moving = moveRefusal(root, platform());
+    if (moving) return refuse("folder_moving", `${moving} Nothing was downloaded.`);
     if (runningInstall(root, platform())?.state === "running") return refuse("install_running", "Another segmentation install is running. Wait for it to end.");
     const now = options.installDeps?.now?.() ?? Date.now();
     options.settings.recordSam3LicenseAcceptance({ license: SAM3_LICENSE.name, url: SAM3_LICENSE.url, accepted_at: new Date(now).toISOString() });
@@ -174,6 +177,8 @@ export function createSam3Panel(options: Sam3PanelOptions): Sam3Panel {
   async function remove(): Promise<Sam3PanelAnswer> {
     if (instanceId() !== null) return refuse("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Remove SAM 3 from your own After Effects.");
     const root = rootNow();
+    const moving = moveRefusal(root, platform());
+    if (moving) return refuse("folder_moving", `${moving} Nothing was deleted.`);
     const helpers = workersIn(root);
     if (helpers.some((h) => h.busy)) return refuse("segment_running", "An ae_segment run is using the model now. Wait for it to end.");
     for (const h of helpers) await h.stop();

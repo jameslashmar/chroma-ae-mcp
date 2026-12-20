@@ -29,6 +29,7 @@ import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
 import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
+import { beginRootUse, moveRefusal } from "../../segment/activity.js";
 import { helperGpu, readState } from "../../segment/install.js";
 import { HOLD_MAX_MS, SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
@@ -1079,11 +1080,29 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     return { ...(await d.writing), ...extra };
   }
 
+  /**
+   * A new run. The AI models folder it runs in cannot be moved while it runs: refused while a move is under way
+   * (folder_moving), and the folder is held (activity.ts beginRootUse) from here until the job ends in any way, or
+   * until this call returns without starting one.
+   */
   async function newRun(args: AeSegmentArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
-    const compId = args.comp_id as number;
-    const prompts = args.prompts ?? null;
     const rt = runtimeOf(ctx);
     if (!rt.ok) return { ok: false, error: rt.error, message: rt.message, missing: rt.missing };
+    const moving = moveRefusal(rt.runtime.root);
+    if (moving) return { ok: false, error: "folder_moving", message: `${moving} Nothing was started.` };
+    const jobId = newSegJobId();
+    const endUse = beginRootUse(rt.runtime.root, `ae_segment job ${jobId}`);
+    const held = { job: false };
+    try {
+      return await startRun(args, ctx, rt, jobId, endUse, held);
+    } finally {
+      if (!held.job) endUse();
+    }
+  }
+
+  async function startRun(args: AeSegmentArgs, ctx: ToolContext, rt: { ok: true; runtime: SegmentRuntime }, jobId: string, endUse: () => void, held: { job: boolean }): Promise<Record<string, unknown>> {
+    const compId = args.comp_id as number;
+    const prompts = args.prompts ?? null;
     const worker = workerFor(rt.runtime, ctx);
     let probe: ProbeInfo;
     try {
@@ -1106,7 +1125,6 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         message: `The ${model} weights are not in the helper's model cache (${probe.hf_home ?? "?"}).${have.length ? ` It has: ${have.join(", ")} (pass model).` : ""} ae_segment_setup { action: "install", models: ["${model}"] } fetches them into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size).`,
       };
     }
-    const jobId = newSegJobId();
     const dir = jobDir(rt.runtime.root, jobId);
     const framesDir = path.join(dir, "frames");
     const name = args.name ?? (prompts ? prompts[0].name : AUTO_NAME);
@@ -1263,6 +1281,13 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       },
       jobId
     );
+    // From here the job owns the folder's hold: it ends when the job leaves "running" (done, failed, cancelled or discarded).
+    held.job = true;
+    const stopWatching = jobs.onUpdate(() => {
+      if (jobs.get(job.id)?.state === "running") return;
+      stopWatching();
+      endUse();
+    });
     if (prep.auto) startAuto(job, payload, { jobs, discard: () => discard(job) });
     else launch(job, payload);
     await jobs.wait(job.id, args.wait_s);
