@@ -17,7 +17,7 @@
  *   unless `isolate_layers` is given: then it renders a temporary copy of the
  *   comp with only the plate on (two undo groups, a guarded write).
  * - ae_screen_replace: from a planar track and the screen's four corners at the
- *   reference frame, in ONE undo step: an insert precomp '<name> INSERT' at the
+ *   reference frame, in ONE undo group (the checks after it can add entries of their own): an insert precomp '<name> INSERT' at the
  *   screen's aspect (the source at 100%, the comp doing the fill or the fit), the
  *   insert layer above the plate, a CC Power Pin (or Corner Pin) keyed with the
  *   corners moved by the track in the insert layer's own space, with an overscan
@@ -79,10 +79,16 @@ import {
   type PlanarTrack,
   type Vec2,
 } from "./planar-math.js";
-import { blurrinessFromSigma, createRenderBudget, PlanarError, resolveEffectParams, resolveTrackSource, TrackSourceSchema, withIsolatedPlate } from "./planar.js";
-import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fitWithin, resizeArea, type RgbaImage } from "./png-utils.js";
+import { blurrinessFromSigma, coverageSentence, cutSentence, endedAtCutOnly, createRenderBudget, PlanarError, loadTrack, resolveEffectParams, resolveTrackSource, trackQuality, TrackSourceSchema, withIsolatedPlate, type TrackCheckRow, type TrackCoverage, type TrackQuality } from "./planar.js";
+import { insertOnly, pictureSampleTimes, pictureVerdict, runPatchCheck } from "./patchcheck.js";
+import { OcclusionCollector, occlusionCheck } from "./occlusion.js";
+import { acceptedEcho, requireUserInstruction, withPicture, worstVerdict, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
+import { attachImages, proofImagePart, takeImages } from "../../proof-image.js";
+import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fillRect, fitWithin, GLYPH_HEIGHT, resizeArea, textWidth, type RgbaImage } from "./png-utils.js";
 import { polygonArea, rasterizePolygon, srgbToLinear } from "./region-math.js";
 import { keyStrength, sampleKey } from "./screen-track.js";
+import { LABEL_CHOSEN_INNER, LABEL_GIVEN, LABEL_MEASURED_ON_EDGES, LABEL_NOT_MEASURED, LABEL_OUTER, LABEL_SNAPPED } from "./proof-labels.js";
+import { DraftError, draftErrorResult, readDraftForUse } from "./screendraft-core.js";
 import { quadLines } from "./vanish.js";
 import { aspectAtFocal, fitQuadToAspect, PERSPECTIVE_CONSISTENT, rectVectors, solvePerspective, type PerspectiveSolve } from "./perspective-math.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
@@ -98,6 +104,8 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 const failure = (e: unknown) => ({ ok: false as const, error: (e as PlanarError).code, message: (e as Error).message });
+/** A PlanarError of ae_screen_replace as a result: thrown before anything is written, so it says `outcome: "not_applied"` (an idempotent resend runs again). */
+const replaceFailure = (e: unknown) => ({ ...failure(e), outcome: "not_applied" as const });
 const snapFrame = (t: number, fps: number): number => Math.round(t * fps) / fps;
 /** Keys per property one call writes (the planar limit). */
 const MAX_KEYS = 3000;
@@ -493,8 +501,8 @@ const SIDE_EDGE_KEEP = 0.65;
 export const SIDE_EDGE_MIN = 8;
 /** The side lies on its edge when that runs within this many px of both its ends. */
 const SIDE_EDGE_ON_PX = 2;
-/** An edge counts at this share of the clearest one's strength (a picture frame's inner edge beside its outer one). */
-const SIDE_EDGE_OWN_SHARE = 0.35;
+/** An edge counts at this share of the clearest one's strength (a picture frame's inner edge beside its outer one). Weaker ridges (texture) never stand in for the side's edge when a clear one runs further out. */
+const SIDE_EDGE_OWN_SHARE = 0.5;
 /**
  * The quad is judged only where the pins follow the surface's edges: this many sides on their edge, of at least
  * SIDE_EDGE_JUDGE_CLEAR sides with a single clear edge. A region on a wall or a facade has no edge of its own, and an
@@ -507,6 +515,8 @@ const SIDE_EDGE_RIVAL = 0.7;
 const SIDE_EDGE_APART = 3;
 /** The band searched on each side of a side: this share of the quad's shortest side, within [SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX] px. */
 const SIDE_EDGE_BAND = 0.08;
+/** The wider band the corner check falls back to when no side lies on an edge: pins pulled off the surface together (a quad 12 px off a 90 px screen) are looked for as far as this share of the shortest side. */
+export const SIDE_EDGE_BAND_WIDE = 0.3;
 export const SIDE_EDGE_BAND_MIN = 6;
 export const SIDE_EDGE_BAND_MAX = 32;
 
@@ -529,9 +539,9 @@ export interface SideEdge {
 }
 
 /** The band (image px) a quad's sides are searched over for their own edges. */
-export function sideEdgeBand(quad: Vec2[], scale = 1): number {
+export function sideEdgeBand(quad: Vec2[], scale = 1, wide = false): number {
   const shortest = Math.min(...quad.map((p, i) => Math.hypot(quad[(i + 1) % 4][0] - p[0], quad[(i + 1) % 4][1] - p[1])));
-  return clamp(SIDE_EDGE_BAND * shortest, SIDE_EDGE_BAND_MIN * scale, SIDE_EDGE_BAND_MAX * scale);
+  return clamp((wide ? SIDE_EDGE_BAND_WIDE : SIDE_EDGE_BAND) * shortest, SIDE_EDGE_BAND_MIN * scale, SIDE_EDGE_BAND_MAX * scale);
 }
 
 /**
@@ -685,6 +695,100 @@ export const CORNER_OFF_PX = 4;
  * point: a point read twice moves about half a degree (a 534 px side's ends 2.3 px on the HD facade).
  */
 const LINES_AGREE_DEG = 0.75;
+
+// ---------- the corner check over the whole shot ----------
+// FIRST VALUES TO BE TUNED ON REAL PLATES (the design's numbers; nothing here was measured on footage yet).
+
+/** Away from the reference frame, the call is refused when more than this share of the judged frames have a corner over CORNER_OFF_PX off. */
+export const CORNER_REFUSE_SHARE = 0.25;
+/** ... or when any judged frame has a corner more than this many comp px off. */
+export const CORNER_REFUSE_MAX_PX = 12;
+/** More than this share of the checked frames with no readable edge of their own: the corners could not be verified. */
+export const CORNER_UNJUDGED_SHARE = 0.5;
+/** The corner check looks at one frame per this many seconds by default (check_every_s), within these bounds. */
+export const CORNER_FRAMES_MIN = 8;
+export const CORNER_FRAMES_MAX = 24;
+
+/** One frame's corners against the surface's own: how far off, by which measure. */
+export interface CornerFrame {
+  time: number;
+  source: "outline" | "edges" | "lines";
+  max_px: number;
+  per_corner: Array<number | null>;
+  measured: Array<Vec2 | null>;
+  sides?: string[];
+  lines_px?: number;
+  lines_turn_deg?: number;
+}
+
+/**
+ * The frames the corner check renders: n = clamp(ceil(span / every_s), 8, 24) frames spread evenly over the
+ * solved frames (never more than there are), and the frame nearest the reference. `times` are the solved
+ * frames' times, ascending.
+ */
+export function planCornerTimes(o: { times: number[]; refTime: number; everyS: number }): number[] {
+  const all = o.times;
+  if (all.length === 0) return [];
+  const span = all[all.length - 1] - all[0];
+  const n = Math.min(all.length, clamp(Math.ceil(span / Math.max(0.05, o.everyS)), CORNER_FRAMES_MIN, CORNER_FRAMES_MAX));
+  const picked = new Set<number>();
+  for (let k = 0; k < n; k++) {
+    const target = n === 1 ? all[0] : all[0] + (span * k) / (n - 1);
+    picked.add(all.reduce((b, v) => (Math.abs(v - target) < Math.abs(b - target) ? v : b), all[0]));
+  }
+  picked.add(all.reduce((b, v) => (Math.abs(v - o.refTime) < Math.abs(b - o.refTime) ? v : b), all[0]));
+  return [...picked].sort((a, b) => a - b);
+}
+
+/** Whether every pinned corner lies inside the comp's frame. */
+export function cornersInsideComp(quad: Vec2[], width: number, height: number): boolean {
+  return quad.every((p) => p[0] >= 0 && p[0] <= width && p[1] >= 0 && p[1] <= height);
+}
+
+export interface CornerAssessment {
+  verdict: "pass" | "warn" | "refuse" | "not_verified";
+  /** Judged frames, and those of them over CORNER_OFF_PX (frames whose "edges" are the surface's texture do not count). */
+  judged: number;
+  over: CornerFrame[];
+  worst: CornerFrame | null;
+  /** Why it refuses: the share of judged frames over CORNER_OFF_PX, or one frame over CORNER_REFUSE_MAX_PX. */
+  reason: "share" | "max_px" | null;
+  unjudged: number;
+  checked: number;
+  /** Frames that were to be rendered for the check and were not (budget, AE blocked, a failed render). */
+  unrendered: number;
+  /** What judged the corners: the key screen's outline ("key"), the straight edges of the surface's sides ("edges"), its line families ("lines"); null when no frame was judged. */
+  method: "key" | "edges" | "lines" | null;
+}
+
+/** The method most of the judged frames were measured by. */
+export function cornerMethod(frames: CornerFrame[]): "key" | "edges" | "lines" | null {
+  const n = { key: 0, edges: 0, lines: 0 };
+  for (const f of frames) n[f.source === "outline" ? "key" : f.source]++;
+  const best = (Object.keys(n) as Array<keyof typeof n>).reduce((m, k) => (n[k] > n[m] ? k : m), "key");
+  return frames.length ? best : null;
+}
+
+/**
+ * Judges the corner check of a whole shot. `frames` are the judged frames (a corner could be measured), `unjudged`
+ * the checked frames with no readable edge of their own, `unrendered` the frames the check could not render.
+ * More than 25% of the judged frames over 4 px, or any frame over 12 px: refuse. Some over 4 px: warn. More than
+ * half the checked frames unjudged, or frames left unrendered: not_verified. `linesAgree`: the corners run with the
+ * surface's own lines at the reference, so an "edges" frame is taken for texture and not counted.
+ */
+export function assessCorners(o: { frames: CornerFrame[]; unjudged: number; unrendered: number; linesAgree?: boolean }): CornerAssessment {
+  const judged = o.frames.length;
+  const counted = o.frames.filter((x) => !(o.linesAgree && x.source === "edges"));
+  const over = counted.filter((x) => x.max_px > CORNER_OFF_PX);
+  const worst = counted.length ? counted.reduce((m, x) => (x.max_px > m.max_px ? x : m), counted[0]) : null;
+  const checked = judged + o.unjudged;
+  const base = { judged, over, worst, unjudged: o.unjudged, checked, unrendered: o.unrendered, method: cornerMethod(o.frames) };
+  if (judged > 0 && over.length > CORNER_REFUSE_SHARE * judged) return { ...base, verdict: "refuse", reason: "share" };
+  if (worst && worst.max_px > CORNER_REFUSE_MAX_PX) return { ...base, verdict: "refuse", reason: "max_px" };
+  if (o.unrendered > 0 || checked === 0 || o.unjudged > CORNER_UNJUDGED_SHARE * checked) return { ...base, verdict: "not_verified", reason: null };
+  if (over.length > 0) return { ...base, verdict: "warn", reason: null };
+  return { ...base, verdict: "pass", reason: null };
+}
 
 /** Frames of a track the perspective is solved over (the reference one among them). */
 const PERSPECTIVE_FRAMES = 9;
@@ -862,6 +966,42 @@ export function quadMetrics(c: Vec2[]): { ok: boolean; reason?: string; area_px:
     area_px: polygonArea(c),
     edge_lengths_px: c.map((p, i) => r2(Math.hypot(c[(i + 1) % 4][0] - p[0], c[(i + 1) % 4][1] - p[1]))),
   };
+}
+
+/** A snapped quad smaller than this share of the comp's area is not a screen. */
+export const MIN_QUAD_AREA_SHARE = 0.0005;
+/** ... and neither is one with a side shorter than this (comp px). */
+export const MIN_QUAD_EDGE_PX = 6;
+/** Two rectangles compete when at least 3 of their 4 corners are this far apart (comp px) and the inner lies inside the outer. */
+export const RIVAL_RECT_APART_PX = 3;
+
+/** Why snapped corners (comp px) are not a convex quad of sensible size, or null when they are. */
+export function cornersProblem(corners: Vec2[], width: number, height: number): string | null {
+  const q = quadMetrics(corners);
+  if (!q.ok) return `the snapped corners do not make a convex quad (${q.reason ?? "self-intersecting or folded"})`;
+  const share = q.area_px / Math.max(1, width * height);
+  if (share < MIN_QUAD_AREA_SHARE) return `the snapped quad covers ${r2(q.area_px)} px2, under ${MIN_QUAD_AREA_SHARE * 100}% of the comp`;
+  const shortest = Math.min(...q.edge_lengths_px);
+  if (shortest < MIN_QUAD_EDGE_PX) return `the snapped quad has a side of ${r2(shortest)} px, under ${MIN_QUAD_EDGE_PX} px`;
+  return null;
+}
+
+/**
+ * Whether the outermost-ridge snap and the innermost-ridge snap (image px, one CornerSnap per corner) are two
+ * different rectangles: every corner of both found on two edge lines, both convex, the inner one inside the outer
+ * and at least 3 corners `RIVAL_RECT_APART_PX` or more apart. Then the search area holds a display's own edge and a
+ * body or bezel edge, and "the outermost" is not necessarily the screen.
+ */
+export function competingRectangles(outer: CornerSnap[], inner: CornerSnap[], scale: number): { two: boolean; apart_px: number[] } {
+  const apart = outer.map((c, i) => Math.hypot(c.snapped[0] - inner[i].snapped[0], c.snapped[1] - inner[i].snapped[1]) / scale);
+  const lines = outer.every((c) => c.method === "edge_intersection") && inner.every((c) => c.method === "edge_intersection");
+  if (!lines) return { two: false, apart_px: apart.map(r2) };
+  const o = outer.map((c) => c.snapped);
+  const n = inner.map((c) => c.snapped);
+  const convex = quadCheck(o).ok && quadCheck(n).ok;
+  const inside = n.every((p) => insideConvex(o, p));
+  const far = apart.filter((d) => d >= RIVAL_RECT_APART_PX).length >= 3;
+  return { two: convex && inside && far, apart_px: apart.map(r2) };
 }
 
 /**
@@ -1536,6 +1676,76 @@ export function drawCornersPreview(frame: RgbaImage, compSize: Vec2, o: { guesse
   return img;
 }
 
+const ORANGE: [number, number, number, number] = [255, 150, 0, 255];
+
+/** The proof of ae_screen_corners: the frame with the chosen quad (green, labelled) and, where two rectangles compete, the other one (orange). */
+export function drawCornersProof(frame: RgbaImage, compSize: Vec2, o: { chosen: Vec2[]; chosenLabel?: string; rival?: { corners: Vec2[]; label: string } | null; maxSize: number }): PNG {
+  const fit = fitWithin(frame.width, frame.height, o.maxSize);
+  const img = resizeArea(frame, fit.width, fit.height);
+  const k = fit.width / compSize[0];
+  const sc = (p: Vec2): [number, number] => [p[0] * k, p[1] * k];
+  if (o.rival) {
+    drawPolygon(img, o.rival.corners.map(sc), 2, ORANGE);
+    const at = o.rival.corners[0];
+    drawLabel(img, o.rival.label.toUpperCase(), Math.round(at[0] * k) + 6, Math.round(at[1] * k) - 12, 1, [16, 16, 16, 255], ORANGE, 1);
+  }
+  drawPolygon(img, o.chosen.map(sc), 2, GREEN);
+  o.chosen.forEach((p, i) => {
+    drawCross(img, p[0] * k, p[1] * k, 5, 1, GREEN);
+    drawLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, [16, 16, 16, 255], GREEN, 1);
+  });
+  if (o.chosenLabel) drawLabel(img, o.chosenLabel.toUpperCase(), 4, 4, 1, [16, 16, 16, 255], GREEN, 2);
+  return img;
+}
+
+/**
+ * The proof of ae_screen_replace's corners, drawn before anything is written: the reference frame with the corners it was
+ * given (red, labelled UL UR LR LL) and the corners measured on the surface's own edges where they could be read (cyan).
+ */
+const HALO_LIGHT: [number, number, number, number] = [255, 255, 255, 255];
+const HALO_DARK: [number, number, number, number] = [0, 0, 0, 255];
+
+/** A closed outline with a white and a dark edge under its colour, so it reads on a screen of that colour or of any other. */
+function drawHaloPolygon(img: PNG, pts: Array<[number, number]>, colour: [number, number, number, number]): void {
+  drawPolygon(img, pts, 5, HALO_LIGHT);
+  drawPolygon(img, pts, 3, HALO_DARK);
+  drawPolygon(img, pts, 1, colour);
+}
+
+/** A label whose filled box has a dark edge inside a white one. */
+function drawHaloLabel(img: PNG, text: string, x: number, y: number, scale: number, bg: [number, number, number, number], pad: number): void {
+  const w = textWidth(text, scale) + pad * 2;
+  const h = GLYPH_HEIGHT * scale + pad * 2;
+  fillRect(img, x - 2, y - 2, w + 4, h + 4, HALO_LIGHT);
+  fillRect(img, x - 1, y - 1, w + 2, h + 2, HALO_DARK);
+  drawLabel(img, text, x, y, scale, [16, 16, 16, 255], bg, pad);
+}
+
+export function drawGivenCornersProof(frame: RgbaImage, compSize: Vec2, o: { given: Vec2[]; measured: Array<Vec2 | null> | null; givenLabel: string; measuredLabel: string; maxSize: number }): PNG {
+  const fit = fitWithin(frame.width, frame.height, o.maxSize);
+  const img = resizeArea(frame, fit.width, fit.height);
+  const k = fit.width / compSize[0];
+  const sc = (p: Vec2): [number, number] => [p[0] * k, p[1] * k];
+  const found = (o.measured ?? []).filter((p): p is Vec2 => p !== null);
+  // Outlines and labels carry a white and a dark edge: a red outline on a red screen (an insert already in the frame) must still read.
+  if (found.length === 4) drawHaloPolygon(img, found.map(sc), CYAN);
+  (o.measured ?? []).forEach((p, i) => {
+    if (!p) return;
+    drawCross(img, p[0] * k, p[1] * k, 4, 3, HALO_DARK);
+    drawCross(img, p[0] * k, p[1] * k, 4, 1, CYAN);
+    drawHaloLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) - 12, 1, CYAN, 1);
+  });
+  drawHaloPolygon(img, o.given.map(sc), RED);
+  o.given.forEach((p, i) => {
+    drawCross(img, p[0] * k, p[1] * k, 5, 3, HALO_DARK);
+    drawCross(img, p[0] * k, p[1] * k, 5, 1, RED);
+    drawHaloLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, RED, 1);
+  });
+  drawHaloLabel(img, o.givenLabel.toUpperCase(), 4, 4, 1, RED, 2);
+  if (o.measuredLabel !== "") drawHaloLabel(img, o.measuredLabel.toUpperCase(), 4, 24, 1, CYAN, 2);
+  return img;
+}
+
 export interface SheetShot {
   label: string;
   time: number;
@@ -1634,9 +1844,9 @@ export function toDisplay(points: Vec2[], par: number): Vec2[] {
   return points.map((p) => [p[0] * par, p[1]] as Vec2);
 }
 
-/** Renders one frame of a comp, decodes it and deletes the file. */
-export async function renderFrame(ctx: ToolContext, opId: string, compId: number, time: number, index: number, framesDir: string, toolName: string): Promise<{ image: PNG; time: number }> {
-  const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index, framesDir, toolName });
+/** Renders one frame of a comp, decodes it and deletes the file. The screen draft is switched off for the render unless showDraft (a frame made for the user to see). */
+export async function renderFrame(ctx: ToolContext, opId: string, compId: number, time: number, index: number, framesDir: string, toolName: string, showDraft = false): Promise<{ image: PNG; time: number }> {
+  const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index, framesDir, toolName, showDraft });
   try {
     return { image: decodePngFile(s.path), time: s.time };
   } finally {
@@ -1656,10 +1866,11 @@ const CornersField = z
 export const AeScreenCornersSchema = z
   .object({
     comp_id: z.number().int(),
-    corners: CornersField.describe(
-      "Rough guesses of the screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time, for example read off a snapshot. They may be a few pixels off; search_px says how far the tool looks."
+    corners: CornersField.optional().describe(
+      "Rough guesses of the screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time, for example read off a snapshot. Not needed with corners_from_draft. They may be a few pixels off; search_px says how far the tool looks."
     ),
     ref_time: z.number().min(0).optional().describe("The frame the corners are guessed on, in seconds. Default: the comp's current time if it is inside the comp, else the middle of the work area."),
+    corners_from_draft: z.boolean().default(false).describe("Take the guesses from the screen draft (ae_screen_draft) at ref_time instead of `corners`: the four nulls the user seated on the screen's corners. They are then snapped to the edges like any guesses."),
     search_px: z.number().min(2).max(100).default(24).describe("How far (comp pixels) from each guess to look for the edge and the corner. Default 24."),
     edge: z
       .enum(["auto", "key", "outer", "inner", "nearest", "lines"])
@@ -1687,7 +1898,9 @@ export const AeScreenCornersSchema = z
     max_size: z.number().int().min(320).max(3000).default(1280).describe("Long edge of the preview in pixels. Default 1280."),
     expect: ExpectSchema.optional().describe("Needed with isolate_layers."),
   })
-  .refine((v) => v.isolate_layers === undefined || v.expect !== undefined, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." });
+  .refine((v) => v.isolate_layers === undefined || v.expect !== undefined, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." })
+  .refine((v) => v.corners !== undefined || v.corners_from_draft, { message: "give corners (rough guesses) or corners_from_draft: true (the screen draft's nulls)." })
+  .refine((v) => v.corners === undefined || !v.corners_from_draft, { message: "give corners or corners_from_draft, not both." });
 
 export type AeScreenCornersArgs = z.infer<typeof AeScreenCornersSchema>;
 
@@ -1705,7 +1918,14 @@ export const AeScreenReplaceSchema = z
   .object({
     comp_id: z.number().int(),
     track: TrackSourceSchema.describe("The planar track of the screen: a stored track_id from ae_track_multi / ae_track_read, or any source ae_track_read takes. A perspective track (4+ points) follows the screen's changing angle; a similarity track only moves it flat."),
-    corners: CornersField.describe("The screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time: take them from ae_screen_corners. The track moves these."),
+    corners: CornersField.optional().describe("The screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time: take them from ae_screen_corners. The track moves these. Not needed with corners_from_draft."),
+    corners_from_draft: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Take the corners from the screen draft (ae_screen_draft) at ref_time instead of `corners`: the four nulls the USER seated on the screen's corners. They count as set by the user: the corner check's entry for the reference frame says method user_draft and passes there (over the rest of the shot the tracked corners are still checked wherever a frame can be judged, and the track gate still applies). ref_time defaults to the comp's current time (where the user left the playhead), and the stored track must have been made from that frame: if its own reference frame is another, the call is refused (track_from_other_corners, nothing written) and next_steps names ae_track_multi with that time and these corners: track again from there instead of pinning a track that started from other corners. An insert of the same name already in the comp is not replaced in place and not doubled either: the call is refused (insert_exists)."
+      ),
+    keep_draft: z.boolean().default(false).describe("With corners_from_draft: keep the draft's layers after a successful write. Default false: the draft is removed (one undo group) once the insert is written and its picture check did not fail."),
     ref_time: z.number().min(0).optional().describe("The frame the corners are given on, in seconds. Default: the track's own reference frame. The track is re-based so this frame is the identity."),
     insert: InsertSchema.describe("What goes in the screen: a project item (item_id) or a layer's source."),
     name: z.string().min(1).max(190).optional().describe("Base name. The comp and layer are called '<name> INSERT' (the reflections '<name> reflections'). Default: the insert's name."),
@@ -1714,7 +1934,42 @@ export const AeScreenReplaceSchema = z
     allow_corner_offset: z
       .boolean()
       .default(false)
-      .describe("The corners are checked against the surface's own on the measured frames: a green or blue screen's outline, or the straight edges any other surface's sides follow (a plate, a frame, a lit screen; a region drawn on a wall or a facade follows none and is not checked). The call is refused when they are more than 4 px off on the frame nearest ref_time (the insert would sit at the wrong angle). True pins to the corners as given."),
+      .describe(
+        "The corners are checked against the surface's own on frames spread over the whole shot (check_every_s): a green or blue screen's outline, or the straight edges any other surface's sides follow or snap to, as ae_screen_corners finds them (a plate, a frame, a lit screen; a region drawn on a wall or a facade follows none and is not checked). The call is refused, nothing written, when they are more than 4 px off on the frame nearest ref_time, or elsewhere when more than 25% of the judged frames are over 4 px off or any is over 12 px (the insert would sit at the wrong angle). Only the USER can accept that: true pins to the corners as given, and needs user_instruction quoting what the user said."
+      ),
+    allow_unverified_corners: z
+      .boolean()
+      .default(false)
+      .describe(
+        "When the corner check cannot judge the reference frame at all (the surface has no edge of its own it can read there: a screen as dark as its surroundings, a region on a wall, texture beside the edge) the call is refused, nothing written, code corners_not_verified, with the reasons and a proof image. The way out is ae_screen_draft: a rectangle with four nulls the USER drags onto the screen's corners, then corners_from_draft. Only if the USER says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction set to their words; the result echoes it as accepted. A reference frame that WAS judged (by the key outline, the straight edges or the surface's lines) keeps the corner rules above; this flag does not loosen them."
+      ),
+    allow_weak_track: z
+      .boolean()
+      .default(false)
+      .describe(
+        "The track is judged before anything is written (the share of unsolved frames, the longest stretch AE would interpolate across, the worst expected error, corner jitter, the worst corner jump) and the call is refused, nothing written, when it is too weak (code track_quality; the result's gate says which check, measured against its limit, and where in time). Only the USER can accept a weak track: true writes from it anyway, and needs user_instruction quoting what the user said."
+      ),
+    accept_corners: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Only with the Ask first setting on: the USER says the corners the assistant chose itself are fine as they are, so no draft is seated first. Needs user_instruction quoting their words about the corners; a user_instruction given for another flag (allow_weak_track, picture_check off) does not count. It only passes the Ask first gate: the corner check and the track gate still run, and each has its own flag. The result echoes it as accepted (chosen_corners). Do not set it on your own judgement: with Ask first on, seat a draft (ae_screen_draft) and use corners_from_draft."
+      ),
+    check_every_s: z
+      .number()
+      .min(0.1)
+      .max(10)
+      .default(0.5)
+      .describe(
+        "The corner check looks at one frame per this many seconds over the whole shot (at least 8 and at most 24 frames), whatever match_look and reflections say. Those renders come on top of max_renders, which caps the look measurement only; max_seconds still caps them all, and a cut gives not_verified, not a pass. Default 0.5."
+      ),
+    picture_check: z
+      .enum(["full", "quick", "off"])
+      .default("full")
+      .describe(
+        "How the picture is checked after the write. full (default): the corner check, the track gate and a patch check of the insert over its whole range on renders (slip along the track, leaks outside the screen, whether the insert shows at all, pops, gaps in the range; up to 120 s. The insert is a different picture in the screen, so a visible edge along its outline, grain, sharpness, flicker and drift are expected and are not checked). quick: the corner check and the track gate only, no patch check: the verdict is warn at best, never pass, because the picture was not fully checked, and a check says the patch check was skipped. off: no picture verdict (warn at best, never pass); only with user_instruction quoting the user."
+      ),
+    user_instruction: z.string().max(2000).optional().describe("What the user said, quoted: required with allow_corner_offset, allow_unverified_corners, allow_weak_track, accept_corners and picture_check off; each flag needs words about that flag. The result echoes it as accepted."),
     insert_start: z.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
     plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
     pin: z.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
@@ -1757,13 +2012,15 @@ export const AeScreenReplaceSchema = z
     switch_off_source_layer: z.boolean().default(true).describe("With insert.layer: switch that layer off so it does not show beside the replacement. Default true."),
     range: z.object({ start: z.number().min(0), end: z.number().min(0) }).optional().describe("Write only the track frames in this time range (seconds). More than 3000 frames must be written in ranges. Every call builds a NEW insert comp and layer (existing ones are not extended): with a range, the new insert layer's in and out points are cut to its keys, so ranges written one after another sit side by side (the old screen shows in any gap, and between ranges the shot is not one continuous layer). Do not give one range twice."),
     max_samples: z.number().int().min(1).max(24).default(8).describe("How many frames to measure the plate on. Default 8."),
-    max_renders: z.number().int().min(1).max(60).default(20).describe("Most renders before the write (measurement and the sheet's before frames). Default 20."),
+    max_renders: z.number().int().min(1).max(60).default(20).describe("Most renders before the write for the look measurement and the sheet's before frames. Default 20. The corner check's frames (8-24, check_every_s) come on top; max_seconds caps them all."),
     max_seconds: z.number().min(5).max(300).default(90).describe("Most seconds spent rendering before the write. Default 90."),
     contact_sheet: z.boolean().default(true).describe("After the write, render the first, reference, last and fastest frame again and write a before / after PNG. Default true."),
     max_size: z.number().int().min(160).max(1200).default(480).describe("Long edge of one contact-sheet tile in pixels. Default 480."),
     expect: ExpectSchema,
   })
   .refine((v) => !v.reflections || v.plate !== undefined, { message: "reflections need `plate`, the layer to duplicate." })
+  .refine((v) => v.corners !== undefined || v.corners_from_draft, { message: "give corners, or corners_from_draft: true to take them from the screen draft." })
+  .refine((v) => v.corners === undefined || !v.corners_from_draft, { message: "give corners or corners_from_draft, not both." })
   .refine((v) => v.range === undefined || v.range.end >= v.range.start, { message: "range.end is before range.start." });
 
 export type AeScreenReplaceArgs = z.infer<typeof AeScreenReplaceSchema>;
@@ -1784,12 +2041,20 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   // isolate_layers writes a temporary comp, so it obeys the quarantine like every guarded write.
   if (isolate && expect) ctx.quarantine.assertClear();
 
+  let guessCorners: Vec2[] = (args.corners ?? []) as Vec2[];
+  const draftNotes: string[] = [];
   const ran = await queued(ctx, label, opId, async () => {
     const comp = await readComp(ctx, opId, args.comp_id, isolate, toolName);
     const fps = comp.fps > 0 ? comp.fps : 25;
     const guessTime = args.ref_time ?? (comp.time >= 0 && comp.time <= comp.duration ? comp.time : comp.work_area_start + comp.work_area_duration / 2);
     const refTime = clamp(snapFrame(guessTime, fps), 0, Math.max(0, comp.duration - 1 / fps));
-    const guesses = args.corners as Vec2[];
+    if (args.corners_from_draft) {
+      // The corners the user seated on the draft rectangle, read at ref_time (a read in its own evalScript, before anything else).
+      const draft = await readDraftForUse(ctx, opId, args.comp_id, refTime, toolName);
+      guessCorners = draft.corners;
+      draftNotes.push(`The guesses are the screen draft's corners at ${r2(refTime)} s (the four nulls the user seated).`, ...draft.warnings);
+    }
+    const guesses = guessCorners;
     const quadBefore = quadCheck(guesses);
     if (!quadBefore.ok) throw new PlanarError("bad_args", `The corner guesses do not make a quad: ${quadBefore.reason}. Give them in the order UL, UR, LR, LL.`);
 
@@ -1864,7 +2129,19 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
           edgeUsed = args.edge === "key" ? "outer (no key colour inside the guesses)" : "outer";
         }
       }
-      const snap = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale, prefer: args.edge === "lines" ? "nearest" : prefer, patchSize: patchImg, edgeImage });
+      let snap = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale, prefer: args.edge === "lines" ? "nearest" : prefer, patchSize: patchImg, edgeImage });
+      // edge "auto" on a surface with no key colour takes the outermost ridge. When the search area holds two strong
+      // rectangles (a display's own edge inside, a body or bezel edge outside), that is not the screen: both are kept as
+      // candidates and the inner one is taken, since a screen is the picture inside its frame.
+      let rival: { id: "outer"; corners: Vec2[] } | null = null;
+      if (args.edge === "auto" && edgeUsed === "outer") {
+        const inner = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale, prefer: "inner", patchSize: patchImg });
+        if (competingRectangles(snap.corners, inner.corners, scale).two) {
+          rival = { id: "outer", corners: snap.corners.map((c) => toComp(c.snapped)) };
+          snap = inner;
+          edgeUsed = "inner (two rectangles compete: see candidates)";
+        }
+      }
       // The surface's own line families (not on a key screen, whose outline says it all).
       const lines = edgeUsed === "key" ? null : quadLines(gray, guesses.map(toImg));
       if (args.edge === "lines") {
@@ -1923,7 +2200,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
           }
         }
       }
-      return { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines };
+      return { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines, rival };
     };
     let analysed: Awaited<ReturnType<typeof analyse>>;
     try {
@@ -1932,8 +2209,8 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
       if (!temp) throw err;
       return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage(err), temp, checkpoint, sessionFields } };
     }
-    const { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines } = analysed;
-    return { comp, refTime: frame.time, scale, frame: frame.image, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines, temp, checkpoint, sessionFields };
+    const { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines, rival } = analysed;
+    return { comp, refTime: frame.time, scale, frame: frame.image, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines, rival, temp, checkpoint, sessionFields };
   });
 
   if ("failure" in ran && ran.failure) {
@@ -2021,7 +2298,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   let previewError: string | undefined;
   if (args.preview) {
     try {
-      previewPath = writePng(framesDir, `screencorners_${opId}`, drawCornersPreview(ran.frame, [comp.width, comp.height], { guesses: args.corners as Vec2[], snapped, edges: sidesToDraw, points, maxSize: args.max_size }));
+      previewPath = writePng(framesDir, `screencorners_${opId}`, drawCornersPreview(ran.frame, [comp.width, comp.height], { guesses: guessCorners, snapped, edges: sidesToDraw, points, maxSize: args.max_size }));
     } catch (err) {
       previewError = errMessage(err);
     }
@@ -2037,7 +2314,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
     return {
       index: i + 1,
       name: CORNER_NAMES[i],
-      guess: [r2((args.corners as Vec2[])[i][0]), r2((args.corners as Vec2[])[i][1])],
+      guess: [r2(guessCorners[i][0]), r2(guessCorners[i][1])],
       snapped: [r2(snapped[i][0]), r2(snapped[i][1])],
       shift_px: r2(c.shift_px / scale),
       method: c.method,
@@ -2051,7 +2328,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
     };
   });
   const lowest = Math.min(...snap.corners.map((c) => c.confidence));
-  const notes: string[] = [COLOUR_NOTE];
+  const notes: string[] = [COLOUR_NOTE, ...draftNotes];
   if (parNote) notes.push(parNote);
   if (ran.outline?.missing !== undefined && snap.corners[0].method === "key_outline") {
     const SIDE = ["top", "right", "bottom", "left"][ran.outline.missing];
@@ -2101,6 +2378,26 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   if (excursions && excursions.frames_folded > 0) notes.push(`The quad folds or goes non-convex on ${excursions.frames_folded} frames: the track is unreliable there.`);
   if (ran.temp) notes.push("isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
   if (previewError) notes.push(`The preview could not be written: ${previewError}`);
+  // Two rectangles inside the search area (a display's edge and a body's): both come back, the inner one is the choice.
+  const rival = ran.rival;
+  const quadProblem = cornersProblem(snapped, comp.width, comp.height);
+  const asRows = (q: Vec2[]) => q.map((p) => [r2(p[0]), r2(p[1])] as Vec2);
+  const candidates = rival
+    ? [
+        { id: "inner", chosen: true, corners: asRows(snapped), area_px: r2(polygonArea(snapped)), what: "the display's own edge (innermost ridge on every side)" },
+        { id: "outer", chosen: false, corners: asRows(rival.corners), area_px: r2(polygonArea(rival.corners)), what: "the body or bezel edge (outermost ridge on every side)" },
+      ]
+    : null;
+  if (rival) {
+    notes.push("Two strong rectangles lie inside the search area: a display's own edge and a body or bezel edge outside it. The INNER one was taken, because a screen is the picture inside its frame; both are in candidates and drawn in proof_path (green chosen, orange the other). If the outer one is the surface to replace (a sign's whole board, a poster's frame), run again with edge: \"outer\".");
+  }
+  // The proof: the chosen quad (and the other candidate) on the frame, small enough to come back as an image.
+  let proofPath: string | undefined;
+  try {
+    proofPath = writePng(framesDir, `screencorners_proof_${opId}`, drawCornersProof(ran.frame, [comp.width, comp.height], { chosen: snapped, chosenLabel: rival ? LABEL_CHOSEN_INNER : LABEL_SNAPPED, rival: rival ? { corners: rival.corners, label: LABEL_OUTER } : null, maxSize: Math.min(args.max_size, 960) }));
+  } catch (err) {
+    notes.push(`The proof image could not be written: ${errMessage(err)}`);
+  }
   const baseMismatches: ReceiptMismatch[] = [];
   if (ran.temp && !ran.temp.removed) {
     baseMismatches.push({
@@ -2110,8 +2407,14 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
       message: `The temporary comp (id ${ran.temp.copy_id}) was not removed${ran.temp.error ? `: ${ran.temp.error}` : ""}. Delete it in the Project panel; its name starts with "_chroma_plate_".`,
     });
   }
-  return {
-    ok: true,
+  const result: Record<string, unknown> = {
+    ok: quadProblem === null,
+    ...(quadProblem !== null
+      ? {
+          code: "corners_not_a_quad",
+          message: `The corners could not be snapped to a screen: ${quadProblem}. Nothing in the project was changed. Give better guesses (on a frame where the screen's edges are clear), a bigger search_px, or another edge mode; do not pass these corners to ae_screen_replace.`,
+        }
+      : {}),
     ...(ran.temp ? {} : { read_only: true }),
     comp: { id: comp.id, name: comp.name, width: comp.width, height: comp.height },
     ref_time: r4(ran.refTime),
@@ -2138,10 +2441,14 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
     ...(excursions ? { track: excursions } : {}),
     suggested_points: points,
     suggested_points_for_track_multi: points.map((p) => [p.x, p.y]),
+    ...(candidates ? { candidates, edge_choice: { chosen: "inner", why: "Two rectangles compete in the search area; for a screen the inner one (the display's own edge) is taken. Pass edge: \"outer\" for the other." } } : {}),
     ...(previewPath ? { preview_path: previewPath } : {}),
+    ...(proofPath ? { proof_path: proofPath } : {}),
     ...(ran.temp ? { temp_comp: { copy_removed: ran.temp.removed, ...(ran.temp.error ? { error: ran.temp.error } : {}) }, checkpoint: ran.checkpoint, receipt: buildReceipt({ before: null, after: { temp_comp: ran.temp }, customMismatches: baseMismatches }), ...ran.sessionFields } : {}),
     notes,
   };
+  const part = proofImagePart(proofPath);
+  return attachImages(result, part ? [part] : []);
 }
 
 // ---------- ae_screen_replace ----------
@@ -2153,6 +2460,8 @@ interface LayerBrief {
   locked: boolean;
   enabled: boolean;
   three_d: boolean;
+  in_point?: number;
+  out_point?: number;
 }
 
 interface ItemInfo {
@@ -2203,9 +2512,23 @@ interface PlateMeasure {
    * edge, and is only bounded (measured null) where one has. lines: a surface with no edge of its own but lines on
    * it (a facade's floors and columns, vanish.ts): the quad with its sides through their vanishing points.
    */
-  corner_check?: Array<{ time: number; source: "outline" | "edges" | "lines"; max_px: number; per_corner: Array<number | null>; measured: Array<Vec2 | null>; sides?: string[]; lines_px?: number; lines_turn_deg?: number }>;
+  corner_check?: CornerFrame[];
+  /** Times the corner check looked at (every pinned corner inside the comp), judged or not: the one nearest ref_time is the reference. */
+  corner_times?: number[];
+  /** Frames to check that were skipped because a pinned corner lies outside the comp. */
+  corners_outside?: number;
+  /** Frames the corner check was to render and could not (budget, AE blocked, a failed render). */
+  corners_unrendered?: number;
+  /** Checked frames on which no corner could be read against an edge, an outline or lines (unjudged). */
+  corners_unjudged?: number;
   /** Frames on which the surface (not a key colour) has too few sides on clear edges of their own to check its corners. */
   edges_unjudged?: number;
+  /** Why checked frames were left unjudged: a count per reason (see UnjudgedReason), including frames with a corner outside the comp and frames not rendered. */
+  unjudged_reasons?: Partial<Record<UnjudgedReason, number>>;
+  /** The rendered frame nearest ref_time with the pinned quad on it (comp px): what the proof image is drawn on. */
+  ref_shot?: { time: number; image: RgbaImage; quad: Vec2[] };
+  /** The reference frame (the checked frame nearest ref_time): when it was left unjudged, why and what each corner showed. */
+  ref_unjudged?: { time: number; reason: UnjudgedReason | null; detail: CornerDetail[] };
 }
 
 /** What the guarded write sends and what the check expects, built before the write. */
@@ -2250,6 +2573,8 @@ interface LayerDetail {
   name: string;
   enabled: boolean;
   start_time: number;
+  in_point?: number;
+  out_point?: number;
   motion_blur: boolean | null;
   blending_mode: number | null;
   track_matte_type: number | null;
@@ -2433,7 +2758,243 @@ export function replaceMismatches(plan: ReplacePlan, beforeRaw: unknown, afterRa
   return m;
 }
 
-/** Measures the plate (black, white, 95th percentile inside the moved quad; the bezel's softness) and the insert, on rendered frames. */
+/** How far (comp px) from a tracked corner the edges of its sides are looked for when the corners are snapped to them: well past CORNER_REFUSE_MAX_PX. */
+export const CORNER_SNAP_SEARCH_PX = 32;
+/** A snapped corner counts only when both its sides are found along this share of their length, on a line, ... */
+const CORNER_SNAP_MIN_LINE_SHARE = 0.6;
+/** ... with no second strong edge competing on more than this share of the scan lines ... */
+const CORNER_SNAP_MAX_COMPETING = 0.3;
+
+/**
+ * One frame's corners against the straight edges the sides snap to, the way ae_screen_corners finds them: from the
+ * tracked corners, within CORNER_SNAP_SEARCH_PX, each side's edge is scanned and fitted and each corner is where its
+ * two lines meet (snapQuad, "edge_intersection"). When two rectangles compete in the search area (a display's own
+ * edge inside a body's or bezel's), the inner one is taken, a screen being the picture inside its frame, as
+ * ae_screen_corners does. The distance from each tracked corner to its snapped corner is what is judged.
+ * Null (the frame is unjudged, not failed) when any corner has no line meeting, a side's edge is faint, on too
+ * little of its length, or has a second edge as strong beside it (rows of windows, a textured surface), or the
+ * snapped corners are not a convex quad. Cost: one Sobel and two ridge scans per side (about 100 samples per
+ * scan line), a few tens of milliseconds on an HD frame next to the render it follows.
+ */
+export function snapCornerFrame(gray: GrayImage, quad: Vec2[], scale: number, t: number): CornerFrame | null {
+  return snapCornerFrameWhy(gray, quad, scale, t).entry;
+}
+
+/** Why a corner frame could not be judged. */
+export const UNJUDGED_REASONS = ["no_intersection", "faint_edge", "short_edge", "competing_edge", "not_convex", "corner_outside_comp", "not_rendered"] as const;
+export type UnjudgedReason = (typeof UNJUDGED_REASONS)[number];
+
+/** What was measured at one corner of an unjudged frame (the reference frame's detail). */
+export interface CornerDetail {
+  corner: (typeof CORNER_NAMES)[number];
+  /** The reason this corner could not be read, or null when it could. */
+  reason: UnjudgedReason | null;
+  /** What the two sides at this corner showed in the side-edge scan ("on_edge", "off", "none (faint)", "none (rival)"), null when that scan was not made. */
+  sides: [string, string] | null;
+  /** How the edge snap found the corner ("edge_intersection" when two lines met), the strength of the edge there (gray levels per image px), the share of scan lines it was found on, and the share with a second strong edge. */
+  snap_method: SnapMethod;
+  edge_strength: number | null;
+  line_share: number;
+  competing_share: number;
+}
+
+/** The reason one corner snap is not sound, or null. */
+export function cornerSnapReason(c: CornerSnap): UnjudgedReason | null {
+  if (c.method !== "edge_intersection") return "no_intersection";
+  if ((c.edge_strength ?? 0) < SIDE_EDGE_MIN) return "faint_edge";
+  if (c.line_share < CORNER_SNAP_MIN_LINE_SHARE) return "short_edge";
+  if (c.competing_share > CORNER_SNAP_MAX_COMPETING) return "competing_edge";
+  return null;
+}
+
+/** The reason that names a frame: the one most corners share (ties: the order of UNJUDGED_REASONS). */
+export function mainReason(reasons: Array<UnjudgedReason | null>): UnjudgedReason | null {
+  let best: UnjudgedReason | null = null;
+  let n = 0;
+  for (const r of UNJUDGED_REASONS) {
+    const k = reasons.filter((x) => x === r).length;
+    if (k > n) {
+      best = r;
+      n = k;
+    }
+  }
+  return best;
+}
+
+/** snapCornerFrame with the reason a frame is left unjudged, and what each corner showed. */
+export function snapCornerFrameWhy(gray: GrayImage, quad: Vec2[], scale: number, t: number): { entry: CornerFrame | null; reason: UnjudgedReason | null; detail: CornerDetail[] } {
+  const guesses = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5] as Vec2);
+  const o = { searchPx: CORNER_SNAP_SEARCH_PX * scale, patchSize: Math.max(9, Math.round(15 * scale) | 1) };
+  let snap = snapQuad(gray, guesses, { ...o, prefer: "outer" });
+  const inner = snapQuad(gray, guesses, { ...o, prefer: "inner" });
+  if (competingRectangles(snap.corners, inner.corners, scale).two) snap = inner;
+  const reasons = snap.corners.map(cornerSnapReason);
+  const detail: CornerDetail[] = snap.corners.map((c, i) => ({
+    corner: CORNER_NAMES[i],
+    reason: reasons[i],
+    sides: null,
+    snap_method: c.method,
+    edge_strength: c.edge_strength === null ? null : r2(c.edge_strength),
+    line_share: r2(c.line_share),
+    competing_share: r2(c.competing_share),
+  }));
+  if (reasons.some((x) => x !== null)) return { entry: null, reason: mainReason(reasons), detail };
+  const measured = snap.corners.map((c) => [(c.snapped[0] + 0.5) / scale, (c.snapped[1] + 0.5) / scale] as Vec2);
+  if (!quadCheck(measured).ok) return { entry: null, reason: "not_convex", detail };
+  const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
+  const sides = per.map((_, i) => (Math.max(per[i], per[(i + 1) % 4]) > CORNER_OFF_PX ? "off" : "on_edge"));
+  return { entry: { time: r4(t), source: "edges", max_px: r2(Math.max(...per)), per_corner: per.map(r2), measured: measured.map((m) => [r2(m[0]), r2(m[1])] as Vec2), sides }, reason: null, detail };
+}
+
+/** The reason a side-edge scan left a side unjudged. */
+function sideReason(x: SideEdge): UnjudgedReason | null {
+  if (x.status !== "none") return null;
+  if (x.reason === "rival") return "competing_edge";
+  if (x.reason === "outside") return "corner_outside_comp";
+  return "faint_edge";
+}
+
+/** A side as the corner entry's `sides` lists it. */
+const sideLabel = (x: SideEdge): string => (x.status === "none" ? `none (${x.reason})` : x.status);
+
+/** How far the measured sides' lengths may differ from the pinned ones (as a share) for the lines to be taken for the same rectangle. */
+const SHIFTED_SIDE_RATIO = 0.25;
+
+/**
+ * Whether the quad is pulled off the surface as a whole: all four sides have a single clear edge, the four lines meet in
+ * the corners of a convex quad, and its sides are about as long as the pinned ones (the same rectangle, moved). A region
+ * on a wall has no clear edges, a facade has rows of them; neither gets here.
+ */
+function shiftedQuadFound(se: ReturnType<typeof quadSideEdges>, quad: Vec2[]): boolean {
+  if (se.sides.some((x) => x.status === "none")) return false;
+  const at = se.corners.map((c) => c.at);
+  if (at.some((p) => p === null)) return false;
+  const found = at as Vec2[];
+  if (!quadCheck(found).ok) return false;
+  for (let i = 0; i < 4; i++) {
+    const want = Math.hypot(quad[(i + 1) % 4][0] - quad[i][0], quad[(i + 1) % 4][1] - quad[i][1]);
+    const got = Math.hypot(found[(i + 1) % 4][0] - found[i][0], found[(i + 1) % 4][1] - found[i][1]);
+    if (!(want > 0) || Math.abs(got - want) > SHIFTED_SIDE_RATIO * want) return false;
+  }
+  return true;
+}
+
+/**
+ * One rendered frame's corners against the surface's own: a key screen's outline, the straight edges any other
+ * surface's sides follow, or (where it has no outline of its own) the surface's line families. `entry` is null
+ * where none of them could be read (unjudged); `noEdges` says the sides followed no clear straight edges.
+ * `reason` names why a frame was left unjudged and `detail` what each corner showed (see UnjudgedReason).
+ *
+ * Pins that are well off the surface (a quad 12 px from the screen it is meant for) have no side within the narrow
+ * band the pins' own edges are looked for in. Then the sides are searched over the wide band: where all four have a
+ * single clear edge and those make the same rectangle moved, the frame is judged, and its distance is the answer. Edges
+ * are compared by strength there (a line is scored by the gradient across 65% of the side), so a strong edge is not
+ * outvoted by weaker texture beside it; the strong things that are not the side (a mark inside the screen) cover too
+ * little of it to be a line.
+ */
+export function cornerFrameAt(
+  image: RgbaImage,
+  quad: Vec2[],
+  scale: number,
+  t: number,
+  isRef: boolean
+): { entry: CornerFrame | null; noEdges: boolean; reason?: UnjudgedReason; detail?: CornerDetail[] } {
+  const quadImg = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5] as Vec2);
+  const sk = sampleKey(image, quadImg);
+  if (sk && isKeyHue(sk.rgb)) {
+    // The key screen's own corners here, against the ones the insert will be pinned to.
+    const fit = keyQuadFit(keyStrength(image, sk, [0, 0, image.width, image.height]), quadImg);
+    if (!fit?.corners) return { entry: null, noEdges: false, reason: "no_intersection", detail: [] };
+    const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale] as Vec2);
+    const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
+    return { entry: { time: r4(t), source: "outline", max_px: r2(Math.max(...per)), per_corner: per.map(r2), measured: measured.map((m) => [r2(m[0]), r2(m[1])] as Vec2) }, noEdges: false };
+  }
+  // Any other surface: its sides against the straight edges they follow.
+  const gray = toGray(image);
+  const entryOf = (se: ReturnType<typeof quadSideEdges>): CornerFrame => {
+    const per = se.corners.map((c) => (c.off_px === null ? null : r2(c.off_px / scale)));
+    const known = per.filter((v): v is number => v !== null);
+    return {
+      time: r4(t),
+      source: "edges",
+      max_px: known.length ? Math.max(...known) : 0,
+      per_corner: per,
+      measured: se.corners.map((c) => (c.at ? ([r2((c.at[0] + 0.5) / scale), r2((c.at[1] + 0.5) / scale)] as Vec2) : null)),
+      sides: se.sides.map(sideLabel),
+    };
+  };
+  // The sides over the wide band first: with the narrow band alone, a weak ridge beside a side passes for its edge and the
+  // strong edge a few px further out is never seen (strengths are compared over everything the wide band holds).
+  const wide = quadSideEdges(gray, quadImg, sideEdgeBand(quadImg, scale, true));
+  const se = wide.judged ? wide : quadSideEdges(gray, quadImg, sideEdgeBand(quadImg, scale));
+  if (wide.judged || se.judged) {
+    const entry = entryOf(se);
+    // On the frame nearest the reference, the sides against the surface's line families too: an edge "missed"
+    // by pins that run with the floors and columns is a row of windows, not the surface's outline.
+    const known = entry.per_corner.filter((v): v is number => v !== null);
+    if (isRef && known.length && Math.max(...known) > CORNER_OFF_PX) {
+      const L = quadLines(gray, quadImg);
+      if (L.aligned) {
+        entry.lines_px = r2(Math.max(...L.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - quad[k][0], (p[1] + 0.5) / scale - quad[k][1]))));
+        entry.lines_turn_deg = Math.max(...L.turn_deg!);
+      }
+    }
+    return { entry, noEdges: false };
+  }
+  // No side on its edge (every corner pulled off it together, a plate with no key colour): the four sides over the wide
+  // band make the same rectangle moved, or else the edges the sides snap to from here, as ae_screen_corners finds them.
+  // Quietly unjudged where they are not clear and single. The surface's line families do not excuse these: the edges are
+  // clear and single, and a screen pulled off them together still runs with the surface's lines.
+  if (shiftedQuadFound(wide, quadImg)) return { entry: entryOf(wide), noEdges: false };
+  const snapped = snapCornerFrameWhy(gray, quad, scale, t);
+  if (snapped.entry) return { entry: snapped.entry, noEdges: false };
+  // No outline of its own (a region on a facade): the sides against the surface's own line families. Two sides
+  // on single clear edges say the pins follow the surface's outline (a screen, a plate), and its picture's
+  // lines do not judge it; a side on one row of windows among others is no outline.
+  const outlined = se.sides.filter((x) => x.status === "on_edge" && !x.rival).length >= 2;
+  const L = outlined ? null : quadLines(gray, quadImg);
+  if (L?.aligned) {
+    const al = L.aligned.map((p) => [r2((p[0] + 0.5) / scale), r2((p[1] + 0.5) / scale)] as Vec2);
+    const per = al.map((p, k) => r2(Math.hypot(p[0] - quad[k][0], p[1] - quad[k][1])));
+    return { entry: { time: r4(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg!.map((d) => `turns ${d} deg`) }, noEdges: true };
+  }
+  // Unjudged: what each corner's two sides showed over the wide band, and the edge snap's own reading.
+  const cornerReasons = CORNER_NAMES.map((_, k) => sideReason(wide.sides[(k + 3) % 4]) ?? sideReason(wide.sides[k]));
+  let reason = mainReason(cornerReasons);
+  if (reason === null) {
+    // Every side has an edge but the corners do not make a rectangle like the pinned one.
+    const at = wide.corners.map((c) => c.at);
+    if (at.some((p) => p === null)) reason = "no_intersection";
+    else reason = quadCheck(at as Vec2[]).ok ? "competing_edge" : "not_convex";
+  }
+  const detail: CornerDetail[] = CORNER_NAMES.map((name, k) => {
+    const prev = wide.sides[(k + 3) % 4];
+    const next = wide.sides[k];
+    const sn = snapped.detail[k];
+    return {
+      corner: name,
+      reason: cornerReasons[k] ?? sn?.reason ?? null,
+      sides: [sideLabel(prev), sideLabel(next)],
+      snap_method: sn?.snap_method ?? "unchanged",
+      edge_strength: Math.min(prev.strength, next.strength),
+      line_share: sn?.line_share ?? 0,
+      competing_share: sn?.competing_share ?? 0,
+    };
+  });
+  return { entry: null, noEdges: true, reason, detail };
+}
+
+/** Counts one more frame left unjudged for `reason`. */
+function countReason(out: PlateMeasure, reason: UnjudgedReason, n = 1): void {
+  const r = (out.unjudged_reasons ??= {});
+  r[reason] = (r[reason] ?? 0) + n;
+}
+
+/**
+ * Renders the plate before the write and measures on it: the corner check on `cornerTimes` (the whole shot, whatever
+ * match_look says), and, when `needMeasure`, the plate's black, white, 95th percentile inside the moved quad and the
+ * bezel's softness on `measureTimes`, and the insert. `times` is every time to render (both lists and the sheet's).
+ */
 async function measureLook(
   ctx: ToolContext,
   p: {
@@ -2443,6 +3004,8 @@ async function measureLook(
     based: PlanarTrack;
     corners: Vec2[];
     times: number[];
+    measureTimes: number[];
+    cornerTimes: number[];
     refTime: number;
     keep: Map<number, RgbaImage | null>;
     insertItem: ItemInfo | null;
@@ -2456,10 +3019,12 @@ async function measureLook(
     trimmed: boolean;
   }
 ): Promise<PlateMeasure> {
-  const budget = createRenderBudget({ maxRenders: p.maxRenders, maxSeconds: p.maxSeconds });
+  // max_renders caps the look measurement (planned before); the corner check's frames come on top, so only the clock cuts here.
+  const maxRenders = Math.max(p.maxRenders, p.times.length + 3);
+  const budget = createRenderBudget({ maxRenders, maxSeconds: p.maxSeconds });
   const out: PlateMeasure = {
     frames_measured: 0,
-    frames_planned: p.times.length,
+    frames_planned: p.needMeasure ? p.measureTimes.length : p.times.length,
     black: null,
     white: null,
     white_share: null,
@@ -2471,7 +3036,11 @@ async function measureLook(
     budget: { renders: 0, seconds: 0, max_renders: p.maxRenders, max_seconds: p.maxSeconds },
     blocked: false,
     trimmed: p.trimmed,
+    corners_unrendered: 0,
+    corners_outside: 0,
   };
+  const measureSet = new Set(p.needMeasure ? p.measureTimes : []);
+  const cornerSet = new Set(p.cornerTimes);
   const p02s: number[] = [];
   const p98s: number[] = [];
   const p95s: number[] = [];
@@ -2481,31 +3050,57 @@ async function measureLook(
   const refNearest = p.times.reduce((b, t) => (Math.abs(t - p.refTime) < Math.abs(b - p.refTime) ? t : b), p.times[0]);
   for (let i = 0; i < p.times.length; i++) {
     const t = p.times[i];
+    const wantCorner = cornerSet.has(t);
     if (out.blocked) {
       out.skipped.push(`${r2(t)} s: not rendered, AE stopped responding`);
+      if (wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       continue;
     }
     if (budget.exhausted()) {
       out.skipped.push(`${r2(t)} s: render budget reached`);
+      if (wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       continue;
     }
+    let rendered = false;
     try {
       const snap = await renderFrame(ctx, p.opId, p.compId, t, i, p.framesDir, p.toolName);
+      rendered = true;
       budget.spend();
       await yieldLoop();
       if (p.keep.has(t)) p.keep.set(t, snap.image);
-      if (!p.needMeasure) continue;
+      const wantMeasure = measureSet.has(t);
+      if (!wantCorner && !wantMeasure) continue;
       const fr = frameAt(p.based, t);
       if (!fr || !fr.H) {
-        out.skipped.push(`${r2(t)} s: the track has no motion here`);
+        if (wantMeasure) out.skipped.push(`${r2(t)} s: the track has no motion here`);
+        if (wantCorner) out.corners_outside = (out.corners_outside ?? 0) + 1;
         continue;
       }
       const quad = p.corners.map((c) => applyH(fr.H as Mat3, c));
       if (quad.some((q) => q === null)) {
-        out.skipped.push(`${r2(t)} s: a corner is behind the plane`);
+        if (wantMeasure) out.skipped.push(`${r2(t)} s: a corner is behind the plane`);
+        if (wantCorner) out.corners_outside = (out.corners_outside ?? 0) + 1;
         continue;
       }
       const scale = snap.image.width / p.comp.width;
+      if (t === refNearest) out.ref_shot = { time: r4(t), image: snap.image, quad: quad as Vec2[] };
+      if (wantCorner) {
+        // A corner outside the comp cannot be measured against an edge that is not rendered: the frame is skipped.
+        if (!cornersInsideComp(quad as Vec2[], p.comp.width, p.comp.height)) {
+          out.corners_outside = (out.corners_outside ?? 0) + 1;
+        } else {
+          (out.corner_times ??= []).push(r4(t));
+          const got = cornerFrameAt(snap.image, quad as Vec2[], scale, t, t === refNearest);
+          if (got.entry) (out.corner_check ??= []).push(got.entry);
+          else {
+            out.corners_unjudged = (out.corners_unjudged ?? 0) + 1;
+            countReason(out, got.reason ?? "no_intersection");
+            if (t === refNearest) out.ref_unjudged = { time: r4(t), reason: got.reason ?? null, detail: got.detail ?? [] };
+          }
+          if (got.noEdges) out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
+        }
+      }
+      if (!wantMeasure) continue;
       const poly = (quad as Vec2[]).map((q) => [q[0] * scale, q[1] * scale] as [number, number]);
       const mask = rasterizePolygon(snap.image.width, snap.image.height, poly, 0);
       const stats = lumaQuantiles(snap.image, mask, [0.02, 0.5, 0.95, 0.98]);
@@ -2520,55 +3115,7 @@ async function measureLook(
       whiteShares.push(whiteShare(snap.image, mask, stats.values[3]));
       const quadImg = (quad as Vec2[]).map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5] as Vec2);
       const sk = sampleKey(snap.image, quadImg);
-      if (sk && isKeyHue(sk.rgb)) {
-        keyFrames++;
-        // The key screen's own corners here, against the ones the insert will be pinned to.
-        const fit = keyQuadFit(keyStrength(snap.image, sk, [0, 0, snap.image.width, snap.image.height]), quadImg);
-        if (fit?.corners) {
-          const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale] as Vec2);
-          const per = measured.map((m, k) => Math.hypot(m[0] - (quad as Vec2[])[k][0], m[1] - (quad as Vec2[])[k][1]));
-          (out.corner_check ??= []).push({ time: r4(t), source: "outline", max_px: r2(Math.max(...per)), per_corner: per.map(r2), measured: measured.map((m) => [r2(m[0]), r2(m[1])] as Vec2) });
-        }
-      } else {
-        // Any other surface: its sides against the straight edges they follow.
-        const se = quadSideEdges(toGray(snap.image), quadImg, sideEdgeBand(quadImg, scale));
-        if (se.judged) {
-          const per = se.corners.map((c) => (c.off_px === null ? null : r2(c.off_px / scale)));
-          const known = per.filter((v): v is number => v !== null);
-          // On the frame nearest the reference, the sides against the surface's line families too: an edge "missed"
-          // by pins that run with the floors and columns is a row of windows, not the surface's outline.
-          let linesPx: number | undefined;
-          let linesTurn: number | undefined;
-          if (t === refNearest && known.length && Math.max(...known) > CORNER_OFF_PX) {
-            const L = quadLines(toGray(snap.image), quadImg);
-            if (L.aligned) {
-              linesPx = r2(Math.max(...L.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - (quad as Vec2[])[k][0], (p[1] + 0.5) / scale - (quad as Vec2[])[k][1]))));
-              linesTurn = Math.max(...L.turn_deg!);
-            }
-          }
-          (out.corner_check ??= []).push({
-            time: r4(t),
-            source: "edges",
-            max_px: known.length ? Math.max(...known) : 0,
-            per_corner: per,
-            measured: se.corners.map((c) => (c.at ? ([r2((c.at[0] + 0.5) / scale), r2((c.at[1] + 0.5) / scale)] as Vec2) : null)),
-            sides: se.sides.map((x) => (x.status === "none" ? `none (${x.reason})` : x.status)),
-            ...(linesPx !== undefined ? { lines_px: linesPx, lines_turn_deg: linesTurn } : {}),
-          });
-        } else {
-          out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
-          // No outline of its own (a region on a facade): the sides against the surface's own line families. Two sides
-          // on single clear edges say the pins follow the surface's outline (a screen, a plate), and its picture's
-          // lines do not judge it; a side on one row of windows among others is no outline.
-          const outlined = se.sides.filter((x) => x.status === "on_edge" && !x.rival).length >= 2;
-          const L = outlined ? null : quadLines(toGray(snap.image), quadImg);
-          if (L?.aligned) {
-            const al = L.aligned.map((p) => [r2((p[0] + 0.5) / scale), r2((p[1] + 0.5) / scale)] as Vec2);
-            const per = al.map((p, k) => r2(Math.hypot(p[0] - (quad as Vec2[])[k][0], p[1] - (quad as Vec2[])[k][1])));
-            (out.corner_check ??= []).push({ time: r4(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg!.map((d) => `turns ${d} deg`) });
-          }
-        }
-      }
+      if (sk && isKeyHue(sk.rgb)) keyFrames++;
       out.per_frame.push({ time: r4(t), p02: r4(stats.values[0]), p50: r4(stats.values[1]), p98: r4(stats.values[3]), visible_share: r3(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
         edgeDone = true;
@@ -2576,9 +3123,12 @@ async function measureLook(
       }
     } catch (err) {
       if (isAeBlocked(err)) out.blocked = true;
+      if (!rendered && wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       out.skipped.push(`${r2(t)} s: ${errMessage(err)}`);
     }
   }
+  if (out.corners_outside) countReason(out, "corner_outside_comp", out.corners_outside);
+  if (out.corners_unrendered) countReason(out, "not_rendered", out.corners_unrendered);
   out.frames_measured = p02s.length;
   out.key_frames = keyFrames;
   if (p02s.length > 0) {
@@ -2617,18 +3167,531 @@ async function measureLook(
   return out;
 }
 
+// ---------- the picture of a screen replacement: refusals, checks, verdict ----------
+
+/** A refusal that is already a finished result (the track gate), thrown from inside the queue and returned by the handler. */
+export class ResultRefusal extends Error {
+  constructor(readonly result: Record<string, unknown>) {
+    super(typeof result.message === "string" ? result.message : "refused");
+  }
+}
+
+const SIX = (v: number): number => Math.round(v * 1e6) / 1e6;
+
+/**
+ * The refusal of a track that ended in the middle of the asked range (gate.check ended_early): from when to when it
+ * covers, how much of the asked range is missing, and what to do about it. The user may accept it.
+ */
+function endedEarlyRefusal(row: TrackCheckRow, c: TrackCoverage, others: TrackCheckRow[]): Record<string, unknown> {
+  const gate: Record<string, unknown> = {
+    check: "ended_early",
+    measured_s: c.missing_s,
+    limit_s: row.refuse_limit,
+    missing_s: c.missing_s,
+    missing_share: c.missing_share,
+    covered: { from: c.covered[0], to: c.covered[1] },
+    asked: { from: c.asked[0], to: c.asked[1] },
+    from: c.covered[0],
+    to: c.covered[1],
+    ended: c.ends.map((e) => ({ direction: e.direction, reason: e.reason, kind: e.kind, at: e.at, last_solved: e.last_solved, missing_s: e.missing_s, ...(e.why ? { why: e.why } : {}) })),
+  };
+  return {
+    ok: false,
+    code: "track_quality",
+    error: "track_quality",
+    outcome: "not_applied",
+    applied: false,
+    gate,
+    ...(others.length ? { also_over: others.map((r) => ({ check: r.check, measured: r.measured, limit: r.refuse_limit, unit: r.unit })) } : {}),
+    needs_user: true,
+    message: `The track ended before the shot did: ${coverageSentence(c)} An insert written from it would stop where the track stops. Nothing was written.`,
+    report_to_user: `The screen would be missed for the last ${r2(c.missing_s)} s (${r2(c.missing_share * 100)}%) of the shot: the track only covers ${r2(c.covered[0])}-${r2(c.covered[1])} s. Nothing was written.`,
+    next_steps: [
+      `Track again from a reference frame after ${r2(c.covered[1])} s (ae_track_multi with a ref_time inside the missing part) and join the two tracks with ae_track_join, then call ae_screen_replace again.`,
+      "Or shorten the range on purpose: pass range {start, end} inside the covered part, if the user wants the insert only there.",
+      "Or tell the user what is missing and ask whether to go on with the shorter insert: only if they agree, call again with allow_weak_track: true and user_instruction set to their words.",
+    ],
+  };
+}
+
+/**
+ * The refusal of a track that is too weak (code track_quality, outcome not_applied): `gate` is the worst of the
+ * checks over its refuse limit (which check, the value, the limit, where in time), `also_over` lists the others.
+ * The user may accept the track: allow_weak_track with user_instruction.
+ */
+export function trackGateRefusal(tq: TrackQuality): Record<string, unknown> {
+  const over = tq.checks.filter((r) => r.verdict === "refuse");
+  const ratio = (r: TrackCheckRow) => r.measured / r.refuse_limit;
+  const early = over.find((r) => r.check === "ended_early" && r.coverage);
+  if (early && early.coverage) return endedEarlyRefusal(early, early.coverage, over.filter((r) => r !== early));
+  const worst = over.reduce((m, r) => (ratio(r) > ratio(m) ? r : m), over[0]);
+  const gate: Record<string, unknown> = {
+    check: worst.check,
+    measured: worst.measured,
+    limit: worst.refuse_limit,
+    unit: worst.unit,
+    ...(worst.unit === "s" ? { measured_s: worst.measured, limit_s: worst.refuse_limit } : {}),
+    ...(worst.from !== undefined ? { from: worst.from } : {}),
+    ...(worst.to !== undefined ? { to: worst.to } : {}),
+  };
+  return {
+    ok: false,
+    code: "track_quality",
+    error: "track_quality",
+    outcome: "not_applied",
+    applied: false,
+    gate,
+    ...(over.length > 1 ? { also_over: over.filter((r) => r !== worst).map((r) => ({ check: r.check, measured: r.measured, limit: r.refuse_limit, unit: r.unit })) } : {}),
+    needs_user: true,
+    message: `The track is too weak to write from: ${worst.summary} (limit ${worst.refuse_limit} ${worst.unit === "share" ? "as a share" : worst.unit}). Nothing was written.`,
+    next_steps: [
+      "Track the weak stretch again (more points, a bigger area, or ae_track_multi with continue_track_id), then call ae_screen_replace again.",
+      "Or tell the user what is wrong and ask whether to go on with it: only if they agree, call again with allow_weak_track: true and user_instruction set to their words.",
+    ],
+  };
+}
+
+/** The coverage of the track as a picture check (check "coverage"): a warn when the track ended before the asked range, with how much of the shot the insert covers. Null when it did not. */
+export function coveragePictureCheck(tq: TrackQuality, accepted: boolean): PictureCheck | null {
+  const row = tq.checks.find((r) => (r.check === "ended_early" || r.check === "ended_at_cut") && r.coverage);
+  const c = row?.coverage;
+  if (!row || !c) return null;
+  if (endedAtCutOnly(c)) return { check: "ended_at_cut", verdict: "warn", summary: cutSentence(c), worst_times: [c.covered[0], c.covered[1]] };
+  const lost = row.verdict === "refuse";
+  return {
+    check: "coverage",
+    verdict: "warn",
+    summary: `The insert covers ${r2(c.covered[0])}-${r2(c.covered[1])} s of the shot${lost ? ", the rest is not replaced" : ""}. ${coverageSentence(c)}${lost && accepted ? " The user accepted this." : ""}`,
+    worst_times: [c.covered[0], c.covered[1]],
+  };
+}
+
+/** The track's own check for the picture block: warn (or pass) from what the gate measured, with the refused rows shown as accepted when the user accepted them. */
+export function trackPictureCheck(tq: TrackQuality, accepted: boolean): PictureCheck {
+  const hits = tq.checks.filter((r) => r.verdict !== "pass" && r.check !== "ended_early" && r.check !== "ended_at_cut");
+  const times = hits.flatMap((r) => [r.from, r.to]).filter((t): t is number => typeof t === "number");
+  const worstTimes = [...new Set(times)].slice(0, 5);
+  if (hits.length === 0) return { check: "track", verdict: "pass", summary: `The track is sound: ${tq.frames_ok} of ${tq.frames} frames solved, nothing over a limit.` };
+  const text = hits.map((r) => r.summary).join(" ");
+  const refused = hits.some((r) => r.verdict === "refuse");
+  return {
+    check: "track",
+    verdict: "warn",
+    summary: refused && accepted ? `${text} The user accepted this weak track.` : text,
+    ...(worstTimes.length ? { worst_times: worstTimes } : {}),
+  };
+}
+
+/** Each reason a frame is left unjudged, in plain words (the end of "mostly because ..."). */
+export const UNJUDGED_WORDS: Record<UnjudgedReason, string> = {
+  no_intersection: "the edges found on the sides do not meet in corners",
+  faint_edge: "the edge along the screen's sides is too faint to read (a plain wall, or a screen as dark as what is beside it)",
+  short_edge: "an edge could be followed along only a short part of each side",
+  competing_edge: "a second strong edge runs beside the screen's edge (texture, a bezel, something in front of it)",
+  not_convex: "the corners read off the edges do not make a convex four-sided shape",
+  corner_outside_comp: "a corner lies outside the comp",
+  not_rendered: "the frame was not rendered",
+};
+
+/**
+ * The corner check of the whole shot as one picture check (check "corners"). A refusal the user accepted is a warn
+ * ("accepted"). More than half the checked frames with no readable edge (a region on a wall, a hand over the edge), or
+ * no frame to check, is `not_verified` but `not_measurable` (listed, not counted on its own: the patch check's slip
+ * stands in); frames the check could not render are a real `not_verified`. `detail` carries extra sentences.
+ */
+export function cornersPictureCheck(
+  a: CornerAssessment,
+  o: { accepted: boolean; outside: number; detail?: string[]; reasons?: Partial<Record<UnjudgedReason, number>>; refDetail?: CornerDetail[] }
+): PictureCheck {
+  const times = [...a.over].sort((x, y) => y.max_px - x.max_px).slice(0, 5).map((x) => x.time).sort((x, y) => x - y);
+  const extraOutside = (n: number) => `${n} frame${n === 1 ? "" : "s"} skipped: a pinned corner lies outside the comp.`;
+  const extra = [...(o.outside > 0 ? [extraOutside(o.outside)] : []), ...(o.detail ?? [])].join(" ");
+  const tail = extra ? ` ${extra}` : "";
+  const via = a.method === "key" ? "the key screen's outline" : a.method === "edges" ? "the straight edges of its sides" : a.method === "lines" ? "the surface's own lines" : null;
+  const reasons = Object.fromEntries(Object.entries(o.reasons ?? {}).filter(([, n]) => typeof n === "number" && n > 0)) as Record<string, number>;
+  const why1 = mainReason(UNJUDGED_REASONS.flatMap((r) => Array.from({ length: reasons[r] ?? 0 }, () => r)));
+  const withReasons = (c: PictureCheck): PictureCheck => ({
+    ...c,
+    ...(Object.keys(reasons).length ? { unjudged_reasons: reasons } : {}),
+    ...(o.refDetail?.length ? { reference_detail: o.refDetail } : {}),
+  });
+  const withMethod = (c: PictureCheck): PictureCheck => withReasons(a.method ? { ...c, method: a.method } : c);
+  const overText = a.worst ? `${a.over.length} of ${a.judged} judged frames have a corner more than ${CORNER_OFF_PX} px off the surface's own edge (worst ${a.worst.max_px} px at ${r2(a.worst.time)} s).` : "";
+  if (a.verdict === "refuse") {
+    const why = a.reason === "max_px" ? `a frame is more than ${CORNER_REFUSE_MAX_PX} px off` : `more than ${Math.round(CORNER_REFUSE_SHARE * 100)}% of the judged frames are over ${CORNER_OFF_PX} px off`;
+    const parts = [overText ? `${overText.replace(/\.$/, "")} (${why}).` : "", ...(o.detail ?? []), ...(o.outside > 0 ? [extraOutside(o.outside)] : []), o.accepted ? "The user accepted these corners." : ""].filter((x) => x);
+    return withMethod({ check: "corners", verdict: o.accepted ? "warn" : "fail", summary: parts.join(" "), ...(times.length ? { worst_times: times } : {}) });
+  }
+  if (a.verdict === "warn") return withMethod({ check: "corners", verdict: "warn", summary: `${overText}${tail}`, worst_times: times });
+  if (a.verdict === "not_verified") {
+    if (a.unrendered > 0) {
+      return withReasons({ check: "corners", verdict: "not_verified", summary: `${a.unrendered} of the frames to check were not rendered (the render budget ran out, or AE did not answer), so the corners were checked on ${a.checked} frames only.${tail}`, ...(times.length ? { worst_times: times } : {}) });
+    }
+    const why = a.checked === 0 ? "no frame had every pinned corner inside the comp" : `${a.unjudged} of ${a.checked} checked frames could not be judged${why1 ? `, mostly because ${UNJUDGED_WORDS[why1]}` : ""}`;
+    return withReasons({ check: "corners", verdict: "not_verified", not_measurable: true, summary: `The corners could not be checked against the surface: ${why}.${tail}` });
+  }
+  return withMethod({ check: "corners", verdict: "pass", summary: `The corners are within ${CORNER_OFF_PX} px of the surface's own edge on all ${a.judged} judged frames, judged by ${via ?? "its edges"}${a.unjudged ? ` (${a.unjudged} more had no readable edge)` : ""}.${tail}` });
+}
+
+/**
+ * The picture block of a screen replacement: the checks made before the write (corners, track) and, in "full", what the
+ * patch check of the insert found. The verdict is the worst of the counted checks and the patch verdict. quick: no patch
+ * check, a warn check says so, the verdict is never better than warn. off: no verdict (warn at best, never pass), a check says it was
+ * switched off on the user's instruction.
+ */
+export function mergePicture(o: { checks: PictureCheck[]; patch: PictureBlock | null; mode: "full" | "quick" | "off"; instruction?: string }): PictureBlock {
+  const own = o.checks;
+  const counted = own.filter((c) => c.not_measurable !== true).map((c) => c.verdict);
+  if (o.mode === "full" && o.patch) {
+    const block: PictureBlock = { ...o.patch, verdict: worstVerdict([o.patch.verdict, ...counted]), checks: [...own, ...o.patch.checks] };
+    return block;
+  }
+  if (o.mode === "off") {
+    const note: PictureCheck = { check: "picture_check", verdict: "warn", summary: `The picture check was switched off on the user's instruction${o.instruction ? ` ("${o.instruction.slice(0, 200)}")` : ""}: the patch check was not run and the verdict is not a measurement.` };
+    return { verdict: "warn", checks: [...own, note] };
+  }
+  const skipped: PictureCheck = { check: "patch_check", verdict: "warn", summary: "The patch check of the insert was skipped (picture_check quick): slip along the track, leaks, pops and gaps in the range were not measured." };
+  return { verdict: worstVerdict(["warn", ...counted]), checks: [...own, skipped] };
+}
+
+/** One sentence for the user: what the picture check found and what to do. */
+export function screenReport(picture: PictureBlock, checkpoint?: unknown): string {
+  const worstOf = (v: PictureVerdictName) => picture.checks.find((c) => c.verdict === v && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === v);
+  const where = (c: PictureCheck | undefined) => (c?.worst_times?.length ? ` (at ${c.worst_times.map(r2).join(", ")} s)` : "");
+  const first = (s: string) => s.replace(/\s+/g, " ").split(/(?<=\.)\s/)[0].replace(/\.$/, "");
+  const undo = checkpoint ? ` Undo goes through the checkpoint.` : "";
+  const cov = picture.checks.find((c) => c.check === "coverage" || c.check === "ended_at_cut");
+  const covText = cov ? ` ${first(cov.summary)}.` : "";
+  // Something stands in front of the surface: the way out, and how it is judged again.
+  const occ = picture.checks.find((c) => c.check === "occlusion" && (c.verdict === "fail" || c.verdict === "warn"));
+  const occText = occ ? " To hold it out: ae_occluder_matte with this insert, the plate, the same track, region = the insert's four corners and the same expansion_pct; it judges the insert again when it is done and returns `picture` (rejudge)." : "";
+  if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r2(picture.range[0])}-${r2(picture.range[1])} s)` : ""}.${covText}`;
+  if (picture.verdict === "warn") {
+    const c = worstOf("warn");
+    return `Screen replaced; the picture check passed with a warning${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${c?.check === "coverage" || c?.check === "ended_at_cut" ? "" : covText}${occText}`;
+  }
+  if (picture.verdict === "fail") {
+    const c = worstOf("fail");
+    return `The insert is written and kept, but the picture check failed${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}${covText}${occText}`;
+  }
+  const c = worstOf("not_verified");
+  return `The insert is written and kept, but the picture could not be verified${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}${covText}`;
+}
+
+/** Fewer than this many sampled times: the patch check cannot judge a pop between neighbours. */
+const PICTURE_SPREAD = 16;
+/** Neighbour pairs near the worst track frames. */
+const PICTURE_PAIRS = 4;
+/** The patch check of the insert may take this long (seconds). */
+const PICTURE_SECONDS = 120;
+/** The most region_track entries (the patch check takes up to 1000). */
+const MAX_REGION_TRACK = 1000;
+
+/**
+ * The comp times near the track's worst frames: the ok frames with the largest expected error (ties, and tracks
+ * without one, give the largest steps of the quad's centre), at most `n`, inside [start, end].
+ */
+export function worstTrackTimes(track: PlanarTrack, corners: Vec2[], start: number, end: number, n: number): number[] {
+  const inside = track.frames.filter((f) => f.ok && f.H && f.time >= start - 1e-6 && f.time <= end + 1e-6);
+  const withErr = inside.filter((f) => typeof f.expected_px === "number" && f.time !== track.ref_time).sort((a, b) => (b.expected_px as number) - (a.expected_px as number));
+  const out: number[] = withErr.slice(0, n).map((f) => f.time);
+  if (out.length < n) {
+    const centre = (f: PlanarFrame): Vec2 | null => {
+      const q = corners.map((c) => applyH(f.H as Mat3, c));
+      return q.some((p) => p === null) ? null : [mean((q as Vec2[]).map((p) => p[0])), mean((q as Vec2[]).map((p) => p[1]))];
+    };
+    const steps: Array<{ t: number; d: number }> = [];
+    for (let i = 1; i < inside.length; i++) {
+      const a = centre(inside[i - 1]);
+      const b = centre(inside[i]);
+      if (a && b) steps.push({ t: inside[i].time, d: Math.hypot(b[0] - a[0], b[1] - a[1]) });
+    }
+    steps.sort((x, y) => y.d - x.d);
+    for (const s of steps) if (out.length < n && !out.includes(s.t)) out.push(s.t);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** What the insert covers of the plate layer's range, and whether the layer has to be cut to the frames the track covers. */
+export interface InsertCoverage {
+  /** The plate layer's range inside the comp (its in and out points, else the whole comp). */
+  plate: [number, number];
+  /** The frames the keys cover: first key to the end of the last key's frame. */
+  covered: [number, number];
+  /** The part of the plate range with no key before and after the covered range, in seconds. */
+  missing_before_s: number;
+  missing_after_s: number;
+  missing_s: number;
+  /** More than half a frame is missing at either end: the layer is cut to `covered`. */
+  trim: boolean;
+}
+
+/**
+ * Where the insert may exist: the plate layer's range (in and out points clipped to the comp) against the frames the keys cover.
+ * Nothing is pinned by a held or extrapolated key outside the covered range, so the layer is cut there. Pure.
+ */
+export function insertCoverageSpan(o: { firstKey: number; lastKey: number; fd: number; plateIn?: number; plateOut?: number; compDuration: number }): InsertCoverage {
+  const lo = Math.max(0, typeof o.plateIn === "number" ? o.plateIn : 0);
+  const hi = Math.min(o.compDuration, typeof o.plateOut === "number" ? o.plateOut : o.compDuration);
+  const covered: [number, number] = [Math.max(lo, o.firstKey), Math.min(hi, o.lastKey + o.fd)];
+  const before = Math.max(0, covered[0] - lo);
+  const after = Math.max(0, hi - covered[1]);
+  const slack = 0.5 * o.fd + 1e-6;
+  return { plate: [lo, hi], covered, missing_before_s: r4(before), missing_after_s: r4(after), missing_s: r4(before + after), trim: before > slack || after > slack };
+}
+
+/**
+ * The coverage of the insert as a picture check: a warn when the insert layer, as written, covers less than the plate layer's range, with the sentence
+ * that says from when to when. Null when it covers all of it (to a frame). `insert` is the layer's in and out points as After Effects has them.
+ */
+export function insertCoverageCheck(o: { insert: [number, number]; plate: [number, number]; fd: number }): PictureCheck | null {
+  const slack = 0.5 * o.fd + 1e-6;
+  const before = Math.max(0, o.insert[0] - o.plate[0]);
+  const after = Math.max(0, o.plate[1] - o.insert[1]);
+  if (before <= slack && after <= slack) return null;
+  const parts: string[] = [];
+  if (before > slack) parts.push(`${r2(o.plate[0])} to ${r2(o.insert[0])} s`);
+  if (after > slack) parts.push(`${r2(o.insert[1])} to ${r2(o.plate[1])} s`);
+  return {
+    check: "coverage",
+    verdict: "warn",
+    summary: `The insert covers ${r2(o.insert[0])} to ${r2(o.insert[1])} s of the plate layer's ${r2(o.plate[0])} to ${r2(o.plate[1])} s: the track does not reach ${parts.join(" or ")}, so the old screen shows there and is not replaced.`,
+    worst_times: [r2(o.insert[0]), r2(o.insert[1])],
+  };
+}
+
+/**
+ * The patch check of the insert layer over its own in and out points, with the same track (as region_track, the corners
+ * as the region): 16 spread frames plus neighbour pairs near the worst track frames. Never throws: a check that could
+ * not run is `not_verified`. Called after the write has released the queue.
+ */
+export async function insertPatchCheck(
+  ctx: ToolContext,
+  p: { compId: number; expect: { project_path: string; comp_id?: number }; insertId: number; inOut: [number, number]; fps: number; refTime: number; corners: Vec2[]; expansionPct: number; frames: PlanarFrame[]; based: PlanarTrack }
+): Promise<PictureBlock> {
+  try {
+    const fd = 1 / (p.fps > 0 ? p.fps : 25);
+    // Only frames inside both the insert layer and the track's solved frames: the track holds its last frame beyond them, so a sample there would measure the plate moving away from a held pin.
+    const firstOk = p.frames.reduce((m, f) => Math.min(m, f.time), Infinity);
+    const lastOk = p.frames.reduce((m, f) => Math.max(m, f.time), -Infinity);
+    const start = Math.max(0, p.inOut[0], Number.isFinite(firstOk) ? firstOk : 0);
+    const end = Math.max(start, Math.min(p.inOut[1] - fd, Number.isFinite(lastOk) ? lastOk : Infinity));
+    const times = pictureSampleTimes({ start, end, fps: p.fps, spread: PICTURE_SPREAD, neighbourAt: worstTrackTimes(p.based, p.corners, start, end, PICTURE_PAIRS) });
+    const inside = p.frames.filter((f) => f.ok && f.H && f.time >= start - fd && f.time <= end + fd);
+    const stride = Math.max(1, Math.ceil(inside.length / MAX_REGION_TRACK));
+    const regionTrack = inside.filter((_, i) => i % stride === 0 || i === inside.length - 1).slice(0, MAX_REGION_TRACK).map((f) => ({ time: f.time, homography: (f.H as Mat3).slice() }));
+    // The occlusion check reuses the renders of the patch check: the quad at each rendered time is the corners carried by the nearest solved frame.
+    const occlusion = new OcclusionCollector();
+    const solved = inside.filter((f) => f.H);
+    const quadAt = (t: number): Vec2[] | null => {
+      let best: PlanarFrame | null = null;
+      for (const f of solved) if (best === null || Math.abs(f.time - t) < Math.abs(best.time - t)) best = f;
+      if (!best || Math.abs(best.time - t) > 1.5 * fd) return null;
+      const q = p.corners.map((c) => applyH(best!.H as Mat3, c));
+      return q.every((v): v is Vec2 => v !== null) ? q : null;
+    };
+    const res = await runPatchCheck(
+      {
+        comp_id: p.compId,
+        patch_layers: [{ id: p.insertId }],
+        // The screen with the overscan the insert is written with: pixels under the bezel are meant, not a leak.
+        region: { kind: "polygon", points: expandQuad(p.corners, p.expansionPct).map((c) => [c[0], c[1]]) },
+        ...(regionTrack.length > 0 ? { region_track: regionTrack } : {}),
+        start,
+        end,
+        times,
+        max_samples: Math.min(60, Math.max(2, times.length)),
+        ...(p.refTime >= start && p.refTime <= end ? { ref_time: p.refTime } : {}),
+        max_seconds: PICTURE_SECONDS,
+        // Frozen grain does not apply to an insert (insertOnly): no renders are spent on it.
+        grain_probes: 0,
+        // The insert is a different picture in the surface and may move against what surrounds it (a phone in front of a background): its slip is measured against the track, where the pinned picture should be.
+        slip_reference: "track",
+        sheet_max_size: 1000,
+        expect: p.expect,
+      } as Parameters<typeof runPatchCheck>[0],
+      ctx,
+      {
+        onPair: (pair) => {
+          const quad = quadAt(pair.time);
+          if (quad) occlusion.add({ time: pair.time, plate: pair.plate, composite: pair.composite, quad, comp: pair.comp });
+        },
+      }
+    );
+    const block = insertOnly(pictureVerdict(res));
+    // Only when the patch check rendered pairs: a check that could not render has nothing to measure from.
+    if (occlusion.count > 0) {
+      const occ = occlusionCheck(occlusion.result());
+      const checks = [...block.checks, occ];
+      block.checks = checks;
+      block.verdict = worstVerdict([block.verdict, ...checks.filter((c) => c.not_measurable !== true).map((c) => c.verdict)]);
+    }
+    return block;
+  } catch (err) {
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: `The patch check of the insert could not be run: ${errMessage(err)}`.slice(0, 300) }] };
+  }
+}
+
 const FOLLOW_UPS = [
   "Hands, fingers or objects that cross a green or blue screen: ae_screen_foreground keeps them over the insert (a measured key limited to the insert, the edge's screen light swapped for the new screen, the insert's motion blur centred). On a screen showing a picture (not a key colour) they need a roto layer of your own as a holdout (Roto Brush and Mocha have no scripting).",
-  "Match the plate's grain with ae_patch_grain, then check the result with ae_patch_check before delivering: patch_layers the insert, region_track the same track this call used, so slip (does the insert slide on the plate?) is measured along it on renders, with seam and flicker.",
+  "Match the plate's grain with ae_patch_grain, then run ae_patch_check again (patch_layers the insert, region the corners, region_track the same track) to see that the picture still holds: this call already checked it once (see picture).",
 ];
 
-async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promise<Record<string, unknown>> {
+/**
+ * The refusal of corners the check could not judge at the reference frame (code corners_not_verified, nothing written): why
+ * (counts per reason, and the reference frame's detail), and the two ways on: the user seats a draft rectangle, or says the
+ * corners are right as they are.
+ */
+export function cornersNotVerifiedRefusal(o: { measure: PlateMeasure | null; corners: Vec2[]; refTime: number; plate?: unknown; compId: number }): Record<string, unknown> {
+  const reasons = o.measure?.unjudged_reasons ?? {};
+  const why = mainReason(UNJUDGED_REASONS.flatMap((r) => Array.from({ length: reasons[r] ?? 0 }, () => r)));
+  const ref = o.measure?.ref_unjudged;
+  const refWhy = ref?.reason ?? why;
+  const words = refWhy ? UNJUDGED_WORDS[refWhy] : "no frame could be read against an edge";
+  const rounded = o.corners.map((p) => [r2(p[0]), r2(p[1])]);
+  return {
+    ok: false,
+    code: "corners_not_verified",
+    error: "corners_not_verified",
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: `The corners could not be checked against the surface at the reference frame (${r2(o.refTime)} s): ${words}. A wrong corner would put the insert in the wrong place and look right, so nothing was written. The proof image shows the corners as given.`,
+    unjudged_reasons: reasons,
+    ...(ref ? { reference: { time: ref.time, reason: ref.reason, corners: ref.detail } } : {}),
+    report_to_user: "I cannot tell from the picture whether these corners sit on the screen, so I wrote nothing. I can draw a rectangle with four nulls on the frame for you to drag onto the screen's corners, or you can tell me the corners are right as they are.",
+    next_steps: [
+      `Make a draft rectangle at these corners with ae_screen_draft (action create, comp_id ${o.compId}, ${o.plate ? `layer ${JSON.stringify(o.plate)}` : "layer: the plate"}, corners ${JSON.stringify(rounded)}, time ${r2(o.refTime)}) and ask the user to drag its four nulls onto the screen's corners (at a frame where the picture is sharp) and to say when they sit. Then track the screen again from that frame with those corners (ae_track_multi) and call ae_screen_replace with corners_from_draft: true.`,
+      "Or, if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction set to their words.",
+    ],
+  };
+}
+
+/** One plain line in the panel log when a refusal waits for the user to seat a screen draft. */
+function logDraftNeed(ctx: ToolContext, result: Record<string, unknown>): void {
+  if (result.code === "corners_not_verified" || result.code === "ask_first_draft") ctx.log?.("info", "Screen draft needed: the corners cannot be taken from the picture alone. A draft rectangle is to be seated on the screen.");
+}
+
+/** "Ask first" is on and the corners are the model's own choice: nothing is written until the user seats a draft or says they are fine. */
+export function askFirstDraftRefusal(o: { corners: Vec2[]; refTime?: number; compId: number; plate?: unknown }): Record<string, unknown> {
+  const rounded = o.corners.map((p) => [r2(p[0]), r2(p[1])]);
+  return {
+    ok: false,
+    code: "ask_first_draft",
+    error: "ask_first_draft",
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: "Ask first is on, so ae_screen_replace does not write from corners the assistant chose itself, even when they check out. Nothing was written. The user seats the corners on a draft rectangle, or says these corners are fine (accept_corners: true with user_instruction quoting them; a user_instruction given for another flag does not count).",
+    report_to_user: "Before I replace the screen I put a rectangle with four nulls on the frame at the corners I found: please drag the four nulls onto the screen's corners (the edge between UL and UR is the top of the picture) and tell me when it sits, or tell me these corners are fine.",
+    next_steps: [
+      `Make the draft at these corners: ae_screen_draft (action create, comp_id ${o.compId}, ${o.plate ? `layer ${JSON.stringify(o.plate)}` : "layer: the plate"}, corners ${JSON.stringify(rounded)}${o.refTime !== undefined ? `, time ${r2(o.refTime)}` : ""}). Tell the user the report_to_user sentence and wait until they say it sits.`,
+      "Then ae_screen_draft read, track the screen again from that frame with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace again with corners_from_draft: true.",
+      "Or, if the user says the corners are fine as they are, call again with accept_corners: true and user_instruction set to their words about the corners (an instruction given for another flag does not pass this gate).",
+    ],
+  };
+}
+
+/** The corners are a draft the user seated, but the track was made from other corners (its reference frame is another): nothing is written. */
+export function trackFromOtherCornersRefusal(o: { storedRef: number; refTime: number; corners: Vec2[]; compId: number }): Record<string, unknown> {
+  const rounded = o.corners.map((p) => [r2(p[0]), r2(p[1])]);
+  return {
+    ok: false,
+    code: "track_from_other_corners",
+    error: "track_from_other_corners",
+    outcome: "not_applied",
+    applied: false,
+    message: `The stored track was made from the frame at ${r2(o.storedRef)} s, with other corners, and the draft's corners are the ones at ${r2(o.refTime)} s. Pinning that track to these corners would carry its drift from the old ones into the replacement. Nothing was written: track the screen again from ${r2(o.refTime)} s with these corners.`,
+    track_ref_time: r4(o.storedRef),
+    draft_time: r4(o.refTime),
+    corners: rounded,
+    next_steps: [
+      `Track the screen again from ${r2(o.refTime)} s with the draft's corners: ae_track_multi { comp_id: ${o.compId}, region: { area: ${JSON.stringify(rounded)} }, ref_time: ${r2(o.refTime)} } (finish it with continue_track_id if it returns one).`,
+      `Then call ae_screen_replace again with that track_id, corners_from_draft: true and ref_time ${r2(o.refTime)}.`,
+    ],
+  };
+}
+
+/** An insert of the same name is already in the comp: replacing it in place is not built, and a second one is not made silently. */
+export function insertExistsRefusal(o: { name: string; layerId: number; compId: number }): Record<string, unknown> {
+  return {
+    ok: false,
+    code: "insert_exists",
+    error: "insert_exists",
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: `The comp already has a layer named "${o.name}" (id ${o.layerId}). ae_screen_replace cannot update an insert in place, and it does not put a second one beside it without being told. Nothing was written.`,
+    existing_layer: { id: o.layerId, name: o.name },
+    next_steps: [
+      "Ask the user whether the old insert may go. If they agree, remove it (the layer, and its comp in the Project panel if nothing else uses it) and call again.",
+      "Or call again with another name, to put the corrected insert beside the old one on purpose.",
+    ],
+  };
+}
+
+/** The corner check when the corners are the user's draft: the reference frame passes as user_draft, the rest of the shot is as measured. */
+export function userDraftCheck(base: PictureCheck, refTime: number): PictureCheck {
+  const { not_measurable, ...rest } = base;
+  const refSentence = `At the reference frame (${r2(refTime)} s) the corners are the user's own, seated on the draft rectangle (method user_draft).`;
+  const elsewhere = not_measurable ? "No other frame of the shot could be judged against an edge, so the tracked corners are not checked elsewhere." : base.summary;
+  return {
+    ...rest,
+    verdict: not_measurable ? "pass" : base.verdict,
+    method: "user_draft",
+    ...(base.method ? { elsewhere_method: base.method } : {}),
+    reference_frame: { time: r4(refTime), method: "user_draft", verdict: "pass" },
+    summary: `${refSentence} ${elsewhere}`,
+  };
+}
+
+/** The corner check as it reads when the user accepted corners that could not be judged: a warn, not a failure to measure. */
+export function acceptedUnverifiedCheck(c: PictureCheck, refReason: UnjudgedReason | null): PictureCheck {
+  const counts = c.unjudged_reasons ?? {};
+  const reason = refReason ?? mainReason(UNJUDGED_REASONS.flatMap((r) => Array.from({ length: counts[r] ?? 0 }, () => r)));
+  const words = reason ? ` (${UNJUDGED_WORDS[reason]})` : "";
+  const { not_measurable: _nm, ...rest } = c;
+  return { ...rest, verdict: "warn", summary: `The user accepted these corners although they could not be checked against the surface at the reference frame${words}. ${c.summary}` };
+}
+
+/** What a replace call found out that its answer carries even when it is refused: the corners proof drawn on the reference frame. */
+interface ReplaceState {
+  proofPath?: string | null;
+}
+
+/** The answer with the corners proof attached (path in `corners_proof_path`, and the image when it is small enough). */
+function withCornersProof<T extends Record<string, unknown>>(result: T, proofPath: string | null | undefined): T {
+  if (!proofPath) return result;
+  (result as Record<string, unknown>).corners_proof_path = proofPath;
+  const part = proofImagePart(proofPath);
+  const old = takeImages(result);
+  return attachImages(result, part ? [part, ...old] : old);
+}
+
+async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state: ReplaceState): Promise<Record<string, unknown>> {
   const toolName = "ae_screen_replace";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
   const label = `ae_screen_replace(${args.comp_id})`;
   const notes: string[] = [];
-  const corners = args.corners as Vec2[];
+  let corners: Vec2[] = (args.corners ?? []) as Vec2[];
+  const fromDraft = args.corners_from_draft === true;
+  let draftWarnings: string[] = [];
+  let draftLayers: Record<string, { id: number; name: string }> = {};
+  let fitResult: Record<string, unknown> | null = null;
+
+  // A flag that lets a weaker picture through is the user's to give: refused before anything is read or written.
+  const loose = args as unknown as Record<string, unknown>;
+  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_unverified_corners") ?? requireUserInstruction(loose, "allow_weak_track") ?? requireUserInstruction(loose, "accept_corners") ?? requireUserInstruction(loose, "picture_check", (v) => v === "off");
+  if (needsUser) return needsUser;
+  // Ask first (the setting): the model does not write from corners it chose itself; the user seats a draft, or says the corners are fine
+  // (accept_corners, with their words: an instruction given for another flag does not count, and accept_corners without words was refused above).
+  if (ctx.settings?.get().plan.ask_first === true && !fromDraft && args.accept_corners !== true) {
+    return askFirstDraftRefusal({ corners, refTime: args.ref_time, compId: args.comp_id, plate: args.plate });
+  }
+  // The checks of the picture that are made before the write (the track, the corners), and what the user accepted.
+  const pictureChecks: PictureCheck[] = [];
+  const acceptedChecks: string[] = [];
 
   // ----- before the write: read, validate, measure (read-only renders) -----
   const prep = await queued(ctx, label, opId, async () => {
@@ -2678,7 +3741,23 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     if (track.model === "perspective" && track.ref_points.length < 4) {
       throw new PlanarError("refused", `The track is a perspective track with ${track.ref_points.length} points; a perspective needs 4 or more. Track more points (ae_screen_corners suggests them) or use a similarity track.`);
     }
-    const refTime = args.ref_time ?? track.ref_time;
+    let refTime = args.ref_time ?? track.ref_time;
+    if (fromDraft) {
+      // The corners are the user's: read from the draft at ref_time (the playhead where they left it, by default).
+      const fpsD = comp.fps > 0 ? comp.fps : 25;
+      refTime = args.ref_time ?? snapFrame(comp.time >= 0 && comp.time <= comp.duration ? comp.time : track.ref_time, fpsD);
+      const draft = await readDraftForUse(ctx, opId, args.comp_id, refTime, toolName);
+      corners = draft.corners;
+      draftWarnings = draft.warnings;
+      draftLayers = draft.layers as Record<string, { id: number; name: string }>;
+      notes.push(`The corners are the screen draft's at ${r2(refTime)} s: the four nulls the user seated.`, ...draft.warnings);
+      // A track that started from other corners is not pinned: it is made again from this frame.
+      const storedRef = args.track.track_id ? (loadTrack(args.track.track_id)?.ref_time ?? track.ref_time) : track.ref_time;
+      if (Math.abs(storedRef - refTime) > 0.5 / fpsD) throw new ResultRefusal(trackFromOtherCornersRefusal({ storedRef, refTime, corners, compId: args.comp_id }));
+      const wanted = `${args.name ?? item.name} INSERT`;
+      const there = (await readComp(ctx, opId, args.comp_id, undefined, toolName)).layers.find((l) => l.name === wanted);
+      if (there) throw new ResultRefusal(insertExistsRefusal({ name: wanted, layerId: there.id, compId: args.comp_id }));
+    }
     const based = relativeTo(track, refTime);
     const refFrame = frameAt(based, refTime);
     if (!refFrame || !refFrame.ok || !refFrame.H) {
@@ -2693,6 +3772,13 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     if (okFrames.length > MAX_KEYS) {
       throw new PlanarError("bad_args", `The track has ${okFrames.length} frames to write, over the ${MAX_KEYS} keys per property one call writes. Write it in ranges (range: {start, end}).`);
     }
+    // The track is judged before anything is rendered or written: a weak one is refused (the user may accept it).
+    const quality = trackQuality(track, args.range);
+    if (quality.verdict === "refuse" && !args.allow_weak_track) throw new ResultRefusal(trackGateRefusal(quality));
+    if (quality.verdict === "refuse") acceptedChecks.push("weak_track");
+    pictureChecks.push(trackPictureCheck(quality, args.allow_weak_track));
+    const coverageCheck = coveragePictureCheck(quality, args.allow_weak_track === true);
+    if (coverageCheck) pictureChecks.push(coverageCheck);
     if (track.model !== "perspective" && track.model !== "affine") {
       notes.push(`The track is a ${track.model} track: the screen moves without changing its shape. If the camera or the screen turns, track four points with the perspective model.`);
     }
@@ -2718,6 +3804,19 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     const srcW = item.width * (item.pixel_aspect > 0 ? item.pixel_aspect : 1);
     if (Math.abs(item.pixel_aspect - 1) > 1e-6) notes.push(`"${item.name}" has non-square pixels (${r3(item.pixel_aspect)}); its width was scaled by that for the fit.`);
     const insertSize = insertCompSize({ width: srcW, height: item.height }, aspect, args.fit);
+    // An insert of another shape than the screen (a landscape picture into a portrait screen): say how it was fitted.
+    const ia = srcW / item.height;
+    const mismatch = Math.max(ia / aspect, aspect / ia);
+    if (mismatch > 1.15) {
+      const kept = Math.round(100 / mismatch);
+      const shape = (a: number) => (a > 1.05 ? "landscape" : a < 0.95 ? "portrait" : "square");
+      fitResult = { mode: args.fit, insert_aspect: r3(ia), screen_aspect: r3(aspect), shown_share_pct: kept };
+      notes.push(
+        args.fit === "fill"
+          ? `The insert is ${shape(ia)} (${r3(ia)}:1) and the screen is ${shape(aspect)} (${r3(aspect)}:1). With fit "fill" (the default) the insert covers the whole screen and only about ${kept}% of its picture is shown: the rest is cropped at its ${ia > aspect ? "sides" : "top and bottom"}. Pass fit "fit" to show all of it with empty bars.`
+          : `The insert is ${shape(ia)} (${r3(ia)}:1) and the screen is ${shape(aspect)} (${r3(aspect)}:1). With fit "fit" all of the insert is shown and about ${100 - kept}% of the screen is left empty (bars). Pass fit "fill" to cover the screen and crop the picture.`
+      );
+    }
 
     // Measuring: renders of the plate before the write.
     const sheet = args.contact_sheet ? pickSheetFrames({ ...based, frames: okFrames }, corners, refTime) : [];
@@ -2728,15 +3827,20 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     const keep = new Map<number, RgbaImage | null>();
     for (const s of sheet) keep.set(s.time, null);
     fs.mkdirSync(framesDir, { recursive: true });
+    // The corner check looks at the whole shot whatever the look needs: every check_every_s over the solved frames.
+    const cornerTimes = planCornerTimes({ times: okFrames.map((f) => f.time), refTime, everyS: args.check_every_s });
+    const allTimes = [...new Set([...planned.times, ...cornerTimes])].sort((a, b) => a - b);
     let measure: PlateMeasure | null = null;
-    if (planned.times.length > 0) {
+    if (allTimes.length > 0) {
       measure = await measureLook(ctx, {
         opId,
         compId: args.comp_id,
         comp,
         based,
         corners,
-        times: planned.times,
+        times: allTimes,
+        measureTimes: planned.times,
+        cornerTimes,
         refTime,
         keep,
         insertItem: item,
@@ -2750,29 +3854,45 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
         trimmed: planned.trimmed,
       });
     }
-    // Corners more than CORNER_OFF_PX from the surface's own, on the measured frame nearest the reference: the insert
+    // Corners more than CORNER_OFF_PX from the surface's own, on the checked frame nearest the reference: the insert
     // would sit at the wrong angle (the HD tablet's were 33 px off and nothing stopped it). A key screen is measured by
-    // its outline; another surface by the straight edges its sides follow, where they follow any.
+    // its outline; another surface by the straight edges its sides follow, where they follow any. Away from the
+    // reference the corners can be right and the track still leave the surface's edge elsewhere, or something cover it
+    // (HD plate 08: the plate's top edge 7-9 px below the track's at the shot's start, the insert's top strip over the
+    // car): more than 25% of the judged frames over 4 px, or any over 12 px, refuses too; less is a warn in the picture.
     const cc = measure?.corner_check ?? [];
-    const measuredTimes = measure?.per_frame.map((f) => f.time) ?? [];
-    const nearT = measuredTimes.length ? measuredTimes.reduce((b, t) => (Math.abs(t - refTime) < Math.abs(b - refTime) ? t : b), measuredTimes[0]) : null;
-    // Away from the reference: the corners can be right there and the track still leave the surface's edge elsewhere, or
-    // something cover it (HD plate 08: the plate's top edge 7-9 px below the track's at the shot's start, the insert's
-    // top strip over the car; only the reference frame had been looked at).
+    const checkedTimes = measure?.corner_times ?? [];
+    const nearT = checkedTimes.length ? checkedTimes.reduce((b, t) => (Math.abs(t - refTime) < Math.abs(b - refTime) ? t : b), checkedTimes[0]) : null;
     // Corners that run with the surface's lines at the reference: an "edge" missed elsewhere is a row of windows.
     const refEntry = cc.find((x) => x.time === nearT);
     const linesAgree = refEntry?.lines_turn_deg !== undefined && refEntry.lines_turn_deg <= LINES_AGREE_DEG;
-    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX && !(linesAgree && x.source === "edges"));
-    if (astray.length) {
-      const worst = astray.reduce((m, x) => (x.max_px > m.max_px ? x : m), astray[0]);
-      const SIDE_NAMES = ["top", "right", "bottom", "left"];
-      const offSides = (worst.sides ?? []).map((v, i) => (v === "off" ? SIDE_NAMES[i] : null)).filter((v) => v !== null);
-      notes.push(
-        `On ${astray.length} of ${cc.length} checked frames the pinned corners are more than ${CORNER_OFF_PX} px off the surface's own ${worst.source === "outline" ? "outline" : worst.source === "lines" ? "lines (their vanishing points)" : "edges"} (worst ${worst.max_px} px at ${r2(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). Look at those frames: a better track, or ae_occluder_matte to keep what covers it in front of the insert.`
-      );
+    // The user's own corners at the reference frame are not measured against edges: that frame passes as user_draft, and the
+    // rest of the shot is checked as always.
+    const refUnjudged = fromDraft && !refEntry && nearT !== null && measure?.ref_unjudged ? 1 : 0;
+    const assessed = assessCorners({ frames: fromDraft ? cc.filter((x) => x.time !== nearT) : cc, unjudged: (measure?.corners_unjudged ?? 0) - refUnjudged, unrendered: measure?.corners_unrendered ?? 0, linesAgree });
+    // The proof of the corners, before anything else can refuse: given (red) against measured (cyan), on the reference frame.
+    if (measure?.ref_shot) {
+      try {
+        const shot = measure.ref_shot;
+        const png = drawGivenCornersProof(shot.image, [comp.width, comp.height], {
+          given: shot.quad,
+          measured: refEntry ? refEntry.measured : null,
+          givenLabel: LABEL_GIVEN,
+          measuredLabel: refEntry ? LABEL_MEASURED_ON_EDGES : LABEL_NOT_MEASURED,
+          maxSize: 1000,
+        });
+        state.proofPath = writePng(framesDir, `corners_proof_${opId}`, png);
+      } catch {
+        state.proofPath = null;
+      }
     }
-    if (cc.length && nearT !== null && !args.allow_corner_offset) {
-      // The frame nearest the reference, or when it could not be checked (no outline, edge or line family read there)
+    const cornerDetail: string[] = [];
+    const ACCEPT = " Nothing was written. Only the user can accept corners off the surface: ask them, and if they agree call again with allow_corner_offset: true and user_instruction set to their words.";
+    let cornerRefusal: PlanarError | null = null;
+    // Whether the reference frame (or, by the surface's lines, the frames standing in for it) could be judged at all.
+    let refJudged = false;
+    if (!fromDraft && cc.length && nearT !== null) {
+      // The frame nearest the reference, or when it could not be checked (no outline, edge or line read there)
       // the checked frame nearest it, if most checked frames are off: on the HD facade the floors were not read at the
       // reference, the columns were, and four other frames said 17-18 px; the insert was written leaning.
       // Only the surface's lines say this off the reference: they are the plane's, so a quad that leans on most
@@ -2780,6 +3900,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
       const byLines = cc.filter((x) => x.source === "lines");
       const offMost = byLines.length >= 2 && byLines.filter((x) => x.max_px > CORNER_OFF_PX).length >= 0.5 * byLines.length;
       const near = cc.find((x) => x.time === nearT) ?? (offMost ? byLines.reduce((m, x) => (Math.abs(x.time - refTime) < Math.abs(m.time - refTime) ? x : m), byLines[0]) : undefined);
+      refJudged = near !== undefined;
       if (near && near.max_px > CORNER_OFF_PX) {
         const H = frameAt(based, near.time)?.H;
         const Hi = H ? invertH(H as Mat3) : null;
@@ -2787,37 +3908,58 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
         const per = near.per_corner.map((v) => (v === null ? "-" : String(v))).join(", ");
         if (near.source === "outline") {
           const suggest = atRef.every((p) => p !== null) ? (atRef as Vec2[]).map((p) => [r2(p[0]), r2(p[1])]) : null;
-          throw new PlanarError(
+          cornerRefusal = new PlanarError(
             "refused",
             `The corners are up to ${near.max_px} px from the key screen's own corners at ${r2(near.time)} s (UL, UR, LR, LL: ${per} px): the insert would sit at the wrong angle. ` +
-              (suggest ? `The screen's own corners at ref_time ${r2(refTime)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline. ` : "Snap them again with ae_screen_corners, which fits the screen's own outline. ") +
-              "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+              (suggest ? `The screen's own corners at ref_time ${r2(refTime)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline.` : "Snap them again with ae_screen_corners, which fits the screen's own outline.") +
+              ACCEPT
           );
-        }
-        const SIDES = ["top", "right", "bottom", "left"];
-        if (near.source === "lines") {
+        } else if (near.source === "lines") {
+          const SIDES = ["top", "right", "bottom", "left"];
           const suggest = atRef.every((p) => p !== null) ? (atRef as Vec2[]).map((p) => [r2(p[0]), r2(p[1])]) : null;
-          throw new PlanarError(
+          cornerRefusal = new PlanarError(
             "refused",
             `The corners follow no edge of the surface, and the lines on it (its floors and columns, courses, rules) run elsewhere: with each side turned through its line family's vanishing point the corners move up to ${near.max_px} px at ${r2(near.time)} s (UL, UR, LR, LL: ${per} px; sides: ${(near.sides ?? []).map((s2, i) => `${SIDES[i]} ${s2}`).join(", ")}). The insert would lean against the surface. ` +
-              (suggest ? `Corners that run with the surface at ref_time ${r2(refTime)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too). ` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface. ') +
-              "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+              (suggest ? `Corners that run with the surface at ref_time ${r2(refTime)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too).` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface.') +
+              ACCEPT
           );
-        }
-        const sides = (near.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
-        if (near.lines_turn_deg !== undefined && near.lines_turn_deg <= LINES_AGREE_DEG) {
-          notes.push(`The corners are up to ${near.max_px} px off the nearest straight edges at ${r2(near.time)} s (${sides}), but they run with the surface's own lines (no side turns more than ${r2(near.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
         } else {
-        const known = atRef.map((p, i) => (p && (near.per_corner[i] ?? 0) > CORNER_OFF_PX ? `${CORNER_NAMES[i]} [${r2(p[0])}, ${r2(p[1])}]` : null)).filter((v) => v !== null);
-        throw new PlanarError(
-          "refused",
-          `The corners are up to ${near.max_px} px off the surface's own straight edges at ${r2(near.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` +
-            (known.length ? `Where those edges meet at ref_time ${r2(refTime)} s: ${known.join(", ")}. ` : "") +
-            "Snap the corners again with ae_screen_corners and check them on its preview. Nothing was written. If the edge measured is not the one meant (a frame's outer edge, a bezel's), pass allow_corner_offset: true to pin to the corners as given."
-        );
+          const SIDES = ["top", "right", "bottom", "left"];
+          const sides = (near.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
+          if (near.lines_turn_deg !== undefined && near.lines_turn_deg <= LINES_AGREE_DEG) {
+            cornerDetail.push(`At ${r2(near.time)} s the corners are up to ${near.max_px} px off the nearest straight edges (${sides}), but they run with the surface's own lines (no side turns more than ${r2(near.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
+          } else {
+            const known = atRef.map((p, i) => (p && (near.per_corner[i] ?? 0) > CORNER_OFF_PX ? `${CORNER_NAMES[i]} [${r2(p[0])}, ${r2(p[1])}]` : null)).filter((v) => v !== null);
+            cornerRefusal = new PlanarError(
+              "refused",
+              `The corners are up to ${near.max_px} px off the surface's own straight edges at ${r2(near.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` +
+                (known.length ? `Where those edges meet at ref_time ${r2(refTime)} s: ${known.join(", ")}. ` : "") +
+                "Snap the corners again with ae_screen_corners and check them on its preview. If the edge measured is not the one meant (a frame's outer edge, a bezel's), the user may still want the corners as given." +
+                ACCEPT
+            );
+          }
         }
       }
     }
+    if (!cornerRefusal && assessed.verdict === "refuse" && assessed.worst) {
+      const worst = assessed.worst;
+      const SIDE_NAMES = ["top", "right", "bottom", "left"];
+      const offSides = (worst.sides ?? []).map((v, i) => (v === "off" ? SIDE_NAMES[i] : null)).filter((v) => v !== null);
+      const surface = worst.source === "outline" ? "outline" : worst.source === "lines" ? "lines (their vanishing points)" : "edges";
+      const why = assessed.reason === "max_px" ? `a frame is more than ${CORNER_REFUSE_MAX_PX} px off` : `more than ${Math.round(CORNER_REFUSE_SHARE * 100)}% of the judged frames are over ${CORNER_OFF_PX} px off`;
+      cornerRefusal = new PlanarError(
+        "refused",
+        `On ${assessed.over.length} of ${assessed.judged} judged frames the pinned corners are more than ${CORNER_OFF_PX} px off the surface's own ${surface} (worst ${worst.max_px} px at ${r2(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}; ${why}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). A better track, or ae_occluder_matte to keep what covers it in front of the insert.` + ACCEPT
+      );
+    }
+    if (cornerRefusal && !args.allow_corner_offset) throw cornerRefusal;
+    if (cornerRefusal) acceptedChecks.push("corners");
+    // Corners that cannot be judged at the reference frame are not written in silence: the user seats them, or says they are right.
+    const unverified = !cornerRefusal && !refJudged && !fromDraft;
+    if (unverified && !args.allow_unverified_corners) throw new ResultRefusal(cornersNotVerifiedRefusal({ measure, corners, refTime, plate: args.plate, compId: args.comp_id }));
+    if (unverified) acceptedChecks.push("unverified_corners");
+    const cornersCheck = cornersPictureCheck(cornerRefusal ? { ...assessed, verdict: "refuse", reason: assessed.reason ?? "share" } : assessed, { accepted: !!cornerRefusal, outside: measure?.corners_outside ?? 0, detail: cornerRefusal ? [cornerRefusal.message.split(". ")[0] + "."] : cornerDetail, reasons: measure?.unjudged_reasons, refDetail: measure?.ref_unjudged?.detail });
+    pictureChecks.push(fromDraft ? userDraftCheck(cornersCheck, refTime) : unverified ? acceptedUnverifiedCheck(cornersCheck, measure?.ref_unjudged?.reason ?? null) : cornersCheck);
     let shapePoly: Vec2[] | null = null;
     if (args.shape === "track") {
       const stored = (track.tracking?.options as { outline_ref?: Vec2[] } | undefined)?.outline_ref;
@@ -2972,7 +4114,11 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
   const lastKey = keys.times[keys.times.length - 1];
   const lead = based.frames.filter((f) => f.time < firstKey - 1e-6 && (!args.range || f.time >= args.range.start - 1e-6) && (!f.ok || !f.H));
   const trail = based.frames.filter((f) => f.time > lastKey + 1e-6 && (!args.range || f.time <= args.range.end + 1e-6) && (!f.ok || !f.H));
+  // Where the plate layer runs (its in and out points inside the comp), and what the track covers of it: the insert exists only there.
+  const planCov = insertCoverageSpan({ firstKey, lastKey, fd: 1 / (comp.fps > 0 ? comp.fps : 25), plateIn: info.plate?.in_point, plateOut: info.plate?.out_point, compDuration: comp.duration });
   const trimEnds = lead.length > 0 || trail.length > 0;
+  // The insert layer is cut to the frames the track covers whenever the plate runs beyond them (a track that stops before the comp does): held keys would pin it where the surface is not.
+  const trimToCovered = trimEnds || (planCov.trim && !args.range);
   if (trimEnds) {
     const parts: string[] = [];
     if (lead.length) parts.push(`before ${r2(firstKey)} s (${lead.length} frame${lead.length === 1 ? "" : "s"})`);
@@ -3015,6 +4161,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
   // ----- the guarded write -----
   const sampleTimes = sampleIdx(keys.times.length).map((i) => keys.times[i]);
   const expect: ExpectGuard = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
+  const readBack: { inOut: [number, number] | null } = { inOut: null };
   const result = await runGuardedWrite<HostWritten>(ctx, {
     toolName,
     label,
@@ -3045,7 +4192,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
         insert: args.insert.item_id !== undefined ? { item_id: args.insert.item_id } : { layer: { index: item.from_layer!.index, id: item.from_layer!.id } },
         insert_size: insertSize,
         insert_start: plan.insertStart,
-        ...(args.range || trimEnds ? { trim_to_keys: true } : {}),
+        ...(args.range || trimToCovered ? { trim_to_keys: true } : {}),
         ...(info.plate ? { plate: { index: info.plate.index, id: info.plate.id } } : {}),
         pin: args.pin,
         expansion_pct: args.expansion_pct,
@@ -3064,7 +4211,12 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
       },
       timeoutMs: SLOW_TIMEOUT_MS,
     },
-    check: (before, after, written) => replaceMismatches(plan, before, after, written),
+    check: (before, after, written) => {
+      // The insert layer's own in and out points, from the read-back: what the picture check is run over.
+      const det = (after as ReplaceRead | null)?.details?.find((d) => d.id === written.insert_layer?.id);
+      if (det && typeof det.in_point === "number" && typeof det.out_point === "number") readBack.inOut = [det.in_point, det.out_point];
+      return replaceMismatches(plan, before, after, written);
+    },
   });
 
   // ----- after the write: nothing below may throw -----
@@ -3110,13 +4262,14 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
   if (measure?.blocked) notes.push("AE stopped responding during a measuring render (often a modal dialog); the rest was not rendered.");
   if (measure && measure.frames_measured < measure.frames_planned && args.match_look) notes.push(`Measured on ${measure.frames_measured} of ${measure.frames_planned} planned frames.`);
 
-  return {
+  const final: Record<string, unknown> = {
     ok: true,
     op_id: w.op_id,
     applied: true,
     comp_id: args.comp_id,
     ref_time: r4(refTime),
-    insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit },
+    expansion_pct: args.expansion_pct,
+    insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit, ...(fitResult ? { fit_result: fitResult } : {}) },
     ...(plan.shape ? { shape: plan.shape } : {}),
     aspect: { used: r3(prep.aspect), estimated: r3(prep.est.aspect), range: [r3(prep.est.range[0]), r3(prep.est.range[1])], given: args.insert_aspect ?? null, method: prep.est.method },
     pin: w.pin,
@@ -3145,10 +4298,11 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
                     max_px: Math.max(...measure.corner_check.map((x) => x.max_px)),
                     per_frame: measure.corner_check.map((x) => ({ time: x.time, source: x.source, max_px: x.max_px, ...(x.sides ? { sides: x.sides } : {}) })),
                     ...(measure.edges_unjudged ? { frames_without_edges: measure.edges_unjudged } : {}),
+                    ...(measure.unjudged_reasons ? { unjudged_reasons: measure.unjudged_reasons } : {}),
                   },
                 }
               : measure.edges_unjudged
-                ? { corner_check: { frames: 0, frames_without_edges: measure.edges_unjudged, note: "The surface's sides follow no clear straight edges of their own (a region on a wall, a facade): its corners could not be checked against it." } }
+                ? { corner_check: { frames: 0, frames_without_edges: measure.edges_unjudged, ...(measure.unjudged_reasons ? { unjudged_reasons: measure.unjudged_reasons } : {}), note: "The surface's sides follow no clear straight edges of their own (a region on a wall, a facade): its corners could not be checked against it." } }
                 : {}),
             insert: measure.insert,
             per_frame: measure.per_frame.slice(0, 100),
@@ -3166,6 +4320,63 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     receipt: w.receipt,
     ...(w.user_changed ? { user_changed: w.user_changed } : {}),
   };
+  // ----- the picture check: after the write, with the queue released -----
+  let patch: PictureBlock | null = null;
+  if (args.picture_check === "full") {
+    const insertId = w.insert_layer?.id;
+    const fd = 1 / (comp.fps > 0 ? comp.fps : 25);
+    // The insert layer's in and out as After Effects has them; the keys' span when the read-back did not give them.
+    const inOut: [number, number] = readBack.inOut ?? (trimToCovered || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fd] : [Math.max(0, plan.insertStart), comp.duration]);
+    patch =
+      typeof insertId === "number"
+        ? await insertPatchCheck(ctx, { compId: args.comp_id, expect, insertId, inOut, fps: comp.fps, refTime, corners, expansionPct: args.expansion_pct, frames: okFrames, based })
+        : { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: "The write returned no id for the insert layer, so its picture could not be checked." }] };
+  }
+  // What the insert layer covers of the plate layer's range, as written (its in and out points from the read-back): said in the picture block and in `coverage`.
+  {
+    const fdC = 1 / (comp.fps > 0 ? comp.fps : 25);
+    const insertRange: [number, number] = readBack.inOut ?? (trimToCovered || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fdC] : [Math.max(0, plan.insertStart), comp.duration]);
+    const cc = insertCoverageCheck({ insert: insertRange, plate: planCov.plate, fd: fdC });
+    const already = pictureChecks.some((c) => c.check === "coverage" || c.check === "ended_at_cut");
+    // A range the user asked for is their choice; a track that ended early is already said by the check made from it.
+    if (cc && !args.range && !already) pictureChecks.push(cc);
+    final.coverage = {
+      insert: [r4(insertRange[0]), r4(insertRange[1])],
+      plate_layer: [r4(planCov.plate[0]), r4(planCov.plate[1])],
+      track_covers: [r4(planCov.covered[0]), r4(planCov.covered[1])],
+      comp_duration: r4(comp.duration),
+      covers_all: cc === null,
+      sentence: cc ? cc.summary : `The insert covers ${r2(insertRange[0])} to ${r2(insertRange[1])} s, the plate layer's whole range (${r2(planCov.plate[0])} to ${r2(planCov.plate[1])} s).`,
+    };
+  }
+  const picture = mergePicture({ checks: pictureChecks, patch, mode: args.picture_check, instruction: args.user_instruction });
+  if (!picture.proof_path && sheetPath) picture.proof_path = sheetPath;
+  // The draft has done its work once the insert is written and its picture did not fail: it is taken out (one undo group), unless kept.
+  if (fromDraft) {
+    const passed = picture.verdict === "pass" || picture.verdict === "warn";
+    if (passed && !args.keep_draft) {
+      try {
+        const gone = (await runGuardedWrite<Record<string, unknown>>(ctx, { toolName, label: `${label} remove the draft`, expect, compId: args.comp_id, write: { host: "screendraftRemove", args: { comp_id: args.comp_id } } })) as Record<string, unknown>;
+        final.draft = { corners_from: "draft", removed: Array.isArray(gone.removed) ? gone.removed.length : 0, kept: false };
+      } catch (err) {
+        notes.push(`The draft could not be removed: ${errMessage(err)}`);
+        final.draft = { corners_from: "draft", kept: true, layers: draftLayers };
+      }
+    } else {
+      final.draft = { corners_from: "draft", kept: true, layers: draftLayers, ...(passed ? {} : { why: "the picture check did not pass: the draft is kept so the user can seat it again" }) };
+    }
+    if (draftWarnings.length) final.draft = { ...(final.draft as Record<string, unknown>), warnings: draftWarnings };
+  }
+  // What the user let through is echoed whenever they gave the flags, also when nothing needed it this time: a result
+  // without `accepted` would look as if their words had been ignored.
+  const given = [args.allow_corner_offset ? "corners" : null, args.allow_unverified_corners ? "unverified_corners" : null, args.allow_weak_track ? "weak_track" : null, args.accept_corners ? "chosen_corners" : null, args.picture_check === "off" ? "picture_check" : null].filter((v): v is string => v !== null);
+  const acceptedAll = [...new Set([...given, ...acceptedChecks])];
+  if (acceptedAll.length > 0) final.accepted = acceptedEcho(acceptedAll, loose);
+  // A failed picture leaves the draft where it is: say so in the sentence the user reads, not only in draft.why.
+  const draftKept = fromDraft && picture.verdict !== "pass" && picture.verdict !== "warn" ? " The screen draft is still in the comp (five layers) so the corners can be seated again." : "";
+  const answer = withPicture(final, picture, screenReport(picture, w.checkpoint) + draftKept, { undoLabel: "Chroma AE MCP: replace screen" });
+  const image = proofImagePart(picture.proof_path);
+  return attachImages(answer, image ? [image] : []);
 }
 
 // ---------- tools ----------
@@ -3180,6 +4391,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
       "Per corner: the snapped position, the shift, the edge strength, whether two parallel edges compete, whether a pattern there passes the tracker's contrast test (std of 3 gray levels), and a 0..1 confidence. For the quad: convexity, area, edge lengths, an aspect-ratio ESTIMATE with a range (one perspective view cannot give the focal length exactly: pass insert_aspect when you know the panel's ratio), and, with `track`, whether a corner leaves the frame anywhere in the shot or the quad folds. " +
       "It also suggests 4-8 better tracking points on the plane, inside the screen and on the bezel (the picker of ae_track_multi's auto_points), for when the corners themselves track badly (glare, fingers): pass them as `points`. `preview_path` is the frame with the guesses (red), the snapped quad (green), the fitted edges (yellow) and the points (cyan): look at it. " +
       "READ-ONLY: one render, nothing in the project is touched (not time, resolution, selection or solo). With `isolate_layers` it renders a temporary copy of the comp with only those layers on instead, so an overlay above the screen cannot fool the search: that writes to the project (two undo groups, an automatic checkpoint, a receipt) and needs `expect`. " +
+      "Where the search area holds two strong rectangles (a display's own edge inside, a body or bezel edge outside), edge auto takes the INNER one (a screen is the picture inside its frame) and returns both in `candidates` with `edge_choice`; pass edge outer for the other. `proof_path` is a small PNG of the chosen quad (green) and the other candidate (orange), also returned as an image: look at it. If the snapped corners are not a convex quad of sensible size the result is ok false, code corners_not_a_quad: do not use them. " +
       "Measured on 8-bit sRGB snapshots. Reflections and screen content near the bezel produce false edges: with two strong edges competing the confidence drops and the notes say so.",
     schema: AeScreenCornersSchema,
     handler: async (args: AeScreenCornersArgs, ctx: ToolContext) => {
@@ -3187,6 +4399,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
         return await screenCorners(ctx, args);
       } catch (err) {
         if (err instanceof PlanarError) return failure(err);
+        if (err instanceof DraftError) return draftErrorResult(err);
         throw err;
       }
     },
@@ -3198,16 +4411,27 @@ export const screenrepTools: ToolDefinition<any>[] = [
       "It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; " +
       "(3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; " +
       "(5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). " +
-      "After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground), grain (ae_patch_grain) and a check (ae_patch_check). " +
+      "After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). " +
+      "PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps, and occlusion: something standing in front of the surface that the insert now covers, fail from 8% of the quad on 2 judged frames, when the plate changed there and the comp did not follow it (so a reflection the glare layer carries, or a holdout above the insert, is not covered) (fixes ae_occluder_matte, whose answer then judges the insert again: pass insert, plate, the same track and region = the four corners; ae_screen_foreground for a hand over a green or blue screen); no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (its undo entry is named in undo.entry; the checks made after it can add undo entries of their own, so the way back is the checkpoint in undo, ae_checkpoint_revert, not a count of Ctrl+Z presses) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. The insert layer exists only where the track covers it: when the plate layer runs longer than the track, the insert (and its reflection layer) is cut to the track's frames, nothing is pinned by held keys beyond them, and `coverage` (insert, plate_layer, track_covers, covers_all, sentence) plus a coverage warn say from when to when it covers; the old screen shows in the rest. The slip check of the insert is measured against the track (where the pinned picture should be on each frame), not against the plate around it. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. " +
+      "CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. When the corners cannot be judged AT ALL at the reference frame (no edge of its own it can read, a corner outside the comp, no render) the call is refused before writing too: code corners_not_verified, outcome not_applied, needs_user, with those reasons, the proof image and next_steps. The user seats the corners: make a draft with ae_screen_draft at these corners, have them drag its four nulls onto the screen's corners, track from that frame, and call again with corners_from_draft: true. Only if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction quoting them. A frame judged by the surface's lines counts as judged. " +
+      "ASK FIRST (the panel's setting): with it on, corners the assistant chose itself are refused, nothing written, code ask_first_draft, unless corners_from_draft is true (the user seated a draft) or accept_corners is true with a user_instruction quoting the user's words about the corners. A user_instruction given for another flag (allow_weak_track, picture_check off) does not pass this gate. " +
       "Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. " +
       "The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeScreenReplaceSchema,
     handler: async (args: AeScreenReplaceArgs, ctx: ToolContext) => {
+      const state: ReplaceState = {};
       try {
-        return await screenReplace(ctx, args);
+        const done = await screenReplace(ctx, args, state);
+        logDraftNeed(ctx, done);
+        return withCornersProof(done, state.proofPath);
       } catch (err) {
-        if (err instanceof PlanarError) return failure(err);
+        if (err instanceof ResultRefusal) {
+          logDraftNeed(ctx, err.result);
+          return withCornersProof(err.result, state.proofPath);
+        }
+        if (err instanceof DraftError) return withCornersProof(draftErrorResult(err), state.proofPath);
+        if (err instanceof PlanarError) return withCornersProof(replaceFailure(err), state.proofPath);
         throw err;
       }
     },

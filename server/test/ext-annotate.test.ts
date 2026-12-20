@@ -604,6 +604,8 @@ describe("ae_annotate_frame handler", () => {
     expect(calls[0].args).toEqual({ comp_id: 1, time: 1, include_extents: false });
     // The render is taken at the time the read settled on.
     expect(calls[1].args.time).toBe(1);
+    // An annotated frame is for the user to look at: a screen draft in the comp is left in it.
+    expect(calls[1].args.hide_draft).toBeUndefined();
 
     expect(res).toMatchObject({ ok: true, read_only: true, mode: "single", width: 200, height: 100 });
     expect(res.view).toMatchObject({ region: [0, 0, 400, 200], render_size: [200, 100], render_scale: [0.5, 0.5] });

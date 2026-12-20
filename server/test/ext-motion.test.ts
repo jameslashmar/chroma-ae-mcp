@@ -399,6 +399,8 @@ describe("ext/motion tools against a fake AE", () => {
 
     expect(scripts[0]).toContain("__chromaAe.getComp(");
     expect(scripts.filter((s) => s.includes("__chromaAe.snapshotFrame("))).toHaveLength(4);
+    // A sheet is for the user to look at: a screen draft in the comp shows in it (the frames a tool measures hide it).
+    expect(scripts.filter((s) => s.includes("__chromaAe.snapshotFrame(") && s.includes("hide_draft"))).toHaveLength(0);
     expect(res.ok).toBe(true);
     expect(res.frames.map((f: any) => f.frame)).toEqual([0, 16, 33, 49]);
     expect(res.flagged_frames).toHaveLength(1);

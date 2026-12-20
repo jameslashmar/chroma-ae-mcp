@@ -11,6 +11,7 @@ import { dataDirOf, type ToolContext } from "./tools/common.js";
  *     long digit runs removed (see `sanitizeError`), so argument values do not end up in it;
  *   - when a tool returned an object with `ok: false` without throwing: `result_ok: false`, and
  *     `result_kind` (its code or kind) and `result_error` (sanitised the same way) when present;
+ *   - a write whose picture was checked: `verdict` (pass, warn, fail or not_verified), nothing else of the picture;
  *   - `ae_run_jsx`: the `label` the caller wrote (the user's own wording, kept on purpose), `mutates`
  *     and the code length (never the code);
  *   - `ae_search_tools`: the `query` (the user's own wording, kept on purpose), the `group`, `hits`,
@@ -43,6 +44,8 @@ export interface UsageEntry {
   resultOk?: boolean;
   resultKind?: string;
   resultError?: string;
+  /** A picture-checked write: the verdict of its `picture` block (pass, warn, fail or not_verified), from pictureVerdictOf. */
+  verdict?: string;
   /** The time the call waited on purpose (wait_seconds), from the output's numeric `waited_ms`. A count only. */
   waitedMs?: number;
   /** The length of the text returned to the client (all text parts), a count only. */
@@ -178,6 +181,17 @@ export function resultFailureOf(output: unknown): { kind?: string; error?: strin
   return { kind, error };
 }
 
+const PICTURE_VERDICTS = new Set(["pass", "warn", "fail", "not_verified"]);
+
+/** The verdict of a result's `picture` block (pass, warn, fail, not_verified), else undefined. Never anything else from the result. */
+export function pictureVerdictOf(output: unknown): string | undefined {
+  if (!output || typeof output !== "object" || Array.isArray(output)) return undefined;
+  const picture = (output as { picture?: unknown }).picture;
+  if (!picture || typeof picture !== "object") return undefined;
+  const v = (picture as { verdict?: unknown }).verdict;
+  return typeof v === "string" && PICTURE_VERDICTS.has(v) ? v : undefined;
+}
+
 let prunedDirs = new Set<string>();
 const madeDirs = new Set<string>();
 
@@ -278,6 +292,7 @@ export function recordUsage(ctx: ToolContext, entry: UsageEntry, now: Date = new
       if (entry.resultKind) line.result_kind = clip(entry.resultKind, 40);
       if (entry.resultError) line.result_error = sanitizeError(entry.resultError);
     }
+    if (entry.verdict && PICTURE_VERDICTS.has(entry.verdict)) line.verdict = entry.verdict;
     if (entry.waitedMs !== undefined && Number.isFinite(entry.waitedMs) && entry.waitedMs > 0) line.waited_ms = Math.round(entry.waitedMs);
     if (entry.resultChars !== undefined && Number.isFinite(entry.resultChars)) line.result_chars = Math.max(0, Math.round(entry.resultChars));
     if (entry.toolset) line.toolset = clip(entry.toolset, 10);

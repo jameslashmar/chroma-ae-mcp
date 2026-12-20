@@ -5,7 +5,20 @@ import * as path from "node:path";
 import * as vm from "node:vm";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AePhotoshopFillSchema, backUpStill, fillMask, fillScript, growSelection, photoshopTools } from "../src/tools/ext/photoshop.js";
+import { takeImages } from "../src/proof-image.js";
+import {
+  AePhotoshopFillSchema,
+  backUpStill,
+  fillChecks,
+  fillMask,
+  fillPicture,
+  fillScript,
+  growSelection,
+  measureFill,
+  photoshopTools,
+  writeFillProof,
+  FILL_SEAM_FAIL_RATIO,
+} from "../src/tools/ext/photoshop.js";
 
 // While a test sets `hook.run`, the handler's processes (reg or mdfind to find Photoshop, then PowerShell's COM call
 // or osascript) go to it instead, and a fake Photoshop runs the script they name.
@@ -85,7 +98,7 @@ describe("ae_photoshop_fill", () => {
  * Photoshop does; saveAs writes a PNG (every channel 222, "the fill"); close records how. The script file is read as
  * Photoshop reads one without a BOM: one byte per character, in the system code page.
  */
-function fakePhotoshop(opts: { open?: string[]; failFill?: string } = {}) {
+function fakePhotoshop(opts: { open?: string[]; failFill?: string; render?: (original: PNG) => PNG } = {}) {
   const docs: any[] = [];
   const closed: Array<{ path: string; how: string }> = [];
   const filled: string[] = [];
@@ -125,8 +138,9 @@ function fakePhotoshop(opts: { open?: string[]; failFill?: string } = {}) {
         doc.mode = m;
       },
       saveAs(f: PsFile) {
-        const out = new PNG({ width: png.width, height: png.height });
+        let out = new PNG({ width: png.width, height: png.height });
         out.data.fill(222);
+        if (opts.render) out = opts.render(png);
         fs.writeFileSync(f.fsName, PNG.sync.write(out));
       },
       close(how: string) {
@@ -471,5 +485,176 @@ describe("backUpStill", () => {
     expect(b).not.toBe(own);
     expect(fs.readFileSync(own, "utf8")).toBe("users own file");
     expect(fs.readFileSync(b, "utf8")).toBe("still");
+  });
+});
+
+// ---------- the measurement of a fill ----------
+
+describe("the fill is measured on the returned still", () => {
+  const W = 96;
+  const H = 72;
+  const OBJ = { x0: 36, y0: 26, x1: 60, y1: 46 };
+  const HOLE = [[[32, 22], [64, 22], [64, 50], [32, 50]]];
+  const noise = (x: number, y: number): number => {
+    let h = (x * 374761393 + y * 668265263) | 0;
+    h = (h ^ (h >>> 13)) * 1274126177;
+    return (((h ^ (h >>> 16)) >>> 0) % 1000) / 1000;
+  };
+  /** A grainy wall with a slow gradient. */
+  const wall = (x: number, y: number): number => 110 + x * 0.15 + (noise(x, y) - 0.5) * 20;
+  const put = (png: PNG, x: number, y: number, v: number | [number, number, number]) => {
+    const c = typeof v === "number" ? [v, v, v] : v;
+    png.data.set([Math.max(0, Math.min(255, Math.round(c[0]))), Math.max(0, Math.min(255, Math.round(c[1]))), Math.max(0, Math.min(255, Math.round(c[2]))), 255], (y * W + x) * 4);
+  };
+  const inObj = (x: number, y: number) => x >= OBJ.x0 && x < OBJ.x1 && y >= OBJ.y0 && y < OBJ.y1;
+  /** The plate with the object (a dark striped box) in it. */
+  const withObject = (): PNG => {
+    const p = new PNG({ width: W, height: H });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(p, x, y, inObj(x, y) ? 40 + 40 * ((x >> 1) & 1) + 20 * ((y >> 2) & 1) : wall(x, y));
+    return p;
+  };
+  const inHole = (x: number, y: number) => x >= 32 && x < 64 && y >= 22 && y < 50;
+  const hole01 = (): Uint8Array => {
+    const m = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inHole(x, y)) m[y * W + x] = 1;
+    return m;
+  };
+  /** The same plate with the hole filled by `fillAt(x, y)`. */
+  const filled = (fillAt: (x: number, y: number) => number): PNG => {
+    const p = withObject();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inHole(x, y)) put(p, x, y, fillAt(x, y));
+    return p;
+  };
+  const verdicts = (before: PNG, after: PNG) => Object.fromEntries(fillChecks(measureFill(before, after, hole01())).map((c) => [c.check, c.verdict]));
+
+  it("a seamless fill that continues the wall passes every check", () => {
+    const before = withObject();
+    const v = verdicts(before, filled(wall));
+    expect(v).toEqual({ seam: "pass", colour: "pass", grain: "pass", texture: "pass", original_remains: "pass" });
+    expect(fillPicture(measureFill(before, filled(wall), hole01())).verdict).toBe("pass");
+  });
+
+  it("a visible seam fails the seam check (and the colour check when the step is large)", () => {
+    const before = withObject();
+    const m = measureFill(before, filled((x, y) => wall(x, y) + 45), hole01());
+    expect(m.seam_ratio).toBeGreaterThan(FILL_SEAM_FAIL_RATIO);
+    const v = verdicts(before, filled((x, y) => wall(x, y) + 45));
+    expect(v.seam).toBe("fail");
+    expect(v.colour).toBe("fail");
+    expect(v.grain).toBe("pass");
+    expect(fillPicture(m).verdict).toBe("fail");
+    // A step of 8 levels is under the seam's minimum: it is the colour check's business, not a seam.
+    expect(verdicts(before, filled((x, y) => wall(x, y) + 8)).seam).toBe("pass");
+  });
+
+  it("a hole left as it was fails the original-remains check; a half-covered object warns or fails too", () => {
+    const before = withObject();
+    const untouched = measureFill(before, before, hole01());
+    expect(untouched.changed_share).toBe(0);
+    const checks = fillChecks(untouched);
+    expect(checks.find((c) => c.check === "original_remains")).toMatchObject({ verdict: "fail" });
+    expect(checks.find((c) => c.check === "original_remains")!.summary).toMatch(/still there/);
+    // The fill keeps the object's own detail, only lifted: the structure is still there.
+    const lifted = measureFill(before, filled((x, y) => (inObj(x, y) ? 70 + 40 * ((x >> 1) & 1) + 20 * ((y >> 2) & 1) : wall(x, y))), hole01());
+    expect(lifted.original_correlation).toBeGreaterThan(0.85);
+    expect(fillChecks(lifted).find((c) => c.check === "original_remains")!.verdict).toBe("fail");
+  });
+
+  it("a flat grey fill in a grainy plate fails the grain check", () => {
+    const before = withObject();
+    const grey = filled((x) => 110 + x * 0.15);
+    const m = measureFill(before, grey, hole01());
+    expect(m.grain_ratio).toBeLessThan(0.35);
+    expect(verdicts(before, grey).grain).toBe("fail");
+    // Busier than the plate fails the other way.
+    const busy = filled((x, y) => 110 + x * 0.15 + (noise(x + 7, y + 3) - 0.5) * 120);
+    expect(verdicts(before, busy).grain).toBe("fail");
+  });
+
+  it("a plate with no grain lists the grain check as not measurable, and a flat original skips the correlation", () => {
+    const flat = new PNG({ width: W, height: H });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(flat, x, y, inHole(x, y) ? 30 : 128);
+    const after = new PNG({ width: W, height: H });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(after, x, y, 128);
+    const checks = fillChecks(measureFill(flat, after, hole01()));
+    const grain = checks.find((c) => c.check === "grain")!;
+    expect(grain).toMatchObject({ verdict: "not_verified", not_measurable: true });
+    expect(checks.find((c) => c.check === "original_remains")).toMatchObject({ verdict: "pass" });
+    expect(fillPicture(measureFill(flat, after, hole01())).verdict).toBe("pass");
+  });
+
+  it("a still that changed size is an error, not a pass", () => {
+    expect(() => measureFill(withObject(), new PNG({ width: 10, height: 10 }), hole01())).toThrow(/changed size/);
+  });
+
+  it("writes a proof of before, after and the outline, small enough to attach", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fillproof-"));
+    try {
+      const out = writeFillProof(withObject(), filled(wall), hole01(), path.join(dir, "p.png"));
+      const png = PNG.sync.read(fs.readFileSync(out));
+      expect(png.width).toBeLessThanOrEqual(1024);
+      expect(png.width).toBeGreaterThan(png.height);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe("through the tool (a fake Photoshop returns the fill)", () => {
+    const tool = photoshopTools[0];
+    const dirs: string[] = [];
+    afterEach(() => {
+      hook.run = null;
+      for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+    });
+    const run = async (render: (original: PNG) => PNG) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-psmeasure-"));
+      dirs.push(dir);
+      const file = path.join(dir, "still.png");
+      fs.writeFileSync(file, PNG.sync.write(withObject()));
+      const ps = fakePhotoshop({ render });
+      hook.run = (cmd, args) => {
+        if (cmd === "reg" || cmd === "mdfind") return { err: null, out: "found" };
+        const all = args.join("\n");
+        const win = /DoJavaScriptFile\('((?:[^']|'')*)'\)/.exec(all);
+        const mac = /POSIX file ("(?:[^"\\]|\\.)*")/.exec(all);
+        const jsx = win ? win[1].replace(/''/g, "'") : mac ? (JSON.parse(mac[1]) as string) : null;
+        if (!jsx) return { err: new Error("unexpected"), out: "" };
+        ps.run(jsx);
+        return { err: null, out: "" };
+      };
+      const res = (await tool.handler(AePhotoshopFillSchema.parse({ file, polygons: HOLE, grow_px: 0, user_confirmed: true }), {} as any)) as any;
+      return { res, file, dir };
+    };
+    const from = (fn: (x: number, y: number) => number) => (): PNG => filled(fn);
+
+    it("a seamless fill passes: content_aware, the measurements first, an image part, nothing called generative", async () => {
+      const { res, dir } = await run(from(wall));
+      expect(res).toMatchObject({ ok: true, fill_kind: "content_aware" });
+      expect(res.picture.verdict).toBe("pass");
+      expect(res.picture.checks.map((c: any) => c.check)).toEqual(["seam", "colour", "grain", "texture", "original_remains"]);
+      expect(Object.keys(res).slice(0, 4)).toEqual(["ok", "picture", "report_to_user", "undo"]);
+      expect(res.report_to_user).toMatch(/Content-Aware Fill \(not Generative Fill\)/);
+      expect(JSON.stringify(res).replace(/not Generative Fill|no generative fill/gi, "")).not.toMatch(/generative/i);
+      expect(fs.existsSync(res.picture.proof_path)).toBe(true);
+      expect(path.dirname(res.picture.proof_path)).toBe(dir);
+      expect(takeImages(res)).toHaveLength(1);
+    });
+
+    it("a visible seam fails: ok false, picture_check_failed, the fill is kept and the original is at backup", async () => {
+      const { res, file } = await run(from((x, y) => wall(x, y) + 45));
+      expect(res).toMatchObject({ ok: false, code: "picture_check_failed", outcome: "applied", applied: true, fill_kind: "content_aware" });
+      expect(res.picture.checks.find((c: any) => c.check === "seam").verdict).toBe("fail");
+      expect(res.message).toMatch(/Content-Aware Fill/);
+      expect(res.message).not.toMatch(/checkpoint/);
+      expect(fs.existsSync(res.backup)).toBe(true);
+      expect(PNG.sync.read(fs.readFileSync(res.backup)).data.equals(withObject().data)).toBe(true);
+      expect(PNG.sync.read(fs.readFileSync(file)).data.equals(withObject().data)).toBe(false);
+    });
+
+    it("a fill that left the object in place fails the original-remains check", async () => {
+      const { res } = await run((orig) => orig);
+      expect(res.ok).toBe(false);
+      expect(res.picture.checks.find((c: any) => c.check === "original_remains").verdict).toBe("fail");
+    });
   });
 });

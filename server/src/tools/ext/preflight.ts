@@ -29,6 +29,7 @@ import { buildJsxCall } from "../../jsx.js";
 import { QueueWaitError } from "../../queue.js";
 import { checkSequences, FS_PAUSED_NOTE, seqscanDeps, type SeqInput, type SeqReport, type SeqRow } from "../../seqscan.js";
 import type { ToolContext, ToolDefinition } from "../common.js";
+import { draftRenderVerdict, draftSettingCase, scanDraftsHost, type DraftScan } from "./screendraft-render.js";
 
 // ---------- host shapes ----------
 
@@ -442,6 +443,8 @@ export interface ScanState {
   slices: number;
   /** Set by attachSequences after the scan; the findings read it. */
   sequence_report: SeqReport | null;
+  /** Set by attachDrafts: where a screen draft (ae_screen_draft) is still in the final comps' trees. */
+  drafts: DraftScan | null;
   /** scope sequences reads no project settings: the open project's path from `status`, for the stale-cursor check. */
   status_path: string | null;
 }
@@ -489,6 +492,7 @@ export function newScanState(opts: ScanOptions, now = Date.now()): ScanState {
     force_capped: 0,
     slices: 0,
     sequence_report: null,
+    drafts: null,
     status_path: null,
   };
 }
@@ -944,6 +948,38 @@ export function sequenceInputs(s: ScanState): SeqInput[] {
  * findings. Async and bounded (a few seconds of Node file reads, no After
  * Effects); call it after the scan finished and before buildFindings. Never throws.
  */
+/** Looks for a screen draft in the final comps and everything nested in them; sets s.drafts. Never throws. Call after the scan, inside the queue lease or its own. */
+export async function attachDrafts(s: ScanState, ctx: ToolContext, opId: string, toolName: string, holdsLease = false): Promise<void> {
+  if (s.opts.scope !== "delivery" || s.finals.size === 0) return;
+  try {
+    const scan = () => scanDraftsHost(ctx, opId, { comp_ids: [...s.finals], queue: false }, toolName);
+    // The gate of the render tools runs inside the caller's queue lease: asking for another would wait for itself.
+    s.drafts = holdsLease ? await scan() : await ctx.queue.run(`${toolName} (look for a screen draft)`, scan);
+  } catch {
+    s.drafts = null;
+  }
+}
+
+/** A comp that is to be delivered, or is nested in one, that still holds a screen draft: a blocker when a queue item's render settings include guide layers, else a warning. */
+export function draftFindings(s: ScanState): Finding[] {
+  const scan = s.drafts;
+  if (!scan || scan.hits.length === 0) return [];
+  const out: Finding[] = [];
+  for (const h of scan.hits) {
+    const settingCase = draftSettingCase(scan, h);
+    const shows = settingCase === "shows";
+    const layers = h.layers.map((l) => `"${l.name}"`).join(", ");
+    out.push({
+      severity: shows ? "blocker" : "warning",
+      code: "screen_draft_left",
+      message: `Comp "${h.comp_name}"${h.comp_id === h.root_comp_id ? "" : " (nested in a comp that is to be delivered)"} still holds a screen draft (${layers}). ${shows ? "Its render settings include guide layers, so the draft outline would show in the output." : settingCase === "off" ? "Its outline is a guide layer, which the render settings leave out, but it is no part of the picture." : "Its outline is a guide layer; the Guide Layers setting that will be used could not be read here, so whether it shows depends on the render settings. Remove it or make sure Guide Layers is All Off."}`,
+      where: { comp_id: h.comp_id, comp: h.comp_name },
+      fix: { tool: "ae_screen_draft", hint: "Remove the draft with ae_screen_draft action remove.", args: { action: "remove", comp_id: h.comp_id } },
+    });
+  }
+  return out;
+}
+
 export async function attachSequences(s: ScanState): Promise<void> {
   if (s.opts.sequence_check === false) return;
   try {
@@ -1327,7 +1363,7 @@ export function buildFindings(s: ScanState): Finding[] {
   for (const name of s.skipped_comps) {
     all.push({ severity: "note", code: "comp_vanished", message: `Comp "${name}" was deleted while the scan ran and was skipped.` });
   }
-  all.push(...projectFindings(s), ...renderQueueFindings(s), ...footageFindings(s), ...sequenceFindings(s), ...layerIssueFindings(s), ...titleSafeFindings(s), ...namingFindings(s));
+  all.push(...projectFindings(s), ...renderQueueFindings(s), ...footageFindings(s), ...sequenceFindings(s), ...layerIssueFindings(s), ...titleSafeFindings(s), ...namingFindings(s), ...draftFindings(s));
   if (s.opts.force_eval && s.force_capped > 0) {
     all.push({
       severity: "note",
@@ -1652,6 +1688,7 @@ export async function runPreflightGate(ctx: ToolContext, o: GateOptions): Promis
   const call = makeScanCall(ctx, o.opId, o.toolName);
   const { complete } = await runScan(state, call, { maxSlices: 300, deadline: Date.now() + 60_000 });
   if (complete) await attachSequences(state);
+  if (complete) await attachDrafts(state, ctx, o.opId, o.toolName, true);
   const findings = buildFindings(state);
   const counts = countSeverities(findings);
   const summary: GateSummary = {
@@ -1741,6 +1778,7 @@ export const preflightTools: ToolDefinition<any>[] = [
         if ("early" in ran) return ran.early;
         // The folder reads need no After Effects: they run after the queue lease is released.
         if (ran.complete) await attachSequences(ran.state);
+        if (ran.complete) await attachDrafts(ran.state, ctx, opId, "ae_preflight");
         return ran.state.opts.scope === "sequences" ? buildSequencesReport(ran.state, ran.complete, ran.slices) : buildReport(ran.state, ran.complete, ran.slices);
       } catch (err) {
         if (err instanceof QueueWaitError) throw new BridgeError({ kind: "queued", op_id: opId, message: err.message });

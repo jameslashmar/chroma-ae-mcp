@@ -19,8 +19,11 @@
  */
 
 import { z } from "zod";
+import { withPicture } from "../../picture-verdict.js";
+import { attachImages } from "../../proof-image.js";
 import { compareValues, type ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
+import { proveMasks, type PathPoints } from "./comp-space.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
 // ---------- path maths (pure) ----------
@@ -365,8 +368,14 @@ export const AePathWriteSchema = z
     smooth: SMOOTH.optional(),
     mirror: MIRROR.optional(),
     time: TimeField.describe(
-      "Write a key at this comp time instead of a value. Needed when the path already has keys; on a path without keys it adds the first key (add a second with another call to morph)."
+      "Write a key at this comp time instead of a value. Needed when the path already has keys; on a path without keys it adds the first key (add a second with another call to morph). With space \"comp\" it is also the time the comp-pixel conversion and the proof image use (with no time, the comp's current time)."
     ),
+    space: z
+      .enum(["layer", "comp"])
+      .optional()
+      .describe(
+        "What `path` (operation 'set') is in. \"layer\" (default): the layer's own pixels for a mask, the group's space for a shape path, as before. \"comp\": comp pixels, converted to the mask's layer pixels inside After Effects through the layer's transform (position, anchor, scale, rotation, parents, 3D), in this write's own undo group. Use \"comp\" for coordinates read off a picture: ae_snapshot_frame shows the COMP at its `scale` (0.5 by default: divide a pixel read off it by `scale`, x 2 at the default), never layer pixels. Masks only: a shape-layer path is refused with space \"comp\"."
+      ),
     allow_vertex_count_change: z.boolean().optional().describe("Allow a key whose vertex count differs from the path's other keys. That breaks the morph between keys, so it is off by default."),
     allow_feather_loss: z.boolean().optional().describe("Allow a write that changes the vertex count or order (reverse, resample, smooth, mirror with reverse_direction) on a mask with feather points; AE can't keep them on the right segments, so they are cleared."),
     dry_run: z.boolean().optional().describe("Compute the new path and return it without writing anything (no guard, checkpoint or undo entry)."),
@@ -378,6 +387,9 @@ export const AePathWriteSchema = z
     need((v.operation === "resample") === (v.resample !== undefined), "`resample` goes with operation 'resample', and only with it.");
     need((v.operation === "smooth") === (v.smooth !== undefined), "`smooth` goes with operation 'smooth', and only with it.");
     need((v.operation === "mirror") === (v.mirror !== undefined), "`mirror` goes with operation 'mirror', and only with it.");
+    need(v.space !== "comp" || v.operation === "set", "space \"comp\" goes with operation 'set': the other operations change the path as it is in the layer.");
+    need(v.space !== "comp" || v.target.mask !== undefined, "space \"comp\" takes a mask target: a shape path lives in its group's space.");
+    need(v.space !== "comp" || v.dry_run !== true, "dry_run cannot convert comp pixels: the conversion happens inside the write, with After Effects.");
   });
 
 const DRAW_ON = z.object({
@@ -897,6 +909,42 @@ async function readPath(ctx: ToolContext, toolName: string, args: { comp_id: num
 
 const toData = (r: PathReadout): PathData => ({ vertices: r.path.vertices, inTangents: r.path.inTangents, outTangents: r.path.outTangents, closed: r.path.closed });
 
+/** The path the host actually wrote when it converted comp pixels (layer pixels), else null. */
+function convertedPath(w: Record<string, unknown>): PathData | null {
+  const c = w.converted_path as PathData | undefined;
+  return c && Array.isArray(c.vertices) ? { vertices: c.vertices, inTangents: c.inTangents, outTangents: c.outTangents, closed: c.closed } : null;
+}
+
+/** After a mask write has released the queue: the proof image, the comp-space outline and the verdict. Shape targets get none. */
+async function pathProof(ctx: ToolContext, args: WriteArgs, result: Record<string, unknown>, input: PathData): Promise<Record<string, unknown>> {
+  const mask = result.mask as { index: number; name: string } | undefined;
+  if (args.target.mask === undefined || !mask || result.outcome === "no_op" || result.ok === false) return result;
+  const comp = args.space === "comp";
+  const inputPath: PathPoints | undefined = comp
+    ? { vertices: input.vertices.map((v) => [v[0], v[1]] as [number, number]), inTangents: input.inTangents.map((v) => [v[0], v[1]] as [number, number]), outTangents: input.outTangents.map((v) => [v[0], v[1]] as [number, number]), closed: input.closed }
+    : undefined;
+  const proof = await proveMasks({
+    ctx,
+    toolName: "ae_path_write",
+    compId: args.comp_id,
+    layer: args.target.layer,
+    space: args.space ?? "layer",
+    time: typeof result.space_time === "number" ? result.space_time : args.time,
+    masks: [{ index: mask.index, label: mask.name, input: inputPath }],
+    written: { transform_animated: result.transform_animated === true, conversion: result.conversion as { h?: number[] } | undefined },
+  });
+  const extras: Record<string, unknown> = {
+    space: args.space ?? "layer",
+    proof_time: proof.time,
+    ...(proof.max_dev_px !== null ? { max_dev_px: proof.max_dev_px } : {}),
+    transform_animated: proof.transform_animated,
+    outline_comp: proof.outline_comp,
+    ...(proof.proof_path ? { proof_path: proof.proof_path } : {}),
+  };
+  const final = withPicture({ ...result, ...extras }, proof.picture, proof.reportToUser, { undoLabel: `Path ${args.operation}` });
+  return attachImages(final, proof.image ? [proof.image] : []);
+}
+
 export const pathsTools: ToolDefinition<any>[] = [
   {
     name: "ae_path_read",
@@ -921,6 +969,8 @@ export const pathsTools: ToolDefinition<any>[] = [
   {
     name: "ae_path_write",
     description:
+      "Coordinates of operation 'set': layer pixels (a mask's own pixels, origin at the layer's top-left; the group's space for a shape path) unless `space` is \"comp\". A picture from ae_snapshot_frame is a picture of the COMP at the result's `scale` (0.5 by default; `width` and `height` are the picture's size): a coordinate read off it is a comp pixel at that scale (divide by `scale`), not a layer pixel, and on a scaled, moved, rotated or parented layer the two differ. For coordinates read off a picture use space \"comp\" (mask targets): the path is converted to layer pixels inside After Effects, in the write's own undo group, with the layer's transform at `time` (default the comp's current time), checked by converting each point back (0.5 px). Refused before anything is written (not_applied): a layer with Collapse Transformations on, a 3D layer turned nearly edge-on, a failed round trip, a shape-layer target. " +
+      "After a mask write the comp is rendered at that time with the read-back outline drawn on it: `picture`, `proof_path`, an image, `max_dev_px` (comp space), `outline_comp`, `transform_animated`. A deviation over 1.5 px, an area under 4 px squared or an outline entirely outside the frame is picture_check_failed in space \"comp\" (the write is kept: do not retry, tell the user), a warn in space \"layer\". With an animated layer or parent transform the key matches the input at `time` only (`transform_animated: true`). " +
       "Write a path back into a mask or a free shape path (a Shape round trip), as a value or, with `time`, as a key. operation 'set' writes the given vertices and tangents; " +
       "'resample' (even arc-length spacing, by count or spacing), 'smooth' (chaikin or catmull_rom), 'mirror' (across x or y) and 'reverse' compute the new path here from the path as it is now. " +
       "dry_run returns the computed path without writing. Refused before anything is written when: the path is keyframed and no `time` is given; an expression is on the path; a key would get another vertex count than the path's other keys (allow_vertex_count_change); " +
@@ -950,7 +1000,7 @@ export const pathsTools: ToolDefinition<any>[] = [
         return { ok: true, dry_run: true, operation: args.operation, vertex_count: path.vertices.length, path, source: current?.path };
       }
       const base = current && { count: current.path.vertexCount, checksum: pathChecksum(current.path) };
-      return runGuardedWrite(ctx, {
+      const result = (await runGuardedWrite(ctx, {
         toolName: "ae_path_write",
         label: `ae_path_write(${describeWrite(args)})`,
         expect: args.expect,
@@ -968,12 +1018,14 @@ export const pathsTools: ToolDefinition<any>[] = [
             allow_feather_loss: args.allow_feather_loss,
             operation: args.operation,
             reorders: args.operation === "reverse" || (args.operation === "mirror" && args.mirror?.reverse_direction === true) ? true : undefined,
+            space: args.space,
             label: `Path ${args.operation}`,
           },
         },
-        check: (_before, after, w) => pathWriteMismatches(path, after, args, w),
+        check: (_before, after, w) => pathWriteMismatches(convertedPath(w) ?? path, after, args, w),
         present: (_before, after, w) => ({ ...w, path: asReadout(after)?.path, numKeys: asReadout(after)?.numKeys }),
-      });
+      })) as Record<string, unknown>;
+      return pathProof(ctx, args, result, path);
     },
   },
   {

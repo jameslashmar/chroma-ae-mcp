@@ -13,7 +13,10 @@
 import { z } from "zod";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { compareValues } from "../../receipts.js";
-import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ToolDefinition } from "../common.js";
+import { withPicture } from "../../picture-verdict.js";
+import { attachImages } from "../../proof-image.js";
+import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
+import { proveMasks, specToPath, type PathPoints } from "./comp-space.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
 const Vec2 = z.array(z.number()).length(2);
@@ -22,8 +25,8 @@ const MODES = ["add", "subtract", "intersect", "lighten", "darken", "difference"
 const MaskFields = {
   name: z.string().min(1).max(200).optional(),
   shape: z.enum(["rect", "ellipse", "path"]).optional().describe("A new path: a rectangle or ellipse in `box`, or a free path."),
-  box: z.array(z.number()).length(4).optional().describe("rect and ellipse: [left, top, width, height] in layer pixels."),
-  vertices: z.array(Vec2).min(2).max(1000).optional().describe("path: the points in layer pixels."),
+  box: z.array(z.number()).length(4).optional().describe("rect and ellipse: [left, top, width, height] in layer pixels (comp pixels with space \"comp\")."),
+  vertices: z.array(Vec2).min(2).max(1000).optional().describe("path: the points in layer pixels (comp pixels with space \"comp\")."),
   in_tangents: z.array(Vec2).optional(),
   out_tangents: z.array(Vec2).optional(),
   closed: z.boolean().optional(),
@@ -80,6 +83,13 @@ export const AeMaskSchema = z
       .max(50)
       .optional()
       .describe("Reorder masks (PropertyBase.moveTo), after removals and copies and before new masks are added. Masks stack in list order."),
+    space: z
+      .enum(["layer", "comp"])
+      .optional()
+      .describe(
+        "What the shape coordinates (box, vertices, tangents) are in. \"layer\" (default): the layer's own pixels, origin at the layer's top-left, as before. \"comp\": comp pixels, converted to layer pixels inside After Effects through the layer's transform (position, anchor, scale, rotation, parents, 3D). Use \"comp\" for coordinates read off a picture: ae_snapshot_frame shows the COMP at its `scale` (0.5 by default; the result's `scale`, `width` and `height` say so), so a pixel read off that picture is a comp pixel at that scale: divide by `scale` first (x 2 at the default), then pass space \"comp\". The half-size snapshot is never layer pixels."
+      ),
+    time: z.number().finite().optional().describe("Comp time in seconds the comp-pixel conversion and the proof image use. Default the comp's current time. The mask itself is one static shape (this tool does not key a mask path): it matches the input at this time only."),
     expect: ExpectSchema,
   })
   .refine((v) => (v.add?.length ?? 0) + (v.set?.length ?? 0) + (v.remove?.length ?? 0) + (v.duplicate?.length ?? 0) + (v.move_to?.length ?? 0) > 0, {
@@ -327,8 +337,17 @@ function checkMask(m: ReceiptMismatch[], label: string, spec: MaskSpec, got: Mas
   }
 }
 
+/** A mask spec with the shape the host actually wrote (space "comp": the converted one, in layer pixels). */
+function withConverted<T extends MaskSpec>(spec: T, converted: unknown): T {
+  const c = converted as { shape?: string; box?: number[]; vertices?: number[][]; in_tangents?: number[][]; out_tangents?: number[][]; closed?: boolean } | null | undefined;
+  if (!c || typeof c !== "object" || !c.shape) return spec;
+  const { box: _box, vertices: _vertices, in_tangents: _in, out_tangents: _out, closed: _closed, ...rest } = spec as Record<string, unknown>;
+  return { ...rest, shape: c.shape, ...(c.box ? { box: c.box } : {}), ...(c.vertices ? { vertices: c.vertices, in_tangents: c.in_tangents, out_tangents: c.out_tangents, closed: c.closed } : {}) } as T;
+}
+
 export function maskMismatches(args: z.infer<typeof AeMaskSchema>, beforeRaw: unknown, afterRaw: unknown, written: Record<string, unknown>): ReceiptMismatch[] {
   const m: ReceiptMismatch[] = [];
+  const converted = (written.converted ?? {}) as { add?: unknown[]; set?: unknown[] };
   const before = beforeRaw as MaskState | null;
   const after = afterRaw as MaskState | null;
   if (!before || !after) return m;
@@ -341,12 +360,12 @@ export function maskMismatches(args: z.infer<typeof AeMaskSchema>, beforeRaw: un
   const want = before.count - removed.length + duplicated.length + added.length;
   expectThat(m, after.count === want, "count", want, after.count, "Mask count is not what the edit should leave");
   added.forEach((a, i) => {
-    if (seen(a.index)) checkMask(m, `masks[${a.index}]`, args.add![i], after.masks.find((x) => x.index === a.index));
+    if (seen(a.index)) checkMask(m, `masks[${a.index}]`, withConverted(args.add![i], converted.add?.[i]), after.masks.find((x) => x.index === a.index));
   });
   // Changes ran before removals, copies and moves; the host says where each changed mask ended up (final_index), else find it by name.
   const changed = (written.changed as Array<{ index: number; name: string; final_index?: number }>) ?? [];
   changed.forEach((c, i) => {
-    const spec = args.set![i];
+    const spec = withConverted(args.set![i], converted.set?.[i]);
     if (c.final_index !== undefined && !seen(c.final_index)) return;
     const got = c.final_index !== undefined ? after.masks.find((x) => x.index === c.final_index) : after.masks.find((x) => x.name === (spec.name ?? c.name));
     checkMask(m, `masks[${spec.name ?? c.name}]`, spec, got);
@@ -505,6 +524,8 @@ export function animatorMismatches(args: z.infer<typeof AeTextAnimatorSchema>, b
 }
 
 const MASK_DESCRIPTION =
+  "Coordinates: box, vertices and tangents are LAYER pixels (the layer's own pixels, origin at its top-left) unless `space` is \"comp\". A picture from ae_snapshot_frame is a picture of the COMP at the result's `scale` (0.5 by default; `width` and `height` are the picture's size), not of the layer: a coordinate read off it is a comp pixel at that scale (divide by `scale`, x 2 at the default), and on a scaled, moved, rotated or parented layer it is not a layer pixel. For coordinates read off a picture use space \"comp\" (with `time`, default the comp's current time): the shapes are converted to layer pixels inside After Effects, in the write's own undo group, through the layer's transform (position, anchor, scale, rotation, parents; 3D layers with or without a camera), and each converted point is checked by converting it back (0.5 px). A rectangle or ellipse stays one when the layer is only moved and scaled, otherwise it is written as the same shape in a 4-vertex path (refused under perspective: give a path). Refused before anything is written (outcome not_applied): a layer with Collapse Transformations on, a 3D layer turned nearly edge-on, a layer where the round trip fails, and (ae_path_write) shape-layer paths. " +
+  "After the write the comp is rendered at that time, the masks are read back from the layer, mapped to comp pixels and drawn on it: the result has `picture` (verdict and checks), `proof_path`, an image, `max_dev_px` (input versus read-back, comp space only), `outline_comp` and `transform_animated`. A deviation over 1.5 px, an area under 4 px squared or an outline entirely outside the frame is picture_check_failed in space \"comp\" (the write is kept, its entry in Edit > Undo is \"Edit masks\" and the way back is the checkpoint: do not retry, tell the user); in space \"layer\" the same findings are a warn, as there is no comp-pixel input to compare with. The mask is one static shape: with an animated layer or parent transform `transform_animated` is true and it matches the input at `time` only. " +
   "Add, change, duplicate, reorder and remove a layer's masks in one undo group guarded by `expect`: a rectangle or ellipse in a box, or a free path with tangents; mode (add, subtract, intersect, lighten, darken, difference, none), inversion, feather, opacity and expansion, " +
   "and the mask attributes feather_falloff (linear, smooth), motion_blur (same_as_layer, on, off), colour, locked and roto_bezier (turning it on makes After Effects recompute the tangents: a warning says so; a member this After Effects lacks is skipped and listed in `unsupported`). " +
   "`duplicate` ({mask, count}) copies masks and `move_to` ({mask, index}) reorders them; selectors mean the masks as they are before the call, copies and moves happen after changes and removals, new masks are added last. " +
@@ -525,13 +546,56 @@ const ANIMATOR_DESCRIPTION =
   "A classic reveal: opacity 0 with a reveal of start from 0 to 100. A locked layer is refused. The read-back (a separate evalScript) checks the animator's properties, each selector's fields, the axes, the More Options and the reveal's keys. " +
   AGENT_SAFETY_GUIDANCE;
 
+/** The masks this call wrote a shape to, with the comp-space path that was asked for (space "comp"). */
+function proofTargets(args: z.infer<typeof AeMaskSchema>, result: Record<string, unknown>): Array<{ index: number; label: string; input?: PathPoints }> {
+  const out: Array<{ index: number; label: string; input?: PathPoints }> = [];
+  const comp = args.space === "comp";
+  const added = (result.added as Array<{ index: number; name: string }> | undefined) ?? [];
+  added.forEach((a, i) => {
+    const spec = args.add?.[i];
+    if (spec?.shape) out.push({ index: a.index, label: a.name, input: comp ? (specToPath(spec) ?? undefined) : undefined });
+  });
+  const changed = (result.changed as Array<{ index: number; name: string; final_index?: number }> | undefined) ?? [];
+  changed.forEach((c, i) => {
+    const spec = args.set?.[i];
+    if (spec?.shape) out.push({ index: c.final_index ?? c.index, label: c.name, input: comp ? (specToPath(spec) ?? undefined) : undefined });
+  });
+  return out;
+}
+
+/** After the write has released the queue: renders the comp, draws the masks that were read back, and puts the verdict on the result. */
+async function maskProof(ctx: ToolContext, args: z.infer<typeof AeMaskSchema>, result: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const targets = proofTargets(args, result);
+  if (targets.length === 0 || result.outcome === "no_op" || result.ok === false) return result;
+  const proof = await proveMasks({
+    ctx,
+    toolName: "ae_mask",
+    compId: args.comp_id,
+    layer: args.layer,
+    space: args.space ?? "layer",
+    time: typeof result.space_time === "number" ? result.space_time : args.time,
+    masks: targets,
+    written: { transform_animated: result.transform_animated === true, conversion: result.conversion as { h?: number[] } | undefined },
+  });
+  const extras: Record<string, unknown> = {
+    space: args.space ?? "layer",
+    proof_time: proof.time,
+    ...(proof.max_dev_px !== null ? { max_dev_px: proof.max_dev_px } : {}),
+    transform_animated: proof.transform_animated,
+    outline_comp: proof.outline_comp,
+    ...(proof.proof_path ? { proof_path: proof.proof_path } : {}),
+  };
+  const final = withPicture({ ...result, ...extras }, proof.picture, proof.reportToUser, { undoLabel: "Edit masks" });
+  return attachImages(final, proof.image ? [proof.image] : []);
+}
+
 export const masksTools: ToolDefinition<any>[] = [
   {
     name: "ae_mask",
     description: MASK_DESCRIPTION,
     schema: AeMaskSchema,
-    handler: (args: z.infer<typeof AeMaskSchema>, ctx) =>
-      runGuardedWrite(ctx, {
+    handler: async (args: z.infer<typeof AeMaskSchema>, ctx) => {
+      const result = (await runGuardedWrite(ctx, {
         toolName: "ae_mask",
         label: `ae_mask(+${args.add?.length ?? 0} ~${args.set?.length ?? 0} -${args.remove?.length ?? 0})`,
         expect: args.expect,
@@ -539,7 +603,7 @@ export const masksTools: ToolDefinition<any>[] = [
         read: () => ({ host: "maskList", args: { comp_id: args.comp_id, layer: args.layer } }),
         write: {
           host: "maskEdit",
-          args: { comp_id: args.comp_id, layer: args.layer, add: args.add, set: args.set, remove: args.remove, duplicate: args.duplicate, move_to: args.move_to, label: "Edit masks" },
+          args: { comp_id: args.comp_id, layer: args.layer, add: args.add, set: args.set, remove: args.remove, duplicate: args.duplicate, move_to: args.move_to, space: args.space, time: args.time, label: "Edit masks" },
         },
         check: (before, after, w) => maskMismatches(args, before, after, w),
         present: (_before, after, w) => ({
@@ -551,8 +615,15 @@ export const masksTools: ToolDefinition<any>[] = [
           unsupported: w.unsupported,
           warnings: w.warnings,
           masks: (after as MaskState | null)?.masks,
+          space: w.space,
+          space_time: w.space_time,
+          transform_animated: w.transform_animated,
+          converted: w.converted,
+          conversion: w.conversion,
         }),
-      }),
+      })) as Record<string, unknown>;
+      return maskProof(ctx, args, result);
+    },
   },
   {
     name: "ae_text_animator",

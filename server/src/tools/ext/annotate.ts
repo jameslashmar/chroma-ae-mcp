@@ -988,6 +988,8 @@ export const annotateTools: ToolDefinition<any>[] = [
             frameIndex: i,
             framesDir,
             toolName: TOOL,
+            // A frame for the user to look at: a screen draft they have in the comp shows in it.
+            showDraft: true,
           });
           got.push({ read, path: snap.path });
         }

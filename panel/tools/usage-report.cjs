@@ -120,6 +120,7 @@ function summarize(entries, opts) {
   let failed = 0;
   let resultFailed = 0;
   let busyTotal = 0;
+  const verdicts = { pass: 0, warn: 0, fail: 0, not_verified: 0 };
   let unreadable = o.skipped || 0;
 
   for (let i = 0; i < entries.length; i++) {
@@ -154,6 +155,7 @@ function summarize(entries, opts) {
       const rk = typeof e.result_kind === "string" && e.result_kind ? e.result_kind : "unspecified";
       bump(t.kinds, "result:" + rk);
     }
+    if (typeof e.verdict === "string" && Object.prototype.hasOwnProperty.call(verdicts, e.verdict)) verdicts[e.verdict]++;
     if (e.ok === false) {
       failed++;
       t.fails++;
@@ -227,6 +229,7 @@ function summarize(entries, opts) {
     total: total,
     failed: failed,
     resultFailed: resultFailed,
+    verdicts: verdicts,
     unreadable: unreadable,
     perDay: dayRows,
     topTools: toolRows.slice(0, 15),
@@ -283,6 +286,10 @@ function render(s) {
   out.push("Period: " + s.from + " to " + s.to + " (" + s.days + " days)");
   out.push("Calls: " + s.total + ", failed: " + s.failed + (s.total ? " (" + pct(s.failed / s.total) + ")" : ""));
   if (s.resultFailed) out.push("Failed includes " + s.resultFailed + " call(s) that returned ok: false without an MCP error.");
+  const v = s.verdicts || {};
+  if (v.pass || v.warn || v.fail || v.not_verified) {
+    out.push("Picture checks: " + (v.pass || 0) + " pass, " + (v.warn || 0) + " warn, " + (v.fail || 0) + " fail, " + (v.not_verified || 0) + " not verified.");
+  }
   if (s.unreadable) out.push("Unreadable lines skipped: " + s.unreadable);
   if (s.total === 0) {
     out.push("");

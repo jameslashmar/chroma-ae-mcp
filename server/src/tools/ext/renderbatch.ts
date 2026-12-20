@@ -70,6 +70,7 @@ import {
 import { preflightRefusal, runPreflightGate, type GateSummary } from "./preflight.js";
 import { blockCode, finishSequenceCheck, liveDirsFromJobs, prepareSequenceCheck, sequenceStepFrom, SequenceCheckSchema, type PreparedSequenceCheck, type SequenceCheckResult } from "./seqcheck.js";
 import { resourceWarningsForRender } from "../../system-resources.js";
+import { draftRenderCheck } from "./screendraft-render.js";
 
 const MAX_ITEMS = 500;
 const MAX_STRING = 20_000;
@@ -1788,6 +1789,10 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
         let ready: Ready;
         // Before the lease: the probe takes about a second and must not hold the queue.
         const resourceWarnings = await resourceWarningsForRender();
+        // A screen draft (ae_screen_draft) in a comp of the batch or nested in one: refused when a queue item's render settings include guide layers. A spec's render-settings template is applied by aerender, not read here (reading it would need a queue item, a write), so the note names it instead.
+        const draftCheck = await draftRenderCheck(ctx, "ae_render_batch", { ...(job.comps.length ? { comp_names: job.comps } : {}), ...(job.queue_items.length ? { queue: true, queue_indexes: job.queue_items.map((q: { rq_index: number }) => q.rq_index) } : {}) }, { templates: [...new Set(job.specs.map((sp: { render_settings_template?: string }) => sp.render_settings_template).filter((t: string | undefined): t is string => !!t))] });
+        if (draftCheck.refuse) return { ok: false, error: "screen_draft_in_render", message: draftCheck.refuse };
+        if (draftCheck.note) resourceWarnings.push(draftCheck.note);
         try {
           ready = await ctx.queue.run(`ae_render_batch(${job.comps.length} comps${job.queue_items.length > 0 ? `, ${job.queue_items.length} queue items` : ""})`, async (): Promise<Ready> => {
             ctx.quarantine.assertClear();

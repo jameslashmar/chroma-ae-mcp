@@ -2,10 +2,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
+import { takeImages } from "../src/proof-image.js";
 import type { ToolContext } from "../src/tools/common.js";
 import {
   alignGridFor,
@@ -13,7 +14,11 @@ import {
   AeCleanplatePickSchema,
   AeCleanplateSetupSchema,
   checkRegion,
+  cleanplateDeps,
   cleanplateTools,
+  needsFixFrom,
+  patchCheckRange,
+  pickPatchLayer,
   cloneShifts,
   drawSheet,
   findSpatialSources,
@@ -63,6 +68,31 @@ afterAll(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 const tmpDirs: string[] = [];
+
+// The patch check runs on the real AE, so the tools get a stand-in that records what it was asked and answers as set.
+const realPatchCheck = cleanplateDeps.runPatchCheck;
+const patchCalls: any[] = [];
+let patchAnswer: () => unknown = () => patchResult([["leakage", "ok"]]);
+function patchResult(rows: Array<[string, string]>, sheet?: string): Record<string, unknown> {
+  return {
+    ok: true,
+    verdict: rows.some((r) => r[1] === "fail") ? "fail" : "ok",
+    checks: rows.map(([check, verdict]) => ({ check, verdict, summary: `${check} ${verdict}` })),
+    sampled: { frames_sampled: 20, frames_measured: 20, range: [0, 0.9] },
+    ...(sheet ? { contact_sheet: { path: sheet } } : {}),
+  };
+}
+beforeEach(() => {
+  patchCalls.length = 0;
+  patchAnswer = () => patchResult([["leakage", "ok"]]);
+  (cleanplateDeps as any).runPatchCheck = async (args: any) => {
+    patchCalls.push(args);
+    return patchAnswer();
+  };
+});
+afterEach(() => {
+  (cleanplateDeps as any).runPatchCheck = realPatchCheck;
+});
 afterEach(() => {
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -532,6 +562,8 @@ interface AeOpts {
   projectPath?: string;
   /** The project AE says is open (checkGuard); default: whatever the call expects. */
   guardPath?: string;
+  /** What layerStack lists (the reload path looks the patch layer up in it). */
+  stack?: Array<Record<string, unknown>>;
 }
 
 const COPY_ID = 777;
@@ -574,7 +606,7 @@ function fakeAe(opts: AeOpts = {}) {
       }
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
       if (fn === "planarIsolateEnd") return ok({ removed: true, copy_id: COPY_ID });
-      if (fn === "layerStack") return ok({ comp_id: 1, name: "Main", numLayers: 3, layers: [{ index: 1, id: 300, enabled: true }, { index: 2, id: 100, enabled: true }, { index: 3, id: 50, enabled: true }] });
+      if (fn === "layerStack") return ok({ comp_id: 1, name: "Main", numLayers: 3, layers: opts.stack ?? [{ index: 1, id: 300, enabled: true }, { index: 2, id: 100, enabled: true }, { index: 3, id: 50, enabled: true }] });
       if (fn === "cleanplateBuild") {
         build = args;
         return ok({
@@ -995,6 +1027,13 @@ describe("ae_cleanplate_setup (build)", () => {
     expect(out.temp_comp).toEqual({ copy_removed: true });
     expect(out.needs_fix).toBe(true);
     expect(out.fixes_in_order[2]).toMatch(/Photoshop/);
+    // Nothing is painted yet, so nothing is measured: ok, needs_fix with the unpainted reason, a warn that says when the check runs.
+    expect(patchCalls).toHaveLength(0);
+    expect(out.needs_fix_reason).toBe("frozen_or_unpainted_frame");
+    expect(out.picture.verdict).toBe("warn");
+    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["still_not_painted"]);
+    expect(out.picture.checks[0].summary).toMatch(/runs when you reload/);
+    expect(out.report_to_user).toMatch(/not painted yet/);
     // A second still of the same frame gets a new name.
     const again: any = await tool("ae_cleanplate_setup").handler(args, fakeAe({ projectPath: proj }).ctx);
     expect(again.still_path).toBe(path.join(plates, "Plate still f4 2.png"));
@@ -1012,7 +1051,7 @@ describe("ae_cleanplate_setup (build)", () => {
   }, 60000);
 
   it("reload: guards, reloads without an undo step, re-renders the sheet", async () => {
-    const { ctx, calls, fns } = fakeAe();
+    const { ctx, calls, fns } = fakeAe({ stack: [{ index: 1, id: 777, name: "Plate PATCH f4", sourceId: 900, inPoint: 0, outPoint: 1 }] });
     const out: any = await tool("ae_cleanplate_setup").handler(AeCleanplateSetupSchema.parse({ comp_id: 1, action: "reload", footage_id: 55, expect: expectArg }), ctx);
     expect(out.ok).toBe(true);
     expect(out.reloaded).toBe(true);
@@ -1024,6 +1063,152 @@ describe("ae_cleanplate_setup (build)", () => {
     expect(out.receipt.matches).toBe(true);
     expect(fns()).not.toContain("cleanplateBuild");
   }, 30000);
+});
+
+describe("ae_cleanplate_setup: the picture check", () => {
+  const run = (extra: Record<string, unknown> = {}, opts: AeOpts = {}) => tool("ae_cleanplate_setup").handler(setupArgs(extra), fakeAe(opts).ctx) as Promise<any>;
+
+  it("needs_fix follows the measurement: a measured fail or not_verified sets it, clean_frame cannot clear it", async () => {
+    const pass: any = await run({ clean_frame: true });
+    expect(pass).toMatchObject({ ok: true, needs_fix: false });
+    expect(pass.needs_fix_reason).toBeUndefined();
+    expect(pass.picture.verdict).toBe("pass");
+
+    patchAnswer = () => patchResult([["leakage", "fail"]]);
+    const fail: any = await run({ clean_frame: true });
+    expect(fail).toMatchObject({ ok: false, code: "picture_check_failed", outcome: "applied", applied: true, needs_fix: true, needs_fix_reason: "picture_check" });
+    expect(fail.picture.verdict).toBe("fail");
+    expect(fail.undo.checkpoint).toBeDefined();
+
+    patchAnswer = () => ({ ok: true, verdict: "inconclusive", checks: [], sampled: {} });
+    const nv: any = await run({ clean_frame: true });
+    expect(nv).toMatchObject({ ok: false, code: "picture_check_failed", needs_fix: true, needs_fix_reason: "picture_check" });
+    expect(nv.picture.verdict).toBe("not_verified");
+
+    patchAnswer = () => patchResult([["leakage", "warn"]]);
+    const warn: any = await run({ clean_frame: true });
+    expect(warn).toMatchObject({ ok: true, needs_fix: false });
+    expect(warn.picture.verdict).toBe("warn");
+  }, 60000);
+
+  it("keeps the argument reason when the picture passes, and joins both when both apply", async () => {
+    const frozen: any = await run();
+    expect(frozen).toMatchObject({ ok: true, needs_fix: true, needs_fix_reason: "frozen_or_unpainted_frame" });
+    expect(frozen.needs_fix_message).toMatch(/still shows the object/);
+    expect(frozen.report_to_user).toMatch(/no leak, slip or pop was measured/i);
+    expect(frozen.report_to_user).not.toMatch(/object is removed|has been removed/i);
+    patchAnswer = () => patchResult([["slip", "fail"]]);
+    const both: any = await run();
+    expect(both).toMatchObject({ ok: false, needs_fix: true, needs_fix_reason: "frozen_or_unpainted_frame,picture_check" });
+  }, 60000);
+
+  it("splits the checks at setup: structural ones count, finishing ones go to pending_finish", async () => {
+    patchAnswer = () => patchResult([["leakage", "ok"], ["slip", "ok"], ["seam", "fail"], ["frozen_grain", "fail"], ["flicker", "warn"]]);
+    const out: any = await run({ clean_frame: true });
+    expect(out.ok).toBe(true);
+    expect(out.picture.verdict).toBe("pass");
+    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["leakage", "slip"]);
+    expect(out.picture.pending_finish.map((c: any) => c.check)).toEqual(["seam", "frozen_grain", "flicker"]);
+    expect(out.needs_fix).toBe(false);
+    patchAnswer = () => patchResult([["leakage", "fail"], ["seam", "ok"]]);
+    expect(((await run({ clean_frame: true })) as any).picture.verdict).toBe("fail");
+  }, 60000);
+
+  it("checks the patch layer's whole in/out with frames chosen for it, not the work area", async () => {
+    await run({ clean_frame: true });
+    expect(patchCalls).toHaveLength(1);
+    const a = patchCalls[0];
+    expect(a).toMatchObject({ comp_id: 1, patch_layers: [{ id: 901 }], max_seconds: 120 });
+    expect(a.start).toBeUndefined();
+    expect(a.times[0]).toBe(0);
+    expect(a.times.length).toBeGreaterThanOrEqual(10);
+    expect(a.max_samples).toBeGreaterThanOrEqual(a.times.length);
+    expect(patchCheckRange({ inPoint: 0.5, outPoint: 2, fps: 10, duration: 1.5 })).toEqual([0.5, 1.4]);
+  }, 60000);
+
+  it("picture_check off needs the user's words, then skips the check and echoes accepted", async () => {
+    const { ctx, fns } = fakeAe();
+    const refused: any = await tool("ae_cleanplate_setup").handler(setupArgs({ picture_check: "off" }), ctx);
+    expect(refused).toMatchObject({ ok: false, code: "needs_user_instruction", outcome: "not_applied" });
+    expect(fns()).toEqual([]);
+    const off: any = await run({ picture_check: "off", user_instruction: "skip the check, I will look myself", clean_frame: true });
+    expect(off.ok).toBe(true);
+    expect(off.picture.verdict).toBe("warn");
+    expect(off.picture.checks[0].check).toBe("picture_check");
+    expect(typeof off.report_to_user).toBe("string");
+    expect(off.accepted).toEqual({ checks: ["picture_check"], user_instruction: "skip the check, I will look myself" });
+    expect(patchCalls).toHaveLength(0);
+    expect(off.needs_fix).toBe(false);
+    const offFrozen: any = await run({ picture_check: "off", user_instruction: "skip it" });
+    expect(offFrozen.needs_fix).toBe(true);
+  }, 60000);
+
+  it("puts the verdict keys first and attaches the proof sheet as an image part", async () => {
+    const sheet = path.join(dataDir, "proof.png");
+    const png = new PNG({ width: 8, height: 8 });
+    png.data.fill(200);
+    fs.writeFileSync(sheet, PNG.sync.write(png));
+    patchAnswer = () => patchResult([["leakage", "fail"]], sheet);
+    const out: any = await run({ clean_frame: true });
+    expect(Object.keys(out).slice(0, 6)).toEqual(["ok", "code", "outcome", "applied", "picture", "report_to_user"]);
+    expect(out.picture.proof_path).toBe(sheet);
+    const parts = takeImages(out);
+    expect(parts).toHaveLength(1);
+    expect(parts[0].mimeType).toBe("image/png");
+    patchAnswer = () => patchResult([["leakage", "ok"]]);
+    expect(takeImages(await run({ clean_frame: true }))).toHaveLength(0);
+  }, 60000);
+
+  it("runs after the write and the after-frames, outside the queue", async () => {
+    let queueFree: boolean | null = null;
+    const ae = fakeAe();
+    (cleanplateDeps as any).runPatchCheck = async (args: any) => {
+      patchCalls.push(args);
+      queueFree = await ae.ctx.queue.run("probe", async () => true);
+      return patchAnswer();
+    };
+    await tool("ae_cleanplate_setup").handler(setupArgs({ clean_frame: true }), ae.ctx);
+    expect(queueFree).toBe(true);
+    expect(ae.fns().lastIndexOf("snapshotFrame")).toBeGreaterThan(ae.fns().indexOf("cleanplateInspect"));
+  }, 60000);
+
+  it("reload: finds the patch layer by its comp, checks it, and says when it cannot be found", async () => {
+    const stack = [{ index: 1, id: 777, name: "Plate PATCH f4", sourceId: 900, inPoint: 0.2, outPoint: 0.8 }, { index: 2, id: 100, name: "Plate", sourceId: 5, inPoint: 0, outPoint: 1 }];
+    const reload = (extra: Record<string, unknown>, opts: AeOpts) => tool("ae_cleanplate_setup").handler(AeCleanplateSetupSchema.parse({ comp_id: 1, action: "reload", expect: expectArg, ...extra }), fakeAe(opts).ctx) as Promise<any>;
+    const out = await reload({ patch_comp_id: 900 }, { stack });
+    expect(out.ok).toBe(true);
+    expect(out.action).toBe("reload");
+    expect(out.needs_fix).toBe(false);
+    expect(out.picture.verdict).toBe("pass");
+    expect(patchCalls[0]).toMatchObject({ comp_id: 1, patch_layers: [{ id: 777 }] });
+    expect(patchCalls[0].times[0]).toBe(0.2);
+    expect(Math.max(...patchCalls[0].times)).toBeLessThan(0.8);
+
+    patchAnswer = () => patchResult([["slip", "fail"]]);
+    const bad = await reload({ footage_id: 55 }, { stack });
+    expect(bad).toMatchObject({ ok: false, code: "picture_check_failed", needs_fix: true, needs_fix_reason: "picture_check", reloaded: true });
+    expect(bad.message).toMatch(/not an undo step/);
+
+    patchCalls.length = 0;
+    const lost = await reload({ footage_id: 55 }, {});
+    expect(lost).toMatchObject({ ok: false, code: "picture_check_failed" });
+    expect(lost.picture.verdict).toBe("not_verified");
+    expect(patchCalls).toHaveLength(0);
+
+    const off = await reload({ footage_id: 55, picture_check: "off" }, { stack });
+    expect(off).toMatchObject({ ok: false, code: "needs_user_instruction" });
+  }, 60000);
+
+  it("pickPatchLayer and needsFixFrom", () => {
+    const layers = [{ index: 1, id: 7, name: "A PATCH f2", sourceId: 9 }, { index: 2, id: 8, name: "Plate", sourceId: 5 }];
+    expect(pickPatchLayer(layers, { patch_comp_id: 9 })?.id).toBe(7);
+    expect(pickPatchLayer(layers, { patch_layer: { name: "Plate" } })?.id).toBe(8);
+    expect(pickPatchLayer(layers, {})?.id).toBe(7);
+    expect(pickPatchLayer([...layers, { index: 3, id: 10, name: "B PATCH f3", sourceId: 11 }], {})).toBeNull();
+    expect(needsFixFrom(null, { verdict: "pass", checks: [] })).toEqual({ needs_fix: false, reason: null });
+    expect(needsFixFrom(null, { verdict: "warn", checks: [] }).needs_fix).toBe(false);
+    expect(needsFixFrom(null, { verdict: "not_verified", checks: [] })).toEqual({ needs_fix: true, reason: "picture_check" });
+  });
 });
 
 describe("ae_cleanplate_pick", () => {

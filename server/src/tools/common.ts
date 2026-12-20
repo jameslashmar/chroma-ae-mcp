@@ -8,6 +8,7 @@ import { BridgeError, type HostTransport } from "../host.js";
 import type { PeersFn } from "../instances.js";
 import { defaultDataDir, QuarantineBlockedError, type QuarantineStore } from "../quarantine.js";
 import { boundOutput } from "../receipts.js";
+import type { ImagePart } from "../proof-image.js";
 import { QueueWaitError, type SingleWriterQueue } from "../queue.js";
 import type { SettingsStore } from "../settings.js";
 
@@ -120,15 +121,27 @@ export interface ToolDefinition<TSchema extends z.ZodTypeAny = z.ZodTypeAny> {
   schema: TSchema;
   /** The JSON schema to show when it is not simply `schema`'s (a tool family merges its members'). */
   inputJsonSchema?: Record<string, unknown>;
+  /**
+   * Whether THIS call writes to the project (a mutating evalScript, a temporary comp). Default: isWriteTool(name), which is
+   * per tool and so too coarse for a tool that takes an optional `expect` for some of its calls (call-writes.ts has the
+   * rule for each such tool). A read-only call never switches the screen draft off (draft-hide.ts).
+   */
+  writesFor?: (args: z.infer<TSchema>) => boolean;
   handler: (
     args: z.infer<TSchema>,
     ctx: ToolContext
   ) => Promise<Record<string, unknown> | unknown>;
 }
 
-/** Tool output is compact JSON (no indentation): it is read by a model, and the indentation was 25-52% of the characters. */
-export function formatToolResponse(data: unknown): {
-  content: Array<{ type: "text"; text: string }>;
+/**
+ * Tool output is compact JSON (no indentation): it is read by a model, and the indentation was 25-52% of the characters.
+ * `images` (proofImagePart) come after the JSON text as MCP image parts.
+ */
+export function formatToolResponse(
+  data: unknown,
+  images?: ImagePart[]
+): {
+  content: [{ type: "text"; text: string }, ...Array<{ type: "text"; text: string } | ImagePart>];
 } {
   const bounded = boundOutput(data);
   return {
@@ -137,6 +150,8 @@ export function formatToolResponse(data: unknown): {
         type: "text",
         text: JSON.stringify(bounded),
       },
+      // Proof images (see proof-image.ts) follow the text; the JSON stays first.
+      ...(images ?? []),
     ],
   };
 }

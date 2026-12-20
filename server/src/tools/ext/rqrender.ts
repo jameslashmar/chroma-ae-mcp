@@ -49,6 +49,7 @@ import { buildJsxCall } from "../../jsx.js";
 import { QueueWaitError, type QueueLease } from "../../queue.js";
 import { renderGate, renderGateMessage } from "../../render-gate.js";
 import { resourceWarningsForRender } from "../../system-resources.js";
+import { draftRenderCheck } from "./screendraft-render.js";
 import { AGENT_SAFETY_GUIDANCE, runtimeDirOf, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { verifyTargetGuard } from "../mutate.js";
 import { foreignJobNote, foreignJobState, otherFolders, readJsonCached } from "../../instances.js";
@@ -2036,6 +2037,10 @@ export const rqrenderTools: ToolDefinition<any>[] = [
       const opId = ctx.bridge.newOpId();
       // Before the lease: the probe takes about a second and must not hold the queue.
       const resourceWarnings = await resourceWarningsForRender();
+      // A screen draft (ae_screen_draft) in a comp that is rendered, or nested in one: refused when the item's render settings include guide layers.
+      const draftCheck = await draftRenderCheck(ctx, "ae_render_queue_render", { queue: true, ...(args.item_indexes ? { queue_indexes: args.item_indexes } : {}) });
+      if (draftCheck.refuse) return { ok: false, started: false, refused: [{ code: "screen_draft_in_render", message: draftCheck.refuse }], message: "Nothing was started. Remove the screen draft and call again." };
+      if (draftCheck.note) resourceWarnings.push(draftCheck.note);
       let lease: QueueLease;
       try {
         lease = await ctx.queue.acquire("ae_render_queue_render");

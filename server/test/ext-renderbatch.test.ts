@@ -446,7 +446,7 @@ interface Rig {
   gate: { p?: Promise<void> };
 }
 
-function rig(opts: { dirty?: boolean; comps?: CompRead[]; openProject?: string; read?: Partial<RenderbatchRead>; gateOpts?: ConstructorParameters<typeof AerenderJobRegistry>[1]; footage?: unknown; itemsFail?: boolean } = {}): Rig {
+function rig(opts: { dirty?: boolean; comps?: CompRead[]; openProject?: string; read?: Partial<RenderbatchRead>; gateOpts?: ConstructorParameters<typeof AerenderJobRegistry>[1]; footage?: unknown; itemsFail?: boolean; draftScan?: unknown } = {}): Rig {
   const dir = tmp();
   const project = path.join(dir, "job.aep");
   fs.writeFileSync(project, "aep-bytes");
@@ -467,6 +467,7 @@ function rig(opts: { dirty?: boolean; comps?: CompRead[]; openProject?: string; 
       if (fn === "checkGuard") return { ok: true, result: { ok: true, project_path: openPath, comp_id: 1, comp_is_valid: true }, durationMs: 1 };
       if (fn === "preflightItems" && opts.itemsFail) return { ok: false as const, error: { kind: "unreachable", message: "panel gone" } };
       if (fn === "preflightItems") return { ok: true, result: opts.footage ?? footagePage([]), durationMs: 1 };
+      if (fn === "screendraftScan" && opts.draftScan) return { ok: true, result: opts.draftScan, durationMs: 1 };
       if (fn === "renderbatchRead") {
         const want = (JSON.parse(script.slice(script.indexOf("(") + 1, script.lastIndexOf(")"))) as { comp_names: string[] }).comp_names;
         const result: RenderbatchRead = {
@@ -565,7 +566,7 @@ describe("ae_render_batch", () => {
     const r = rig();
     const out = await r.tool("ae_render_batch").handler(startArgs(r), r.ctx);
     // preflightItems: the pre-render sequence check lists the footage once (sequence_check defaults to warn).
-    expect(r.calls).toEqual(["status", "renderbatchRead", "preflightItems"]);
+    expect(r.calls).toEqual(["screendraftScan", "status", "renderbatchRead", "preflightItems"]);
     expect(out).toMatchObject({ ok: true, applied: true, state: "running", counts: { running: 1, pending: 1 } });
     expect(fs.readFileSync(out.frozen_project, "utf8")).toBe("aep-bytes");
     expect(out.frozen_project).not.toBe(r.project);
@@ -855,7 +856,7 @@ describe("the batch runner", () => {
     expect(s.free_space.status).toBe("ok");
     expect(fs.readFileSync(r.rb.getStore().jsonPath(id), "utf8")).toBe(before);
     expect(r.spawned).toHaveLength(1);
-    expect(r.calls.filter((c) => c !== "status" && c !== "renderbatchRead" && c !== "preflightItems")).toEqual([]);
+    expect(r.calls.filter((c) => c !== "status" && c !== "renderbatchRead" && c !== "preflightItems" && c !== "screendraftScan")).toEqual([]);
     expect(s.runner_active).toBe(false); // autoTick is off in tests, so nothing holds a timer
     expect(s.advice).toContain("ae_render_batch_resume");
     const list = await r.tool("ae_render_batch_status").handler({}, r.ctx);
@@ -1547,7 +1548,7 @@ describe("w5render: batch with queue items through a fake bridge", () => {
     const r = queueRig();
     const out = await r.tool("ae_render_batch").handler(args(r), r.ctx);
     // preflightItems: the pre-render sequence check lists the footage once (sequence_check defaults to warn).
-    expect(r.calls).toEqual(["status", "renderbatchRead", "preflightItems"]);
+    expect(r.calls).toEqual(["screendraftScan", "status", "renderbatchRead", "preflightItems"]);
     expect(out).toMatchObject({ ok: true, state: "running", counts: { running: 1 } });
     expect(out.items[0]).toMatchObject({ rq_index: 2, output_paths: r.files, spec: "rq2", comp: "Hero" });
     const a = r.spawned[0].args;
@@ -1899,6 +1900,32 @@ describe("ae_render_batch: missing frames in image sequences and the GPU", () =>
     const quiet = await r2.tool("ae_render_batch").handler(startArgs(r2), r2.ctx);
     expect(quiet.ok).toBe(true);
     expect("resource_warnings" in quiet).toBe(false);
+  });
+});
+
+describe("ae_render_batch with a screen draft", () => {
+  const draftScan = {
+    hits: [{ comp_id: 1, comp_name: "Main", root_comp_id: 1, layers: [{ id: 3, name: "Screen draft outline" }] }],
+    queue: [],
+    roots: 1,
+    comps_scanned: 1,
+  };
+
+  it("says a spec's render-settings template could not be read, naming it, instead of claiming guide layers are left out", async () => {
+    const r = rig({ draftScan });
+    const out = await r.tool("ae_render_batch").handler(startArgs(r, { specs: [{ name: "h264", render_settings_template: "Best Settings", output_module_template: "H.264", extension: "mp4" }] }), r.ctx);
+    expect(out.ok).toBe(true);
+    const note = (out.resource_warnings as string[]).join(" ");
+    expect(note).toMatch(/Guide Layers setting that will be used could not be read/);
+    expect(note).toMatch(/"Best Settings"/);
+    expect(note).not.toMatch(/leave guide layers out/);
+  });
+
+  it("refuses when a queue item of the batch renders the comp with guide layers", async () => {
+    const r = rig({ draftScan: { ...draftScan, queue: [{ index: 2, comp_id: 1, guide_layers: "Current Settings" }] } });
+    const out = await r.tool("ae_render_batch").handler(startArgs(r), r.ctx);
+    expect(out).toMatchObject({ ok: false, error: "screen_draft_in_render" });
+    expect(r.spawned).toHaveLength(0);
   });
 });
 

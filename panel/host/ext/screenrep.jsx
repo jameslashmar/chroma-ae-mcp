@@ -158,7 +158,7 @@
   }
 
   function layerBrief(l) {
-    return {
+    var brief = {
       index: l.index,
       id: l.id,
       name: l.name,
@@ -166,6 +166,11 @@
       enabled: l.enabled === true,
       three_d: isThreeD(l)
     };
+    try {
+      brief.in_point = l.inPoint;
+      brief.out_point = l.outPoint;
+    } catch (eIo) {}
+    return brief;
   }
 
   function requireSquarePixels(comp) {
@@ -966,6 +971,11 @@
             dup.setTrackMatte(layer, TrackMatteType.ALPHA);
             // Live in AE 26.2.1: setTrackMatte switches the matte layer off. The insert is the picture itself and must stay visible, so switch it back on (written without reading it first).
             if (insertWasOn) layer.enabled = true;
+            // The reflection exists only where the insert does: when the insert layer was cut to the track, so is this copy of the plate.
+            if (args.trim_to_keys === true) {
+              if (layer.inPoint > dup.inPoint) dup.inPoint = layer.inPoint;
+              if (layer.outPoint < dup.outPoint) dup.outPoint = layer.outPoint;
+            }
             // Always set it: the duplicate inherits the plate's opacity, which may not be 100, may be keyed, or may be driven by an expression.
             var op = child(dup.property("ADBE Transform Group"), "ADBE Opacity");
             if (op) {

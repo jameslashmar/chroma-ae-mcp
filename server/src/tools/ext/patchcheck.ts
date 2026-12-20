@@ -61,6 +61,7 @@ import { autoCheckpoint, verifyTargetGuard } from "../mutate.js";
 import { readAfterWrite } from "../read-back.js";
 import { defaultFramesDir } from "../render.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
+import { LABELS_PATCH_CHECK_CELLS } from "./proof-labels.js";
 import {
   blit,
   createCanvas,
@@ -99,10 +100,11 @@ import {
   type Pt,
   type RegionSpec,
 } from "./region-math.js";
+import { overallVerdict, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
 import { applyH, goodFeatures, invertH, jacobianAt, mulH, ransacModel, type Mat3, type PlanarTrack } from "./planar-math.js";
 import { createRenderBudget, PlanarError, resolveTrackSource, TrackSourceSchema } from "./planar.js";
 import { beginInflight, endInflight, noteAfterWrite, noteBeforeWrite } from "./session.js";
-import { makeWarpedTemplate, PointTracker, toGray, type GrayImage } from "./track.js";
+import { extractPatch, makeTemplate, makeWarpedTemplate, matchTemplateDetailed, PointTracker, toGray, type GrayImage, type Template } from "./track.js";
 import { expectThat } from "./write-runner.js";
 
 // ---------- schemas ----------
@@ -209,6 +211,12 @@ export const AePatchCheckSchema = z
     pop_factor: z.number().min(1.5).max(50).default(3).describe("A pop is a jump of patch-minus-ring brightness between neighbouring samples bigger than this many times the ring's own frame-to-frame jitter. Default 3."),
     frozen_ratio: z.number().min(0.05).max(1).default(0.5).describe("Temporal noise inside the patch over the ring's, below which the grain is frozen. Default 0.5."),
     slip_px: z.number().min(0.05).max(50).default(0.5).describe("Drift of the patch against the plate, in comp pixels, above which it swims. Default 0.5."),
+    slip_reference: z
+      .enum(["plate_ring", "track"])
+      .default("plate_ring")
+      .describe(
+        "What slip is measured against. plate_ring (default): the plate's own features in the ring around the patch, as for a patch that should look like the plate there (a removal, a clean plate). track: the region_track itself, where the pinned picture should be on each frame, for an insert that is a different picture in a surface (a screen) and may move against its surroundings (a phone in front of a background); needs region_track."
+      ),
     leak_threshold: z.number().min(0.002).max(0.5).default(0.03).describe("A pixel outside the region counts as changed by the patch when a colour channel differs by more than this (0..1). Default 0.03."),
     leak_min_pixels: z.number().int().min(1).max(100000).default(16).describe("Changed pixels outside the region below which no leakage is reported (feathered edges, antialiasing). Counted in comp pixels, whatever the comp's resolution factor. Default 16."),
     drift_max: z.number().min(0.001).max(1).default(0.02).describe("Slow drift of patch-minus-ring brightness over the range (0..1, encoded or linear per `luma_space`) above which it is reported. Default 0.02."),
@@ -498,6 +506,26 @@ async function resolveRegionTrack(ctx: ToolContext, opId: string, comp: { id: nu
   const rt = trackEntriesOf(track);
   if (rt.entries.length === 0) throw new PlanarError("bad_args", "No frame of that track is solved, so the region can't be placed.");
   return rt;
+}
+
+/**
+ * Why a sample time cannot be judged for a region given by the caller: every patch layer is outside its in and out points there, or the region's track
+ * (two or more frames) does not reach it (half a frame of slack). Null when it can. Such a time belongs to the coverage check, not to slip.
+ */
+export function timeOutside(t: number, layers: Array<{ name?: string; in_point: number; out_point: number }>, rt: ResolvedTrack | undefined, frameDuration: number): string | null {
+  if (layers.length > 0 && layers.every((l) => t < l.in_point - 1e-4 || t >= l.out_point - 1e-4)) {
+    const l0 = layers.reduce((a, b) => (b.in_point < a.in_point ? b : a), layers[0]);
+    const l1 = layers.reduce((a, b) => (b.out_point > a.out_point ? b : a), layers[0]);
+    return `the patch is not there at ${Math.round(t * 1000) / 1000}s (its layers run ${Math.round(l0.in_point * 1000) / 1000} to ${Math.round(l1.out_point * 1000) / 1000}s)`;
+  }
+  if (rt && rt.entries.length >= 2) {
+    const times = rt.entries.map((e) => e.time);
+    const a = Math.min(...times);
+    const b = Math.max(...times);
+    const slack = 0.5 * frameDuration + 1e-6;
+    if (t < a - slack || t > b + slack) return `the region track does not cover ${Math.round(t * 1000) / 1000}s (it runs ${Math.round(a * 1000) / 1000} to ${Math.round(b * 1000) / 1000}s)`;
+  }
+  return null;
 }
 
 /** The region at `t`: moved by the track, or null with the reason (behind the horizon, or the track lost the plate there). */
@@ -986,7 +1014,7 @@ export function analyseFrame(inp: {
 
 // ---------- slip ----------
 
-/** measureSlip with the region's track: features looked for where the track puts them, patterns warped, slip relative to the ring. */
+/** measureSlip with the region's track and the ring as the reference: features looked for where the track puts them, patterns warped, slip relative to the ring. */
 function slipAlongTrack(frames: SlipFrame[], patch: Follower[], ring: Follower[], result: SlipResult, scale: number, patchSize: number): SlipResult {
   const f0 = frames[0];
   let maxSlip = 0;
@@ -1028,6 +1056,109 @@ function slipAlongTrack(frames: SlipFrame[], patch: Follower[], ring: Follower[]
   return { ...result, status: "ok", max_slip_px: r3(maxSlip) };
 }
 
+/**
+ * How far from where the track puts it an insert's picture is looked for, in comp pixels per 1080 lines of
+ * comp height (never under SLIP_SEARCH_MIN_COMP_PX). A pinned insert sits where the track puts it, so a real
+ * slip is a few pixels: a frame's worth of lag on a slow move, a pin that is a corner out. Looking further
+ * would only let a match on a look-alike (the next check of a checkerboard, the next row of text) be read as
+ * a large slip. A slip beyond the radius is not given as a number: the match is then on the window's border or
+ * poor, and the frame says so (at least this much, or unmatched).
+ */
+export const SLIP_SEARCH_COMP_PX_PER_1080 = 5;
+export const SLIP_SEARCH_MIN_COMP_PX = 4;
+/** The search radius in comp pixels for a comp `height` pixels high. */
+export function slipSearchCompPx(height: number): number {
+  return Math.max(SLIP_SEARCH_MIN_COMP_PX, (SLIP_SEARCH_COMP_PX_PER_1080 * height) / 1080);
+}
+/** A match is a look-alike pick when another peak of the score surface within the window is within this of the best. */
+export const SLIP_AMBIGUITY_MARGIN = 0.1;
+/** Match score under which a feature is not found where the track puts it. */
+const SLIP_MIN_SCORE = 0.6;
+/** Share of the frames that may be unmatched or repeating before the slip check gives up (below it they are reported). */
+const SLIP_UNMEASURED_SHARE = 0.25;
+
+/** The first-frame pattern of a feature as it should look at a frame the track has moved: warped by the track's local affine. */
+function trackTemplate(f: Follower, refImg: GrayImage, fr: SlipFrame, patchSize: number): Template | null {
+  const J = fr.motion ? jacobianAt(fr.motion, [f.x0, f.y0]) : null;
+  const warped = J ? makeWarpedTemplate(refImg, f.x0, f.y0, patchSize, [J[0], J[1], 0, J[2], J[3], 0]) : null;
+  if (warped && warped.std >= 3) return warped;
+  return f.tpl0 ?? null;
+}
+
+/**
+ * Slip against the track (an insert): each feature of the patch is looked for in a small window centred on
+ * where the track puts it. A feature whose match surface has a second peak nearly as good as the best inside
+ * the window (a repeating texture) says nothing about position and is left out; a frame left with fewer than
+ * two features is not measurable. A feature whose best match is on the window's border, or poor, is further
+ * off than the window reaches (or is no longer the same picture): such a frame reads "at least" the radius, or
+ * is unmatched. The slip is the median offset of the features that gave a clean match.
+ */
+function slipAgainstTrack(frames: SlipFrame[], patch: Follower[], result: SlipResult, o: { scale: number; patchSize: number; radiusImg: number; skippedRepeating: number }): SlipResult {
+  const f0 = frames[0];
+  const radiusComp = o.radiusImg / o.scale;
+  let maxSlip = 0;
+  let measured = 0;
+  let unmatched = 0;
+  let repeating = 0;
+  for (let i = 1; i < frames.length; i++) {
+    const fr = frames[i];
+    const offsets: Array<[number, number]> = [];
+    let poor = 0;
+    let amb = 0;
+    let edge = 0;
+    for (const f of patch) {
+      const pred = applyH(fr.motion!, [f.x0, f.y0]);
+      if (!pred) continue;
+      const tpl = trackTemplate(f, f0.composite, fr, o.patchSize);
+      if (!tpl) continue;
+      const m = matchTemplateDetailed(fr.composite, tpl, pred[0], pred[1], o.radiusImg);
+      if (!m) continue;
+      if (m.score < SLIP_MIN_SCORE) {
+        poor++;
+        continue;
+      }
+      if (m.secondScore !== null && m.secondScore >= m.score - SLIP_AMBIGUITY_MARGIN) {
+        amb++;
+        continue;
+      }
+      if (m.atEdge) edge++;
+      offsets.push([m.x - pred[0], m.y - pred[1]]);
+    }
+    if (offsets.length >= 2) {
+      const slipRaw = Math.hypot(medianOf(offsets.map((r) => r[0])), medianOf(offsets.map((r) => r[1]))) / o.scale;
+      const atLeast = edge * 2 > offsets.length;
+      const slip = atLeast ? Math.max(slipRaw, radiusComp) : slipRaw;
+      result.series.push({ time: fr.time, slip_px: r3(slip), patch_live: offsets.length, ring_live: 0, ...(atLeast ? { at_least: true } : {}) });
+      if (slip > maxSlip) maxSlip = slip;
+      measured++;
+    } else if (poor > 0 && poor >= amb) {
+      result.series.push({ time: fr.time, slip_px: null, patch_live: offsets.length, ring_live: 0, unmeasured: "unmatched" });
+      unmatched++;
+    } else if (amb > 0) {
+      result.series.push({ time: fr.time, slip_px: null, patch_live: offsets.length, ring_live: 0, unmeasured: "repeating" });
+      repeating++;
+    } else {
+      result.series.push({ time: fr.time, slip_px: null, patch_live: offsets.length, ring_live: 0 });
+    }
+  }
+  const later = frames.length - 1;
+  const out: SlipResult = { ...result, search_radius_px: r2(radiusComp), unmatched_frames: unmatched, repeating_frames: repeating };
+  const radiusText = `${r2(radiusComp)}px`;
+  if (measured === 0) {
+    if (unmatched >= repeating && unmatched > 0) {
+      return { ...out, reason: `the pinned picture is not found where the track puts it on ${unmatched} of ${later} frames (searched within ${radiusText}): it is further off the track than that, or it is a picture that changes over time (a video) so the first frame's pattern no longer fits. Slip can't be given as a number; check the frames` };
+    }
+    if (repeating > 0) {
+      return { ...out, reason: `the texture inside the patch repeats (a second match nearly as good within ${radiusText} of the track's position), so a match says nothing about position and slip can't be measured; add something that occurs once (a mark, a logo, a title) or judge it by eye` };
+    }
+    return { ...out, reason: "the patch's features could not be matched in any later frame (they leave the rendered crop): sample closer frames" };
+  }
+  if (unmatched + repeating > later * SLIP_UNMEASURED_SHARE) {
+    return { ...out, status: "ok", max_slip_px: r3(maxSlip), too_few_measured: true, reason: `${unmatched + repeating} of ${later} frames could not be measured (${unmatched} not found where the track puts them within ${radiusText}, ${repeating} on a repeating texture)` };
+  }
+  return { ...out, status: "ok", max_slip_px: r3(maxSlip) };
+}
+
 export interface SlipFrame {
   time: number;
   /** Gray crops (0..255) of the composite and of the plate, at the same crop in every frame. */
@@ -1047,14 +1178,25 @@ export interface SlipResult {
   patch_features: number;
   ring_features: number;
   start_time: number | null;
+  /** What the slip was measured against: the plate's ring around the patch, or the region's track. */
+  reference?: "ring" | "track";
   /** How the ring's motion was modelled when the patch's features were compared with it: frames per model. A similarity (shift, turn, zoom) copes with a zooming or turning shot; a plain shift is the fallback with few ring features. */
   ring_model?: { similarity: number; translate: number };
   /** Slip in comp pixels per frame after the first, null where too few features were still followed. */
-  series: Array<{ time: number; slip_px: number | null; patch_live: number; ring_live: number }>;
+  series: Array<{ time: number; slip_px: number | null; patch_live: number; ring_live: number; at_least?: boolean; unmeasured?: "unmatched" | "repeating" }>;
   max_slip_px: number | null;
+  /** Against the track: how far from the track's position a match was looked for, in comp pixels. */
+  search_radius_px?: number;
+  /** Against the track: later frames where the picture was not found where the track puts it (poor match), and where only a repeating texture was there. */
+  unmatched_frames?: number;
+  repeating_frames?: number;
+  /** Set when too many frames could not be measured for the slip that was measured to stand for the range. */
+  too_few_measured?: boolean;
 }
 
 interface Follower {
+  /** First-frame pattern at the feature, for matching along the track. */
+  tpl0?: Template;
   x0: number;
   y0: number;
   tracker: PointTracker;
@@ -1083,9 +1225,10 @@ interface Follower {
 export function measureSlip(
   frames: SlipFrame[],
   poly0: Pt[],
-  o: { patchSize: number; searchPx: number; features: number; scale: number; gapPx: number; ringPx: number }
+  o: { patchSize: number; searchPx: number; features: number; scale: number; gapPx: number; ringPx: number; reference?: "ring" | "track"; searchCompPx?: number }
 ): SlipResult {
-  const base: SlipResult = { status: "not_measurable", patch_features: 0, ring_features: 0, start_time: frames.length > 0 ? frames[0].time : null, series: [], max_slip_px: null };
+  const reference = o.reference ?? "ring";
+  const base: SlipResult = { status: "not_measurable", reference, patch_features: 0, ring_features: 0, start_time: frames.length > 0 ? frames[0].time : null, series: [], max_slip_px: null };
   if (frames.length < 2) return { ...base, reason: "fewer than two frames were rendered" };
   const f0 = frames[0];
   const { width: w, height: h } = f0.composite;
@@ -1099,11 +1242,25 @@ export function measureSlip(
     if (sd[i] >= ringEdge && sd[i] <= ringEdge + Math.max(o.patchSize * 2, o.ringPx)) outer[i] = 1;
   }
   const topts = { patchSize: o.patchSize, searchRadius: Math.max(2, Math.round(o.searchPx)), minConfidence: 0.6, adaptBelow: 0.8 };
-  const follow = (gray: GrayImage, mask: Float32Array): Follower[] => {
+  // Against the track the window is small (see slipSearchCompPx), and a feature that repeats inside it is no use.
+  const radiusImg = Math.max(2, Math.round(o.searchCompPx !== undefined ? Math.min(o.searchPx, o.searchCompPx * o.scale) : o.searchPx));
+  let skippedRepeating = 0;
+  const follow = (gray: GrayImage, mask: Float32Array, unique: boolean): Follower[] => {
     const out: Follower[] = [];
-    for (const f of goodFeatures(gray, mask, { count: o.features * 3, minDistancePx: o.patchSize, patchSize: o.patchSize })) {
+    for (const f of goodFeatures(gray, mask, { count: o.features * (unique ? 30 : 3), minDistancePx: o.patchSize, patchSize: o.patchSize })) {
       try {
-        out.push({ x0: f.x, y0: f.y, tracker: new PointTracker(gray, f.x, f.y, topts), dx: 0, dy: 0, lost: false });
+        const tracker = new PointTracker(gray, f.x, f.y, topts);
+        const patchImg = extractPatch(gray, f.x, f.y, o.patchSize);
+        const tpl0 = patchImg ? makeTemplate(patchImg) : undefined;
+        if (unique && tpl0) {
+          // Its own surface within the window: a second peak nearly as good as the feature itself means the texture repeats here.
+          const self = matchTemplateDetailed(gray, tpl0, f.x, f.y, radiusImg);
+          if (self && self.secondScore !== null && self.secondScore >= self.score - SLIP_AMBIGUITY_MARGIN) {
+            skippedRepeating++;
+            continue;
+          }
+        }
+        out.push({ x0: f.x, y0: f.y, tracker, tpl0, dx: 0, dy: 0, lost: false });
       } catch {
         // A flat pattern: nothing to follow at this point.
       }
@@ -1111,11 +1268,19 @@ export function measureSlip(
     }
     return out;
   };
-  const patch = follow(f0.composite, inner);
-  const ring = follow(f0.plate, outer);
+  const patch = follow(f0.composite, inner, reference === "track");
+  const ring = reference === "track" ? [] : follow(f0.plate, outer, false);
   const result: SlipResult = { ...base, patch_features: patch.length, ring_features: ring.length };
-  if (patch.length < 3) {
+  // Against the track two features are enough (a frame is measured from two); the ring's fit needs three.
+  if (patch.length < (reference === "track" ? 2 : 3)) {
+    if (reference === "track" && skippedRepeating > 0) {
+      return { ...result, search_radius_px: r2(radiusImg / o.scale), reason: `the texture inside the patch repeats (${skippedRepeating} candidate features each had a second match nearly as good within ${r2(radiusImg / o.scale)}px of where they sit), and nothing in it occurs once, so slip can't be measured; add something that occurs once (a mark, a logo, a title) or judge it by eye. It is not 0` };
+    }
     return { ...result, reason: "the patch has no texture to follow (a flat or nearly flat fill, or a region too small for a pattern), so slip can't be measured; it is not 0" };
+  }
+  if (reference === "track") {
+    if (!frames.every((f) => f.motion)) return { ...result, reason: "slip against the track needs the region's track at every measured frame (region_track), and it has none there" };
+    return slipAgainstTrack(frames, patch, result, { scale: o.scale, patchSize: o.patchSize, radiusImg, skippedRepeating });
   }
   if (ring.length < 3) return { ...result, reason: "the ring around the patch has no texture to follow, so slip can't be measured" };
   if (frames.every((f) => f.motion)) return slipAlongTrack(frames, patch, ring, result, o.scale, o.patchSize);
@@ -1191,6 +1356,27 @@ export function measureSlip(
 }
 
 // ---------- judging ----------
+
+/** The sentence for the slip check; it says what the slip was measured against. */
+export function slipSummary(ok: boolean, reference: "ring" | "track", maxPx: number, worstTime: number, limitPx: number): string {
+  if (reference === "track") {
+    return ok
+      ? `The patch stays on the track (largest slip ${maxPx}px, limit ${limitPx}px, measured against the track: where the pinned picture should be on each frame).`
+      : `The patch drifts off the track by up to ${maxPx}px at ${worstTime}s (limit ${limitPx}px, measured against the track: where the pinned picture should be on each frame).`;
+  }
+  return ok
+    ? `The patch stays on the plate (largest slip ${maxPx}px, limit ${limitPx}px, measured against the plate around the patch).`
+    : `The patch swims against the plate by up to ${maxPx}px at ${worstTime}s (limit ${limitPx}px, measured against the plate around the patch).`;
+}
+
+/** What to add to the slip sentence: a slip beyond the search window, and frames where the insert's picture was not found. */
+function slipExtra(slip: SlipResult): string {
+  const parts: string[] = [];
+  const far = slip.series.filter((r) => r.at_least).length;
+  if (far > 0) parts.push(`${far} frame${far === 1 ? "" : "s"} read the largest slip the search reaches (${slip.search_radius_px}px) or more: the picture is further off the track than that`);
+  if ((slip.unmatched_frames ?? 0) > 0) parts.push(`${slip.unmatched_frames} frame${slip.unmatched_frames === 1 ? "" : "s"} did not match the first frame's pattern where the track puts it (within ${slip.search_radius_px}px), so slip there is unmeasured: further off the track, or a picture that changes`);
+  return parts.length > 0 ? ` ${parts.join("; ")}.` : "";
+}
 
 export type Verdict = "ok" | "warn" | "fail" | "not_measurable";
 
@@ -1463,16 +1649,34 @@ export function judgePatch(frames: FrameMetrics[], slip: SlipResult | null, o: {
       let verdict: Verdict = "ok";
       if (slip.max_slip_px > t.slip_px * 2) verdict = "fail";
       else if (slip.max_slip_px > t.slip_px) verdict = "warn";
-      for (const r of slip.series) if (r.slip_px !== null) note(r.time, r.slip_px / t.slip_px, `slip ${r.slip_px}px`);
+      const unmatched = slip.unmatched_frames ?? 0;
+      // Frames where the picture was not found where the track puts it are never a pass: below the share that gives the check up they warn.
+      if (verdict === "ok" && slip.too_few_measured) {
+        checks.push(none("slip", `${slip.reason ?? "Too many frames could not be measured"}, so slip is not verified for the range (the ${slip.series.filter((r) => r.slip_px !== null).length} measured frames read up to ${slip.max_slip_px}px)`));
+      } else {
+      if (verdict === "ok" && unmatched > 0) verdict = "warn";
+      for (const r of slip.series) if (r.slip_px !== null) note(r.time, r.slip_px / t.slip_px, `slip ${r.slip_px}px${r.at_least ? " or more" : ""}`);
       const worst = slip.series.filter((r) => r.slip_px !== null).reduce((a, b) => ((b.slip_px as number) > (a.slip_px as number) ? b : a));
       checks.push({
         check: "slip",
         verdict,
-        summary: verdict === "ok" ? `The patch stays on the plate (largest slip ${slip.max_slip_px}px, limit ${t.slip_px}px).` : `The patch swims against the plate by up to ${slip.max_slip_px}px at ${worst.time}s (limit ${t.slip_px}px).`,
-        numbers: { max_slip_px: slip.max_slip_px, limit_px: t.slip_px, patch_features: slip.patch_features, ring_features: slip.ring_features, from_time: slip.start_time },
+        summary: slipSummary(verdict === "ok", slip.reference ?? "ring", slip.max_slip_px, worst.time, t.slip_px) + slipExtra(slip),
+        numbers: {
+          max_slip_px: slip.max_slip_px,
+          limit_px: t.slip_px,
+          patch_features: slip.patch_features,
+          ring_features: slip.ring_features,
+          from_time: slip.start_time,
+          reference: slip.reference ?? "ring",
+          // Every measured sample, [time, slip px], so a run says where the slip came from.
+          samples: slip.series.filter((r) => r.slip_px !== null).map((r) => [r.time, r.slip_px as number]),
+          ...(slip.search_radius_px !== undefined ? { search_radius_px: slip.search_radius_px, unmatched_frames: unmatched, repeating_frames: slip.repeating_frames ?? 0 } : {}),
+          ...(slip.series.some((r) => r.at_least) ? { at_least_times: slip.series.filter((r) => r.at_least).map((r) => r.time) } : {}),
+        },
         worst_times: [worst.time],
         fixes: verdict === "ok" ? [] : [{ tool: "ae_track_multi", why: "Track the patch with more points (or a planar track) so it holds to the plate." }],
       });
+      }
     }
   }
 
@@ -1639,7 +1843,7 @@ export function buildContactSheet(frames: SheetFrame[], comp: { width: number; h
       }
       const row = createCanvas(cols * cellW + (cols - 1) * gap, cellH, CELL_BG);
       const cells = [fitCell(ca.img, cellW, cellH), fitCell(cb.img, cellW, cellH), fitCell(differenceImage(ca.img, cb.img, 4), cellW, cellH), fitCell(exposurePush(seamCrop.a, 2), cellW, cellH)];
-      const names = ["A COMPOSITE", "B PLATE", "DIFF X4", "SEAM +2 STOPS"];
+      const names = LABELS_PATCH_CHECK_CELLS;
       cells.forEach((c, i) => {
         drawLabel(c, names[i], 3, 3, 1, INK, LABEL_BG, 2);
         blit(row, c, i * (cellW + gap), 0);
@@ -2013,7 +2217,7 @@ function probeIndexes(n: number, probes: number): Set<number> {
   return out;
 }
 
-async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext) {
+async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext, extras?: PatchCheckExtras) {
   const toolName = "ae_patch_check";
   const label = `ae_patch_check(${args.comp_id})`;
   const framesDir = defaultFramesDir();
@@ -2063,9 +2267,13 @@ async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp: { id: c.id, name: c.name, width: c.width, height: c.height } } };
         throw err;
       }
+      const stepS = c.frame_duration > 0 ? c.frame_duration : 1 / (c.frame_rate || 24);
       plan.times.forEach((time, ti) => {
         if (args.region) {
-          const pl = placedAt(args.region as RegionSpec, track, time);
+          // A time where the patch is not there (outside its layers' in and out points) or where the region track has no frames is not measured:
+          // the track would be held at its last frame and the patch is not on the plate, so any slip read there says nothing about the patch. It is listed as uncovered.
+          const away = timeOutside(time, info.layers, track, stepS);
+          const pl = away ? { polygon: null, reason: away } : placedAt(args.region as RegionSpec, track, time);
           polys.push(pl.polygon);
           reasons.push(pl.reason);
           feathers.push(0);
@@ -2178,6 +2386,8 @@ async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext) {
               notes.push(`The probe frame next to ${time}s could not be rendered: ${errMessage(err)}`);
             }
           }
+          // The occlusion check of a screen insert reuses this pair of renders: the comp as it is and the copy with the insert off.
+          extras?.onPair?.({ time: pair.time, composite: orig, plate, comp });
           const metrics = analyseFrame({ time: pair.time, composite: orig, plate, neighbour, polyComp: poly, comp, opts: fopts, featherPx: feathers[ti] });
           await yieldLoop();
           frames.push(metrics);
@@ -2221,7 +2431,7 @@ async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext) {
         }
         try {
           await yieldLoop();
-          slip = measureSlip(slipFrames, slipPoly0, { patchSize: PATCH_SIZE, searchPx: 16, features: 8, scale: imgScale, gapPx: (args.ring_gap_px + halfFeather) * imgScale, ringPx: args.ring_px * imgScale });
+          slip = measureSlip(slipFrames, slipPoly0, { patchSize: PATCH_SIZE, searchPx: 16, searchCompPx: slipSearchCompPx(comp.height), features: 8, scale: imgScale, gapPx: (args.ring_gap_px + halfFeather) * imgScale, ringPx: args.ring_px * imgScale, reference: args.slip_reference === "track" ? "track" : "ring" });
           await yieldLoop();
         } catch (err) {
           slip = { status: "not_measurable", reason: `slip failed: ${errMessage(err)}`, patch_features: 0, ring_features: 0, start_time: null, series: [], max_slip_px: null };
@@ -2338,6 +2548,7 @@ async function finishPatchCheck(args: AePatchCheckArgs, run: DoneRun<PatchBody>,
     "Slip follows textured features inside the patch (on the composite) and in the ring (on the plate) from the first sampled frame; it needs texture in both and frames not too far apart. A flat fill is reported as not measurable, never as 0.",
     "Pops and flicker between samples that are not neighbouring frames can't be told from drift: pops are only called between samples at most 3 frames apart, longer jumps are listed as steps, and when no two samples are that close pops are reported not_measurable (never ok). Sample closer frames (every_n 1, or consecutive times) around a suspect stretch. Flicker, pops and drift are judged on luma and on each of R, G and B (patch minus ring), the worst one counts.",
     "Slip is the patch's features against where a similarity fitted to the ring's features puts them (a plain shift with fewer than 4 ring features), so a zoom or turn of the shot is not counted as swimming; a patch that moves differently from the plate on purpose (parallax, a different depth) will read as slip.",
+    "Slip against the track (slip_reference \"track\", used for a screen insert) looks for each feature of the patch in a small window centred on where the track puts it, so a look-alike one period away is never read as a slip; a texture that repeats inside that window with nothing in it that occurs once is not measurable, and a picture not found there reads as at least the window's size or as unmatched.",
     "The thresholds are first guesses (see `thresholds`) and are options: tune them after looking at a few shots you know.",
     "Not measured: real-time looped playback. Loop-play the region once for a final look.",
     ...body.notes,
@@ -2836,16 +3047,170 @@ async function regionStatsHandler(args: AeRegionStatsArgs, ctx: ToolContext) {
 
 // ---------- tools ----------
 
+// ---------- patch check as a function, and its verdict for the picture ----------
+
+/** For callers that use the renders the patch check makes anyway (ae_screen_replace's occlusion check): called for every rendered pair. Not part of the tool's arguments. */
+export interface PatchCheckExtras {
+  onPair?: (p: { time: number; composite: RgbaImage; plate: RgbaImage; comp: { width: number; height: number } }) => void;
+}
+
+/** What runPatchCheck takes: the arguments of ae_patch_check before defaults are applied. */
+export type AePatchCheckInput = z.input<typeof AePatchCheckSchema>;
+
+/**
+ * ae_patch_check as a function, for tools that check their own picture after a write (screen
+ * replacement, clean plates). `args` are the tool's arguments, validated and given their defaults here;
+ * `start` / `end` / `times` take explicit comp times, so a caller can check a layer's in and out or
+ * chosen frames instead of the work area (pictureSampleTimes builds such a list). It takes the write
+ * queue like the tool does (a temporary comp, a checkpoint), so call it after the caller's own write
+ * has finished and released the queue, never from inside it. Returns exactly what ae_patch_check
+ * returns: give it to pictureVerdict().
+ */
+export async function runPatchCheck(args: AePatchCheckInput, ctx: ToolContext, extras?: PatchCheckExtras) {
+  return patchCheckHandler(AePatchCheckSchema.parse(args), ctx, extras);
+}
+
+/**
+ * Comp times to check a range: `spread` frames evenly from start to end (both ends included), plus
+ * each time in `neighbourAt` with the frame next to it (the one before when it is the last frame), so
+ * a pop between two neighbours can be seen. Snapped to the frame grid, ascending, no duplicates.
+ * Pass the result as `times` (and raise max_samples to at least its length).
+ */
+export function pictureSampleTimes(o: { start: number; end: number; fps: number; spread?: number; neighbourAt?: number[] }): number[] {
+  const fps = o.fps > 0 ? o.fps : 24;
+  const f0 = Math.max(0, Math.round(o.start * fps));
+  const f1 = Math.max(f0, Math.round(o.end * fps));
+  const frames = new Set<number>();
+  const n = Math.max(1, Math.floor(o.spread ?? 16));
+  if (n === 1) frames.add(f0);
+  else for (let i = 0; i < n; i++) frames.add(Math.round(f0 + ((f1 - f0) * i) / (n - 1)));
+  for (const t of o.neighbourAt ?? []) {
+    const f = Math.min(f1, Math.max(f0, Math.round(t * fps)));
+    frames.add(f);
+    frames.add(f < f1 ? f + 1 : Math.max(f0, f - 1));
+  }
+  return [...frames].sort((a, b) => a - b).map((f) => r4(f / fps));
+}
+
+/** The checks that judge where the patch is and whether it holds (a leak, a swim, a jump, a gap in the range): they can be judged at setup. */
+const STRUCTURAL_CHECKS = new Set(["leakage", "effect", "slip", "pops", "coverage"]);
+
+const toPicture = (v: Verdict): PictureVerdictName => (v === "ok" ? "pass" : v === "not_measurable" ? "not_verified" : v);
+
+/**
+ * Maps what ae_patch_check returned (through runPatchCheck or the tool) to the one picture block.
+ * Per check: ok is pass, warn is warn, fail is fail, not_measurable is not_verified (marked
+ * `not_measurable`, listed but not counted on its own). The whole: any fail is fail; else
+ * not_verified when the check was inconclusive, did not run, hit its render budget, or measured fewer
+ * than half of the sampled frames; else warn if any check warns; else pass. A `coverage` check is added
+ * when sampled frames could not be measured: frames where no patch layer shows or the region is lost
+ * (a gap in the range: warn up to a quarter of the frames, then fail), frames the budget skipped, and
+ * frames that could not be rendered. `proof_path` is the contact sheet.
+ */
+export function pictureVerdict(result: unknown): PictureBlock {
+  const r = result && typeof result === "object" && !Array.isArray(result) ? (result as Record<string, any>) : {};
+  const rawChecks: any[] = Array.isArray(r.checks) ? r.checks : [];
+  if (r.ok === false || rawChecks.length === 0) {
+    const why = typeof r.message === "string" && r.message ? r.message : typeof r.error === "string" && r.error ? r.error : "the patch check returned no checks";
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: String(why).slice(0, 300) }] };
+  }
+  const checks: PictureCheck[] = rawChecks.map((c) => {
+    const v = toPicture(c.verdict as Verdict);
+    return {
+      check: String(c.check),
+      verdict: v,
+      summary: String(c.summary ?? ""),
+      ...(Array.isArray(c.worst_times) && c.worst_times.length > 0 ? { worst_times: c.worst_times.slice(0, 5) } : {}),
+      ...(v === "not_verified" ? { not_measurable: true as const } : {}),
+      ...(c.check === "slip" && typeof c.numbers?.reference === "string" ? { reference: String(c.numbers.reference) } : {}),
+      ...(c.check === "slip" && Array.isArray(c.numbers?.samples) ? { samples: (c.numbers.samples as unknown[]).slice(0, 60) as Array<[number, number]> } : {}),
+    };
+  });
+  const sampled = r.sampled ?? {};
+  const frames: any[] = Array.isArray(r.unmeasured_frames) ? r.unmeasured_frames : [];
+  const nSampled = typeof sampled.frames_sampled === "number" ? sampled.frames_sampled : 0;
+  const nMeasured = typeof sampled.frames_measured === "number" ? sampled.frames_measured : Math.max(0, nSampled - frames.length);
+  const reasonOf = (f: any) => String(f?.reason ?? "");
+  const skipped = frames.filter((f) => reasonOf(f) === BUDGET_SKIP);
+  const failedRender = frames.filter((f) => /^(not rendered|this time could not be measured)/.test(reasonOf(f)));
+  const uncovered = frames.filter((f) => reasonOf(f) !== BUDGET_SKIP && !/^(not rendered|this time could not be measured)/.test(reasonOf(f)));
+  const share = (n: number) => (nSampled > 0 ? n / nSampled : 0);
+  const budgetCut = r.render_budget?.cut === true || skipped.length > 0;
+  const mostlyUnmeasured = nSampled > 0 && nMeasured / nSampled < 0.5;
+  if (frames.length > 0 || budgetCut) {
+    let verdict: PictureVerdictName = "pass";
+    const parts: string[] = [];
+    if (uncovered.length > 0) {
+      verdict = share(uncovered.length) > 0.25 ? "fail" : "warn";
+      parts.push(`${uncovered.length} of ${nSampled} sampled frames have no patch to measure (${reasonOf(uncovered[0]).slice(0, 120)}).`);
+    }
+    if (failedRender.length > 0) {
+      if (verdict === "pass") verdict = share(failedRender.length) > 0.25 ? "not_verified" : "warn";
+      parts.push(`${failedRender.length} sampled frames could not be rendered or measured.`);
+    }
+    if (budgetCut) {
+      verdict = verdict === "fail" ? "fail" : "not_verified";
+      parts.push(`The render budget ran out: ${skipped.length} sampled frames were not rendered.`);
+    }
+    const times = [...uncovered, ...failedRender, ...skipped].map((f) => f.time).filter((t): t is number => typeof t === "number").slice(0, 5);
+    checks.push({ check: "coverage", verdict, summary: parts.join(" "), ...(times.length > 0 ? { worst_times: times } : {}) });
+  }
+  let verdict = overallVerdict(checks);
+  if (verdict !== "fail" && (r.verdict === "inconclusive" || r.ae_blocked || mostlyUnmeasured)) verdict = "not_verified";
+  const block: PictureBlock = { verdict, checks };
+  if (Array.isArray(sampled.range) && sampled.range.length === 2) block.range = [sampled.range[0], sampled.range[1]];
+  if (nSampled > 0) block.frames_checked = nMeasured;
+  const proof = r.contact_sheet?.path;
+  if (typeof proof === "string" && proof) block.proof_path = proof;
+  return block;
+}
+
+/**
+ * For a clean plate that is only being set up: grain, colour and finish are not done yet, so only the
+ * structural checks (leakage, effect, slip, pops, coverage of the range) may fail it. The finishing
+ * checks (seam, frozen_grain, flicker, drift, sharpness) move to `pending_finish` and are not counted
+ * in the verdict. `proof_path`, `range` and `frames_checked` are kept.
+ */
+export function structuralOnly(picture: PictureBlock): PictureBlock {
+  const structural = picture.checks.filter((c) => STRUCTURAL_CHECKS.has(c.check) || c.check === "patch_check");
+  const pending = picture.checks.filter((c) => !(STRUCTURAL_CHECKS.has(c.check) || c.check === "patch_check"));
+  const out: PictureBlock = { ...picture, checks: structural, verdict: overallVerdict(structural) };
+  if (picture.verdict === "not_verified" && out.verdict !== "fail" && out.verdict !== "not_verified") out.verdict = "not_verified";
+  if (pending.length > 0) out.pending_finish = pending;
+  return out;
+}
+
+/** The checks that mean something for a screen insert (a different picture inside the screen's frame); see insertOnly. */
+const INSERT_CHECKS = new Set(["leakage", "effect", "slip", "pops", "coverage", "patch_check"]);
+
+/**
+ * For a screen insert (ae_screen_replace): a different picture in the screen is meant to show, so a visible edge along
+ * its outline (seam), grain, sharpness, brightness drift and flicker against the ring are expected and do not apply.
+ * They are dropped, not listed as pending. Kept: leakage (insert pixels outside the screen region), effect (the insert
+ * shows at all: a hidden or switched-off insert changes nothing inside the screen), slip (the insert moving against
+ * the plate), pops and coverage (a gap in the range). A pop of patch-minus-ring brightness can also be a cut in the
+ * insert's own picture, so it counts as a warn at most. `proof_path`, `range` and `frames_checked` are kept.
+ */
+export function insertOnly(picture: PictureBlock): PictureBlock {
+  const kept = picture.checks
+    .filter((c) => INSERT_CHECKS.has(c.check))
+    .map((c): PictureCheck => (c.check === "pops" && c.verdict === "fail" ? { ...c, verdict: "warn", summary: `${c.summary} (a cut in the insert's own picture is a jump too, so this is a warning)` } : c));
+  const out: PictureBlock = { ...picture, checks: kept, verdict: overallVerdict(kept) };
+  if (picture.verdict === "not_verified" && out.verdict !== "fail" && out.verdict !== "not_verified") out.verdict = "not_verified";
+  delete out.pending_finish;
+  return out;
+}
+
 export const patchcheckTools: ToolDefinition<any>[] = [
   {
     name: "ae_patch_check",
     description:
       "Checks a patch, removal or insert the way a compositor would, from rendered frames, and says which frames are worst and why. " +
       "How: it duplicates the comp, switches the `patch_layers` OFF in the copy (the plate), and renders the comp and the copy at sampled frames (the first, `ref_time`, the last and every Nth, at most `max_samples` and never more than 60: two renders each, reported as 'sampled N of M frames'). The copy is removed again. " +
-      "Per sampled frame it measures inside the patch region (the footprint of the patch layers, using their Add-mode masks' outline when they have masks, or `region`, moved by `region_track`: homographies, or a track source such as a track_id from ae_track_multi) and in a ring around it: (1) leakage, the patch changing pixels OUTSIDE the region, with their bounding box; (2) the seam, the step across the region's outline against the texture beside it (a visible edge scores over 1.5, plain texture 1); (3) flicker, pops and slow drift of patch-minus-ring brightness over time (luma and R, G, B; a pop is a jump over 3x the ring's own jitter between neighbouring samples, and pops are not_measurable when no two samples are within 3 frames: use every_n 1 or consecutive times); (4) frozen grain, temporal noise inside over the ring's (under 0.5 is frozen), from a few neighbouring frame pairs; (5) slip, the patch drifting against the plate, from features followed inside the patch and in the ring (a flat fill is 'not measurable', not 0); (6) sharpness against the ring; and whether the patch changes anything at all. " +
+      "Per sampled frame it measures inside the patch region (the footprint of the patch layers, using their Add-mode masks' outline when they have masks, or `region`, moved by `region_track`: homographies, or a track source such as a track_id from ae_track_multi) and in a ring around it: (1) leakage, the patch changing pixels OUTSIDE the region, with their bounding box; (2) the seam, the step across the region's outline against the texture beside it (a visible edge scores over 1.5, plain texture 1); (3) flicker, pops and slow drift of patch-minus-ring brightness over time (luma and R, G, B; a pop is a jump over 3x the ring's own jitter between neighbouring samples, and pops are not_measurable when no two samples are within 3 frames: use every_n 1 or consecutive times); (4) frozen grain, temporal noise inside over the ring's (under 0.5 is frozen), from a few neighbouring frame pairs; (5) slip, the patch drifting against the plate, from features followed inside the patch and in the ring (a flat fill is 'not measurable', not 0; with `slip_reference` track and a region_track it is measured against the track instead of the ring, for an insert that may move against its surroundings, and the summary names which); (6) sharpness against the ring; and whether the patch changes anything at all. " +
       "Returns a verdict per check (ok, warn, fail, not_measurable) with the numbers and the tool that fixes it (ae_patch_color_match, ae_patch_grain, ae_patch_finish, ae_track_multi), the worst frames, the per-frame series (500 rows at most; the full series as a JSON file) and a contact sheet PNG: first, reference, last and worst frames as A/B pairs, a difference view (x4) and +2 stop crops of the seam. " +
       "Measurements are on 8-bit sRGB snapshots; the project's linear-blending flag is reported because it changes how the composite looks. The thresholds (seam 1.5, pop 3x, frozen 0.5, slip 0.5 px) are first guesses and are options. " +
-      "It writes to the project: a temporary comp named 'chroma-patchcheck-copy ...' exists for the length of the renders, in two undo groups (add the copy, remove the copy), with an automatic checkpoint first; the receipt checks the copy is gone and the original's patch layers are still on. The original comp is never changed. Refuses before the checkpoint when the region can't be placed at any sampled time, or when it fills the frame so no ring is left (region_fills_frame: give `region`). One call starts at most `max_renders` renders in `max_seconds` (default 160 and 90 s; a stale-frame retry can add one or two to the last pair, and they are counted in render_budget.used); when the budget runs out the remaining times are left unmeasured and the result says 'sampled N of M frames'. " +
+      "It writes to the project: a temporary comp named 'chroma-patchcheck-copy ...' exists for the length of the renders, in two undo groups (add the copy, remove the copy), with an automatic checkpoint first; the receipt checks the copy is gone and the original's patch layers are still on. The original comp is never changed. With a given `region`, a sampled time where every patch layer is outside its in and out points, or past the frames of a region_track, is not measured (it is listed as unmeasured and counts in coverage, not in slip). Refuses before the checkpoint when the region can't be placed at any sampled time, or when it fills the frame so no ring is left (region_fills_frame: give `region`). One call starts at most `max_renders` renders in `max_seconds` (default 160 and 90 s; a stale-frame retry can add one or two to the last pair, and they are counted in render_budget.used); when the budget runs out the remaining times are left unmeasured and the result says 'sampled N of M frames'. " +
       "Real-time looped playback is not measured: loop-play the region once for a final look. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AePatchCheckSchema,
