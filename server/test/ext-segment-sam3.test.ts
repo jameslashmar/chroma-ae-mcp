@@ -212,6 +212,18 @@ describe("the model a run uses", () => {
     expect(chooseModel(undefined, probe({ present: true, usable: false, device_ok: false, device_code: "sam3_device_unsupported", reason: "x" }), false)).toMatchObject({ ok: true, model: "large" });
   });
 
+  it("does not pick SAM 3 on its own after the install's self-test of it failed, but uses it when asked", () => {
+    const failed = { ok: false, message: "iou 0.2" };
+    expect(chooseModel(undefined, probe(usable), false, failed)).toMatchObject({ ok: true, model: "large", chosen_by: expect.stringMatching(/self-test failed/) });
+    expect(chooseModel(undefined, probe(usable), false, { ok: true })).toMatchObject({ ok: true, model: "sam3" });
+    expect(chooseModel(undefined, probe(usable), false, null)).toMatchObject({ ok: true, model: "sam3" });
+    expect(chooseModel("sam3", probe(usable), false, failed)).toMatchObject({ ok: true, model: "sam3", chosen_by: "asked" });
+    const text = chooseModel(undefined, probe(usable), true, failed);
+    expect(text).toMatchObject({ ok: false, error: "text_needs_sam3" });
+    expect((text as { message: string }).message).toMatch(/self-test failed on this machine \(iou 0\.2\).*Pass model sam3 to use it anyway/);
+    expect(chooseModel("sam3", probe(usable), true, failed)).toMatchObject({ ok: true, model: "sam3" });
+  });
+
   it("follows the call's model, then the setting's, as asked", () => {
     expect(chooseModel("small", probe(usable), false)).toMatchObject({ ok: true, model: "small", chosen_by: "asked" });
     expect(chooseModel("sam3", probe({ ...usable, slow: true }), false)).toMatchObject({ ok: true, model: "sam3" });
@@ -391,5 +403,22 @@ describe("ae_segment with a text prompt", () => {
     expect(run).toMatchObject({ ok: true, state: "written", model: "sam3" });
     expect(s2.worker.calls[0].model).toBe("sam3");
     expect(run.instances).toBeUndefined();
+  });
+
+  it("reads the install's SAM 3 self-test: after a failed one, a text prompt is refused and a box run takes SAM 2.1 large", async () => {
+    const p = project();
+    const s = setup();
+    const state = { schema: 1, sam3: { repo: "facebook/sam3", revision: "r", bytes: 1, verified_at: "2026-12-20T00:00:00.000Z", selftest: { ok: false, iou: 0.2, message: "iou 0.2 on frame 3", at: "2026-12-20T00:00:00.000Z" } } };
+    fs.writeFileSync(path.join(s.root, "state.json"), JSON.stringify(state));
+    const ae = fakeAe(p.aep);
+    const refused = (await s.tool.handler(argsFor(p.aep), ae.ctx)) as Out;
+    expect(refused).toMatchObject({ ok: false, error: "text_needs_sam3" });
+    expect(String(refused.message)).toMatch(/self-test failed on this machine \(iou 0\.2 on frame 3\)/);
+    expect(ae.calls.length).toBe(0);
+    s.worker.instances = [];
+    const box = { name: "hand", time: 1, box: { left: 10, top: 5, right: 40, bottom: 30 } };
+    const run = (await s.tool.handler(AeSegmentSchema.parse({ comp_id: 1, prompts: [box], name: "Walk", wait_s: 5, expect: { project_path: p.aep } }), fakeAe(p.aep).ctx)) as Out;
+    expect(run).toMatchObject({ ok: true, model: "large" });
+    expect(s.worker.calls[0].model).toBe("large");
   });
 });

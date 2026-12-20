@@ -29,6 +29,7 @@ import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
 import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
+import { readState } from "../../segment/install.js";
 import { HOLD_MAX_MS, SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
 import { SAM3_LICENSE, SAM3_PAGE_URL, SAM3_PANEL_STEPS } from "../../segment/manifest.js";
@@ -520,23 +521,34 @@ const SAM3_MISSING =
  * SAM 3: without it the answer says what is missing. SAM 3 asked for but not usable here is refused with the helper's
  * code (sam3_device_unsupported, sam3_gpu_too_small, sam3_unavailable) or model_missing.
  */
-export function chooseModel(asked: string | null | undefined, probe: ProbeInfo, hasText: boolean): { ok: true; model: string; chosen_by: string } | { ok: false; error: string; message: string } {
+export function chooseModel(
+  asked: string | null | undefined,
+  probe: ProbeInfo,
+  hasText: boolean,
+  /** The install's SAM 3 self-test (state.json sam3.selftest), when there is one: a failed one keeps SAM 3 from being picked on its own. */
+  sam3Selftest?: { ok: boolean; message?: string | null } | null
+): { ok: true; model: string; chosen_by: string } | { ok: false; error: string; message: string } {
   const s3 = probe.sam3;
+  const failed = sam3Selftest && sam3Selftest.ok === false ? sam3Selftest : null;
   let model: string;
   let by: string;
   if (asked) {
     model = asked;
     by = "asked";
-  } else if (s3?.usable && !s3.slow) {
+  } else if (s3?.usable && !s3.slow && !failed) {
     model = "sam3";
     by = "default: SAM 3 is installed and runs on this machine's GPU";
   } else {
     model = DEFAULT_SEGMENT_MODEL;
-    by = "default: SAM 2.1 large (SAM 3 is not installed, or not usable on a GPU here)";
+    by = failed && s3?.usable
+      ? "default: SAM 2.1 large (SAM 3's self-test failed on this machine, so it is used only when asked for)"
+      : "default: SAM 2.1 large (SAM 3 is not installed, or not usable on a GPU here)";
   }
   if (hasText && model !== "sam3") {
-    const why = asked ? `you asked for the model ${asked}` : s3 && !s3.present ? SAM3_MISSING : s3?.reason ? `SAM 3 cannot run here: ${s3.reason}` : SAM3_MISSING;
-    return { ok: false, error: "text_needs_sam3", message: `A text prompt needs SAM 3 and cannot run: ${why}${asked ? ". Leave model out, or pass sam3." : ""} Boxes and clicks work with SAM 2.1 without it.` };
+    const selftestWhy = failed && s3?.usable ? `SAM 3's self-test failed on this machine (${failed.message ?? "no message"}), so it is not picked on its own` : null;
+    const why = asked ? `you asked for the model ${asked}` : selftestWhy ?? (s3 && !s3.present ? SAM3_MISSING : s3?.reason ? `SAM 3 cannot run here: ${s3.reason}` : SAM3_MISSING);
+    const tail = asked ? ". Leave model out, or pass sam3." : selftestWhy ? ". Pass model sam3 to use it anyway." : "";
+    return { ok: false, error: "text_needs_sam3", message: `A text prompt needs SAM 3 and cannot run: ${why}${tail} Boxes and clicks work with SAM 2.1 without it.` };
   }
   if (model === "sam3") {
     if (!s3) return { ok: false, error: "sam3_unavailable", message: "This segmentation helper does not know SAM 3: ae_segment_setup { action: \"install\", reinstall: true } updates the runtime (with the user's yes), or the segment.python setting points at an older one." };
@@ -1079,7 +1091,9 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     }
     // the call's model, the setting's, else sam3 when installed and usable on a GPU, else large (the helper's probe default is not used)
     const hasText = (prompts ?? []).some((p) => p.text !== undefined);
-    const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText);
+    // The install's record of SAM 3's self-test (none for a runtime the installer did not make).
+    const installed = await readState(path.join(rt.runtime.root, "state.json"));
+    const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText, installed?.sam3?.selftest ?? null);
     if (!chosen.ok) return { ok: false, error: chosen.error, message: chosen.message };
     const model = chosen.model;
     if (model !== "sam3" && (SEGMENT_MODEL_NAMES as readonly string[]).includes(model) && probe.models && probe.models[model] === false) {
