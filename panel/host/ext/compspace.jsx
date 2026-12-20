@@ -38,6 +38,8 @@
   var ROUND_TRIP_TOLERANCE_PX = 0.5;
   var MAX_VERIFY_POINTS = 8;
   var MIN_FIT_SPAN_PX = 100;
+  var AFFINE_LIMIT_PX = 0.001;
+  var BOX_SKEW_LIMIT_PX = 0.001;
   var EDGE_ON_RATIO = 20;
   var MAX_POINTS = 5000;
   var MAX_CHAIN = 20;
@@ -475,15 +477,48 @@
       }
     }
     var out = [];
-    var perspective = 0;
     for (i = 0; i < pts.length; i++) {
       var q = applyH(h, pts[i][0], pts[i][1]);
       if (!q) A.refuse("comp_space_edge_on", "Point " + (i + 1) + " cannot be mapped onto \"" + layer.name + "\" (it lies on the horizon of the layer's plane). Nothing was changed.");
-      // Six decimals: the fit's own floating-point noise (1e-14) is not part of the answer.
-      out.push([roundTo(q[0], 6), roundTo(q[1], 6)]);
-      perspective = Math.max(perspective, Math.abs(h[6] * pts[i][0] + h[7] * pts[i][1]));
+      out.push(q);
     }
-    var affine = perspective < 1e-6;
+    // Affine or perspective is judged in pixels, not by the size of the perspective terms: those are relative to the
+    // coordinates (a term of 1e-5 at x 3000 is a 3 px question, 1e-9 at x 3000 is nothing), and noise of 1e-4 px in
+    // After Effects' answers puts a perspective term of about 1e-6 on a plain 2D layer. The affine map is the best
+    // one through the four fit corners; the conversion counts as affine when the projective map departs from it by
+    // no more than AFFINE_LIMIT_PX anywhere over the fit box and at the input points. That is far under
+    // FIT_TOLERANCE_PX (0.25), so a perspective that moves a point by a visible amount is still caught, and noise
+    // that moves nothing by a thousandth of a pixel is not counted.
+    var dxFit = 2 * hx;
+    var dyFit = 2 * hy;
+    var am0 = ((fitDst[1][0] - fitDst[0][0]) + (fitDst[2][0] - fitDst[3][0])) / (2 * dxFit);
+    var am1 = ((fitDst[3][0] - fitDst[0][0]) + (fitDst[2][0] - fitDst[1][0])) / (2 * dyFit);
+    var am3 = ((fitDst[1][1] - fitDst[0][1]) + (fitDst[2][1] - fitDst[3][1])) / (2 * dxFit);
+    var am4 = ((fitDst[3][1] - fitDst[0][1]) + (fitDst[2][1] - fitDst[1][1])) / (2 * dyFit);
+    var am2 = (fitDst[0][0] + fitDst[1][0] + fitDst[2][0] + fitDst[3][0]) / 4 - am0 * cx - am1 * cy;
+    var am5 = (fitDst[0][1] + fitDst[1][1] + fitDst[2][1] + fitDst[3][1]) / 4 - am3 * cx - am4 * cy;
+    var departure = 0;
+    var judge = fitSrc.concat(pts);
+    var aq;
+    var hq;
+    for (i = 0; i < judge.length; i++) {
+      hq = applyH(h, judge[i][0], judge[i][1]);
+      if (!hq) {
+        departure = Infinity;
+        break;
+      }
+      aq = [am0 * judge[i][0] + am1 * judge[i][1] + am2, am3 * judge[i][0] + am4 * judge[i][1] + am5];
+      departure = Math.max(departure, dist(hq, aq));
+    }
+    var affine = departure <= AFFINE_LIMIT_PX;
+    if (affine) {
+      // The affine map answers, so that the matrix and the points agree (the verification below checks them against After Effects).
+      for (i = 0; i < pts.length; i++) {
+        out[i] = [am0 * pts[i][0] + am1 * pts[i][1] + am2, am3 * pts[i][0] + am4 * pts[i][1] + am5];
+      }
+    }
+    // Six decimals: the fit's own floating-point noise (1e-14) is not part of the answer.
+    for (i = 0; i < out.length; i++) out[i] = [roundTo(out[i][0], 6), roundTo(out[i][1], 6)];
     // Verify against After Effects at the real input points: the fitted model with fromComp, then the way back with toComp.
     var picks = sampleIndexes(pts);
     var verify = [];
@@ -515,10 +550,11 @@
       transform_animated: chain.transform_animated,
       time: time,
       layer_3d: chain.is_3d,
-      camera: chain.camera
+      camera: chain.camera,
+      fit_span: [dxFit, dyFit]
     };
     if (!affine) res.model = "projective";
-    if (affine) res.matrix = [h[0], h[1], h[2], h[3], h[4], h[5]];
+    if (affine) res.matrix = [am0, am1, am2, am3, am4, am5];
     return res;
   };
 
@@ -618,9 +654,14 @@
       var res = { shape: spec.shape };
       if (spec.shape === "rect" || spec.shape === "ellipse") {
         var m6 = conv.matrix;
-        var scaleMax = 1;
-        if (m6) scaleMax = Math.max(Math.abs(m6[0]), Math.abs(m6[4]));
-        var axisAligned = !!m6 && m6[0] > 0 && m6[4] > 0 && Math.abs(m6[1]) < 1e-7 * scaleMax && Math.abs(m6[3]) < 1e-7 * scaleMax;
+        // A box stays a box when the off-diagonal terms move a corner by no more than BOX_SKEW_LIMIT_PX layer pixels
+        // across the fit box (a relative test: noise in the terms scales with the span, not with the coordinates).
+        // The written box then differs from the converted outline by that much, well inside the verification limits.
+        var axisAligned = false;
+        if (m6 && m6[0] > 0 && m6[4] > 0) {
+          var span = conv.fit_span;
+          axisAligned = Math.abs(m6[1]) * span[1] <= BOX_SKEW_LIMIT_PX && Math.abs(m6[3]) * span[0] <= BOX_SKEW_LIMIT_PX;
+        }
         if (axisAligned) {
           var x0 = lv[0][0];
           var x1 = lv[0][0];

@@ -192,6 +192,63 @@ describe("compSpaceConvert", () => {
   });
 });
 
+describe("affine or perspective, judged in pixels", () => {
+  // Deterministic noise of about 1e-4 px on every probe answer, as After Effects' own float precision could give.
+  function noisy(): (p: Pt) => Pt {
+    let n = 0;
+    return (p) => {
+      n++;
+      return [p[0] + 1e-4 * Math.sin(n * 2.3), p[1] + 1e-4 * Math.cos(n * 1.7)];
+    };
+  }
+
+  it("an unrotated, scaled 2D layer far from the origin stays affine and a comp rect stays a rect under 1e-4 px of probe noise", () => {
+    const { comp, A, layer } = plateOnTransformedLayer();
+    setTransform(layer, { anchor: [0, 0], position: [2000, 50], scale: [50, 50], rotation: 0 });
+    twinProbe(A, layer, { perturb: noisy() });
+    const pts: Pt[] = [[3000, 150], [3200, 150], [3200, 250], [3000, 250]];
+    const conv = plain(A.compSpaceConvert(comp, layer, 0, pts));
+    expect(conv.model).toBe("affine");
+    expect(conv.affine).toBe(true);
+    twinProbe(A, layer, { perturb: noisy() });
+    const r = plain(A.maskEdit({ comp_id: comp.id, layer: { index: 1 }, add: [{ shape: "rect", box: [3000, 150, 200, 100], name: "Far" }], space: "comp", time: 0, expect: GUARD }));
+    expect(r.converted.add[0].shape).toBe("rect");
+    expect(r.converted.add[0].box[0]).toBeCloseTo(2000, 2);
+    expect(r.converted.add[0].box[1]).toBeCloseTo(200, 2);
+    expect(r.converted.add[0].box[2]).toBeCloseTo(400, 2);
+    expect(r.converted.add[0].box[3]).toBeCloseTo(200, 2);
+    expect(JSON.stringify(r.warnings || [])).not.toMatch(/perspective/);
+  });
+
+  it("a real perspective (a 3D layer turned enough to matter) is still projective and a rect is refused", () => {
+    const { comp, A, layer } = plateOnTransformedLayer();
+    layer.threeDLayer = true;
+    const h = [1.1, 0.1, 3, -0.05, 0.9, 4, 0.0004, 0.0002];
+    const hApply = (p: Pt): Pt => {
+      const w = h[6] * p[0] + h[7] * p[1] + 1;
+      return [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w];
+    };
+    const hInverse = (q: Pt): Pt => {
+      let p: Pt = [q[0], q[1]];
+      for (let i = 0; i < 60; i++) {
+        const f = hApply(p);
+        p = [p[0] - (f[0] - q[0]), p[1] - (f[1] - q[1])];
+      }
+      return p;
+    };
+    twinProbe(A, layer, { map: (op, p) => (op === "from" ? hApply(p) : hInverse(p)) });
+    const conv = plain(A.compSpaceConvert(comp, layer, 0, [[100, 100], [900, 300], [500, 800]]));
+    expect(conv.model).toBe("projective");
+    let err: any;
+    try {
+      A.maskEdit({ comp_id: comp.id, layer: { index: 1 }, add: [{ shape: "rect", box: [100, 100, 800, 200], name: "P" }], space: "comp", time: 0, expect: GUARD });
+    } catch (e) {
+      err = e;
+    }
+    expect(err && err.__code).toBe("comp_space_box_perspective");
+  });
+});
+
 describe("maskEdit with space comp", () => {
   it("a rectangle on a layer that is only moved and scaled stays a rectangle, in layer pixels", () => {
     const { comp, A, layer } = plateOnTransformedLayer();
