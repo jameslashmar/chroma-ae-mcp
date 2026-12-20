@@ -2227,6 +2227,8 @@ async function stepSam3Selftest(ctx: Ctx, helperScript: string, device: Device):
     iou = typeof j?.iou === "number" ? (j.iou as number) : null;
     if (!ok) message = j ? JSON.stringify(j).slice(0, 300) : "no result line";
   } catch (e) {
+    // A cancel is not a self-test result: it ends the install as cancelled, like a cancel in any other step.
+    if ((e instanceof InstallError && e.code === "cancelled") || ctx.cancel.cancelled) throw e;
     message = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
   }
   ctx.state.sam3.selftest = { ok, iou, message, at: iso(deps.now()) };

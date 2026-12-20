@@ -4,9 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HF_LOGIN_MESSAGE, checkSam3, findSam3, hfTokenPath, helperRunEnv, install, installStatus, nodeFs, planInstall, removeSam3, rootLayout, sam3Pin, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
+import { HF_LOGIN_MESSAGE, cancelInstall, checkSam3, findSam3, hfTokenPath, helperRunEnv, install, installStatus, nodeFs, planInstall, removeSam3, rootLayout, sam3Pin, startInstall, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
 import { SAM3_BYTES, SAM3_FILES, SAM3_LICENSE, SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION, SAM3_PAGE_URL, SAM3_REVISION, type ModelFile } from "../src/segment/manifest.js";
-import { fakeMachine, parentEnv } from "./support/fake-seg-machine.js";
+import { fakeMachine, parentEnv, waitFor } from "./support/fake-seg-machine.js";
 
 const LOCK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "tools", "segment");
 const HOST = process.platform;
@@ -352,6 +352,26 @@ describe("install with sam3 (fake programs): the public copy first", () => {
     expect(out.notes.join(" ")).toMatch(/self-test failed/);
     const st = await installStatus(root, helper, { deps: { ...m.deps, sam3Revision: REV }, probe: false });
     expect(st.sam3).toMatchObject({ present: true, usable: false });
+  });
+
+  it("a cancel during SAM 3's self-test ends the install as cancelled, with no self-test result recorded", async () => {
+    const m = fakeMachine(home, {
+      ...CUDA,
+      override: (base, args, call) => {
+        const sam3 = base === "python" && args[args.indexOf("--model") + 1] === "sam3";
+        if (sam3 && args[3] === "fetch") return good("mirror", args[args.indexOf("--revision") + 1], call.env);
+        if (sam3 && args[3] === "selftest") return { stdout: [], hang: true };
+        return undefined;
+      },
+    });
+    const job = startInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, sam3Revision: REV }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    await waitFor(() => m.sys.calls.some((c) => c.base === "python" && c.args[3] === "selftest" && c.args.includes("sam3")));
+    expect((await cancelInstall(root, { platform: CUDA_PLATFORM })).cancelled).toBe(true);
+    const out = await job.promise;
+    expect(out).toMatchObject({ ok: false, status: "partial", error: { code: "cancelled", step: "selftest" } });
+    expect(out.notes.join(" ")).not.toMatch(/self-test failed/);
+    expect(stateOf()).toMatchObject({ status: "partial", phase: "cancelled" });
+    expect(stateOf().sam3?.selftest).toBeUndefined();
   });
 
   it("removeSam3 deletes SAM 3 alone, from both sources, and its state entry", async () => {
