@@ -94429,6 +94429,11 @@ function helperSpawnEnv(base, root, extra2 = {}, platform = process.platform) {
   }
   return { ...env, ...own2, ...extra2 };
 }
+function gpuPinEnv(uuid3, base = {}, platform = process.platform) {
+  if (!uuid3 || !GPU_UUID.test(uuid3)) return {};
+  const own2 = Object.keys(base).some((k) => (platform === "win32" ? k.toUpperCase() : k) === "CUDA_VISIBLE_DEVICES" && (base[k] ?? "") !== "");
+  return own2 ? {} : { CUDA_DEVICE_ORDER: "PCI_BUS_ID", CUDA_VISIBLE_DEVICES: uuid3 };
+}
 function resolveRuntime(o = {}) {
   const exists2 = o.exists ?? ((p) => fs68.existsSync(p));
   const root = segRoot(o.settings, o.dataDir);
@@ -94512,7 +94517,7 @@ function newestChange(folder, own2) {
   }
   return newest;
 }
-var fs68, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
+var fs68, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, GPU_UUID, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
 var init_paths2 = __esm({
   "src/segment/paths.ts"() {
     "use strict";
@@ -94542,6 +94547,7 @@ var init_paths2 = __esm({
       "PYTORCH_TRANSFORMERS_CACHE",
       "PYTORCH_PRETRAINED_BERT_CACHE"
     ];
+    GPU_UUID = /^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
     frameName2 = (i) => `f_${String(i).padStart(5, "0")}.png`;
     JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
     STALE_FRAMES_MS = 60 * 6e4;
@@ -94956,6 +94962,7 @@ function parseNvidiaSmi(text, withComputeCap = true) {
     const line = raw.trim();
     if (!line) continue;
     const parts = line.split(",").map((s) => s.trim());
+    const uuid3 = parts.length > 1 && GPU_UUID.test(parts[parts.length - 1]) ? parts.pop() : void 0;
     const tail = withComputeCap ? 3 : 2;
     if (parts.length < tail + 1) continue;
     const fields = parts.slice(-tail);
@@ -94963,7 +94970,9 @@ function parseNvidiaSmi(text, withComputeCap = true) {
     const mem = Number(fields[0]);
     const cc = withComputeCap && /^\d+\.\d+$/.test(fields[1]) ? fields[1] : null;
     const driver = fields[tail - 1];
-    out.push({ name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null });
+    const gpu = { name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null };
+    if (uuid3) gpu.uuid = uuid3;
+    out.push(gpu);
   }
   return out;
 }
@@ -94972,9 +94981,9 @@ async function probeGpus(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
   if (!smi) return { nvidia_smi: null, gpus: [] };
   const env = baseEnv(deps, null);
   try {
-    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version,uuid", "--format=csv,noheader,nounits"], { env, timeoutMs });
     if (r.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r.stdout.join("\n")) };
-    const r219 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    const r219 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version,uuid", "--format=csv,noheader,nounits"], { env, timeoutMs });
     if (r219.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r219.stdout.join("\n"), false) };
     return { nvidia_smi: smi, gpus: [], error: (r219.stderr.concat(r219.stdout).join(" ") || `exit ${r219.code}`).slice(0, 300) };
   } catch (e) {
@@ -95042,6 +95051,14 @@ function compareDriver(a, b) {
   }
   return 0;
 }
+function rankGpus(gpus) {
+  return gpus.slice().sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
+}
+async function helperGpu(planned, deps = defaultDeps()) {
+  const ranked = rankGpus((await probeGpus(deps)).gpus).filter((g) => g.uuid);
+  if (planned?.uuid && ranked.some((g) => g.uuid === planned.uuid)) return planned.uuid;
+  return (planned ? ranked.find((g) => g.name === planned.name) : void 0)?.uuid ?? ranked[0]?.uuid ?? null;
+}
 function chooseBuild(input2) {
   const reason = unsupportedReason(input2.platform, input2.arch);
   const key = platformKey(input2.platform, input2.arch);
@@ -95052,8 +95069,7 @@ function chooseBuild(input2) {
     notes.push(note);
     return { supported: true, platform_key: key, device: "cpu", backend: "cpu", lock: lockFor(key, "cpu"), gpu: gpu2, notes };
   };
-  const ranked = input2.gpus.slice().sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
-  const gpu = ranked[0] ?? null;
+  const gpu = rankGpus(input2.gpus)[0] ?? null;
   if (input2.device === "cpu") return cpu("CPU build as asked (no CUDA download); segmentation runs on the processor, slower.", gpu);
   if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, about 9 s a frame with large.", null);
   const major = driverMajor(gpu.driver);
@@ -95083,7 +95099,7 @@ function chooseBuild(input2) {
   if (gpu.driver && compareDriver(gpu.driver, ga) < 0) {
     notes.push(`Driver ${gpu.driver} is older than ${ga}, the one CUDA ${backend === "cu128" ? "12.8" : "12.6"} shipped with; it runs through CUDA's minor-version compatibility. If the self-test fails, update the NVIDIA driver.`);
   }
-  if (ranked.length > 1) notes.push(`${ranked.length} NVIDIA GPUs; chose for ${gpu.name}.`);
+  if (input2.gpus.length > 1) notes.push(`${input2.gpus.length} NVIDIA GPUs; chose ${gpu.name}, and segmentation runs on it.`);
   return { supported: true, platform_key: key, device: "cuda", backend, lock: lockFor(key, backend), gpu, notes };
 }
 async function readState2(file2, fsx = nodeFs) {
@@ -95150,8 +95166,14 @@ function uvEnv(deps, layout) {
   if (deps.platform !== "darwin") env.UV_LINK_MODE = "hardlink";
   return env;
 }
-function helperRunEnv(deps, layout, online, login = false) {
+function helperRunEnv(deps, layout, online, login = false, gpuUuid = null) {
   const env = { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+  const own2 = envGet(deps.env, "CUDA_VISIBLE_DEVICES", deps.platform);
+  if (own2) {
+    env.CUDA_VISIBLE_DEVICES = own2;
+    const order = envGet(deps.env, "CUDA_DEVICE_ORDER", deps.platform);
+    if (order) env.CUDA_DEVICE_ORDER = order;
+  } else Object.assign(env, gpuPinEnv(gpuUuid, {}, deps.platform));
   if (online && login) env.HF_TOKEN_PATH = hfTokenPath(deps);
   return env;
 }
@@ -95867,7 +95889,8 @@ async function stepSelftest(ctx, helperScript, model2, device) {
   stepProgress(ctx, "selftest", 0, `Self-test: SAM 2.1 ${model2} on ${device} (a cold start can take a minute)`);
   let r;
   try {
-    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model2, "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+    const gpu = device === "cuda" ? await helperGpu(ctx.state.gpu ?? null, deps) : null;
+    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model2, "--device", device], helperRunEnv(deps, layout, false, false, gpu), ctx.t.selftestMs);
   } catch (e) {
     if (e instanceof InstallError && e.code === "selftest_failed" && device === "cuda") {
       e.message += ". If this is a CUDA error, update the NVIDIA driver, or install the CPU build (device cpu).";
@@ -95897,7 +95920,8 @@ async function stepSam3Selftest(ctx, helperScript, device) {
   let ok = false;
   let iou = null;
   try {
-    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+    const gpu = device === "cuda" ? await helperGpu(ctx.state.gpu ?? null, deps) : null;
+    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false, false, gpu), ctx.t.selftestMs);
     const j = lastJson(r.stdout);
     ok = j?.ok === true;
     iou = typeof j?.iou === "number" ? j.iou : null;
@@ -96834,7 +96858,17 @@ var init_worker = __esm({
         const args = [...this.o.pythonArgs ?? ["-I"], this.helper, "serve", "--idle", String(this.o.idleSeconds ?? 600)];
         const cold = !this.answeredOnce || this.invalidated;
         const startMs = cold ? this.o.firstStartTimeoutMs ?? this.o.startTimeoutMs ?? FIRST_START_TIMEOUT_MS : this.o.startTimeoutMs ?? 12e4;
-        const env = helperSpawnEnv(this.o.baseEnv ?? process.env, this.root, this.o.env ?? {});
+        const base = this.o.baseEnv ?? process.env;
+        let pin = {};
+        if (this.o.pickGpu) {
+          try {
+            pin = gpuPinEnv(await this.o.pickGpu(), base);
+          } catch {
+            pin = {};
+          }
+          if (this.stopping) throw new SegmentWorkerError("stopped", "The segmentation helper was stopped.");
+        }
+        const env = helperSpawnEnv(base, this.root, { ...pin, ...this.o.env ?? {} });
         this.announcedExit = null;
         this.buf = "";
         this.probeStamp = modelCacheStamp(helperDirs(this.root).hubCache);
@@ -98316,7 +98350,8 @@ function chooseModel(asked, probe, hasText, sam3Selftest) {
 function defaultWorkerFor(rt, ctx) {
   if (sharedWorker && sharedWorker.matches(rt)) return sharedWorker;
   if (sharedWorker) void sharedWorker.stop();
-  sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log });
+  const pickGpu = async () => helperGpu((await readState2(path67.join(rt.root, "state.json")))?.gpu ?? null);
+  sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log, pickGpu });
   return sharedWorker;
 }
 function defaultRuntime(ctx) {

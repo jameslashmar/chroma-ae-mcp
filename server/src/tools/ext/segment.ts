@@ -29,7 +29,7 @@ import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
 import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
-import { readState } from "../../segment/install.js";
+import { helperGpu, readState } from "../../segment/install.js";
 import { HOLD_MAX_MS, SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
 import { SAM3_LICENSE, SAM3_PAGE_URL, SAM3_PANEL_STEPS } from "../../segment/manifest.js";
@@ -646,7 +646,9 @@ function defaultWorkerFor(rt: SegmentRuntime, ctx: ToolContext): SegmentWorkerLi
   if (sharedWorker && sharedWorker.matches(rt)) return sharedWorker;
   // Another Python or folder now: the old helper goes (a run still in it fails with "stopped").
   if (sharedWorker) void sharedWorker.stop();
-  sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log });
+  // Pinned to the GPU the install chose (state.json), asked again at each start: CUDA's own numbering can pick another card.
+  const pickGpu = async () => helperGpu((await readState(path.join(rt.root, "state.json")))?.gpu ?? null);
+  sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log, pickGpu });
   return sharedWorker;
 }
 

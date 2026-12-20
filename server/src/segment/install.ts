@@ -78,7 +78,7 @@ import {
   type SetupModelName,
   type SizeEstimate,
 } from "./manifest.js";
-import { helperDirs, helperEnv, managedPython } from "./paths.js";
+import { GPU_UUID, gpuPinEnv, helperDirs, helperEnv, managedPython } from "./paths.js";
 
 // ---------- types ----------
 
@@ -288,6 +288,8 @@ export interface GpuInfo {
   /** "8.6"; null when this nvidia-smi cannot tell (drivers older than about 510). */
   compute_capability: string | null;
   driver: string | null;
+  /** nvidia-smi's "GPU-…" UUID, which the helper is pinned to (paths.ts gpuPinEnv). Absent in state.json written before 0.12. */
+  uuid?: string;
 }
 
 export interface StepTimeouts {
@@ -819,13 +821,17 @@ export function httpsDownload(req: DownloadRequest, deps: Partial<HttpsDownloadD
 
 // ---------- probes ----------
 
-/** `nvidia-smi --query-gpu=name,memory.total,compute_cap,driver_version --format=csv,noheader,nounits`, one GPU a line. */
+/**
+ * `nvidia-smi --query-gpu=name,memory.total,compute_cap,driver_version,uuid --format=csv,noheader,nounits`, one GPU a
+ * line. The UUID at the end is optional, so the same parser reads output without it.
+ */
 export function parseNvidiaSmi(text: string, withComputeCap = true): GpuInfo[] {
   const out: GpuInfo[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
     const parts = line.split(",").map((s) => s.trim());
+    const uuid = parts.length > 1 && GPU_UUID.test(parts[parts.length - 1]) ? parts.pop() : undefined;
     const tail = withComputeCap ? 3 : 2;
     if (parts.length < tail + 1) continue;
     const fields = parts.slice(-tail);
@@ -833,7 +839,9 @@ export function parseNvidiaSmi(text: string, withComputeCap = true): GpuInfo[] {
     const mem = Number(fields[0]);
     const cc = withComputeCap && /^\d+\.\d+$/.test(fields[1]) ? fields[1] : null;
     const driver = fields[tail - 1];
-    out.push({ name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null });
+    const gpu: GpuInfo = { name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null };
+    if (uuid) gpu.uuid = uuid;
+    out.push(gpu);
   }
   return out;
 }
@@ -849,10 +857,10 @@ export async function probeGpus(deps: InstallDeps, timeoutMs = DEFAULT_TIMEOUTS.
   if (!smi) return { nvidia_smi: null, gpus: [] };
   const env = baseEnv(deps, null);
   try {
-    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version,uuid", "--format=csv,noheader,nounits"], { env, timeoutMs });
     if (r.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r.stdout.join("\n")) };
     // An old nvidia-smi does not know compute_cap.
-    const r2 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    const r2 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version,uuid", "--format=csv,noheader,nounits"], { env, timeoutMs });
     if (r2.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r2.stdout.join("\n"), false) };
     return { nvidia_smi: smi, gpus: [], error: (r2.stderr.concat(r2.stdout).join(" ") || `exit ${r2.code}`).slice(0, 300) };
   } catch (e) {
@@ -961,6 +969,22 @@ function compareDriver(a: string, b: string): number {
   return 0;
 }
 
+/** The most capable first: highest compute capability, then most memory. chooseBuild builds for the first. */
+export function rankGpus(gpus: GpuInfo[]): GpuInfo[] {
+  return gpus.slice().sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
+}
+
+/**
+ * The UUID of the GPU the helper runs on: the install's (state.json's gpu) while nvidia-smi still lists it, else a card
+ * of the same name, else the one chooseBuild would build for now. Null when nvidia-smi lists no GPU with a UUID: the
+ * helper then starts unpinned, as before 0.12.
+ */
+export async function helperGpu(planned: GpuInfo | null, deps: InstallDeps = defaultDeps()): Promise<string | null> {
+  const ranked = rankGpus((await probeGpus(deps)).gpus).filter((g) => g.uuid);
+  if (planned?.uuid && ranked.some((g) => g.uuid === planned.uuid)) return planned.uuid;
+  return (planned ? ranked.find((g) => g.name === planned.name) : undefined)?.uuid ?? ranked[0]?.uuid ?? null;
+}
+
 /** Platform, device and lock file for a machine. Pure: the probes are done by the caller. */
 export function chooseBuild(input: PlanInput): BuildChoice {
   const reason = unsupportedReason(input.platform, input.arch);
@@ -973,10 +997,7 @@ export function chooseBuild(input: PlanInput): BuildChoice {
     notes.push(note);
     return { supported: true, platform_key: key, device: "cpu", backend: "cpu", lock: lockFor(key, "cpu"), gpu, notes };
   };
-  const ranked = input.gpus
-    .slice()
-    .sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
-  const gpu = ranked[0] ?? null;
+  const gpu = rankGpus(input.gpus)[0] ?? null;
   if (input.device === "cpu") return cpu("CPU build as asked (no CUDA download); segmentation runs on the processor, slower.", gpu);
   if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, about 9 s a frame with large.", null);
   const major = driverMajor(gpu.driver);
@@ -1006,7 +1027,7 @@ export function chooseBuild(input: PlanInput): BuildChoice {
   if (gpu.driver && compareDriver(gpu.driver, ga) < 0) {
     notes.push(`Driver ${gpu.driver} is older than ${ga}, the one CUDA ${backend === "cu128" ? "12.8" : "12.6"} shipped with; it runs through CUDA's minor-version compatibility. If the self-test fails, update the NVIDIA driver.`);
   }
-  if (ranked.length > 1) notes.push(`${ranked.length} NVIDIA GPUs; chose for ${gpu.name}.`);
+  if (input.gpus.length > 1) notes.push(`${input.gpus.length} NVIDIA GPUs; chose ${gpu.name}, and segmentation runs on it.`);
   return { supported: true, platform_key: key, device: "cuda", backend, lock: lockFor(key, backend), gpu, notes };
 }
 
@@ -1155,8 +1176,15 @@ export function uvEnv(deps: InstallDeps, layout: RootLayout): Record<string, str
  * The helper's environment for fetch and selftest: a clean base (baseEnv) plus the variables the worker gives it
  * (paths.ts helperEnv, the same folders), online only for fetch.
  */
-export function helperRunEnv(deps: InstallDeps, layout: RootLayout, online: boolean, login = false): Record<string, string> {
+export function helperRunEnv(deps: InstallDeps, layout: RootLayout, online: boolean, login = false, gpuUuid: string | null = null): Record<string, string> {
   const env = { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+  // The same GPU as the worker's helper (gpuPinEnv): the person's CUDA_VISIBLE_DEVICES if they set one, else the install's card.
+  const own = envGet(deps.env, "CUDA_VISIBLE_DEVICES", deps.platform);
+  if (own) {
+    env.CUDA_VISIBLE_DEVICES = own;
+    const order = envGet(deps.env, "CUDA_DEVICE_ORDER", deps.platform);
+    if (order) env.CUDA_DEVICE_ORDER = order;
+  } else Object.assign(env, gpuPinEnv(gpuUuid, {}, deps.platform));
   // The person's Hugging Face login (for the gated SAM 3 repo): its file's path only, see hfTokenPath.
   if (online && login) env.HF_TOKEN_PATH = hfTokenPath(deps);
   return env;
@@ -2190,7 +2218,8 @@ async function stepSelftest(ctx: Ctx, helperScript: string, model: ModelName, de
   stepProgress(ctx, "selftest", 0, `Self-test: SAM 2.1 ${model} on ${device} (a cold start can take a minute)`);
   let r: RunResult;
   try {
-    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model, "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+    const gpu = device === "cuda" ? await helperGpu(ctx.state.gpu ?? null, deps) : null;
+    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model, "--device", device], helperRunEnv(deps, layout, false, false, gpu), ctx.t.selftestMs);
   } catch (e) {
     if (e instanceof InstallError && e.code === "selftest_failed" && device === "cuda") {
       e.message += ". If this is a CUDA error, update the NVIDIA driver, or install the CPU build (device cpu).";
@@ -2227,7 +2256,8 @@ async function stepSam3Selftest(ctx: Ctx, helperScript: string, device: Device):
   let ok = false;
   let iou: number | null = null;
   try {
-    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+    const gpu = device === "cuda" ? await helperGpu(ctx.state.gpu ?? null, deps) : null;
+    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false, false, gpu), ctx.t.selftestMs);
     const j = lastJson(r.stdout);
     ok = j?.ok === true;
     iou = typeof j?.iou === "number" ? (j.iou as number) : null;
