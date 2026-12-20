@@ -16,6 +16,9 @@ interface Opts {
   thumbTop?: number;
   /** A bright blob that exists only inside the quad and does not touch the frame's edge (a reflection on the glass). */
   reflection?: boolean;
+  /** The screen's own changing picture where the thumb would be (x 90 to 130, from y 90 to the frame's bottom edge): 6 px blocks of dark and
+   * light, no one colour for more than two cells (scrolling text, a busy video). */
+  busyPicture?: boolean;
 }
 
 function frame(o: Opts) {
@@ -29,7 +32,9 @@ function frame(o: Opts) {
       let rgb = [v, v * 0.9, v * 0.8];
       const thumb = o.thumbTop !== undefined && x >= 90 && x < 130 && y >= o.thumbTop;
       const refl = o.reflection && x >= 80 && x < 140 && y >= 70 && y < 110;
+      const busy = o.busyPicture && x >= 90 && x < 130 && y >= 90;
       if (thumb) rgb = [20, 20, 25];
+      if (busy) rgb = (Math.floor(x / 6) + Math.floor(y / 6)) % 2 === 0 ? [25, 30, 35] : [235, 230, 220];
       if (refl) rgb = [235, 235, 240];
       plate.data.set([rgb[0], rgb[1], rgb[2], 255], k);
       const c = inQuad ? [150, 40, 150] : rgb;
@@ -58,6 +63,10 @@ describe("occlusion check, a quad cut by the frame", () => {
   });
   it("still passes a static scene", () => {
     expect(run(T, () => ({})).verdict).toBe("pass");
+  });
+  // A control for the cut rule, not a change of it: a busy picture breaks into pieces with too few cells beside the cut to count.
+  it("does not count a busy picture of the screen's own that changes where it touches the frame's edge", () => {
+    expect(run(T, (i) => ({ busyPicture: i >= 3 && i <= 6 })).verdict).toBe("pass");
   });
   it("does not count a reflection that stays inside the quad and does not touch the frame's edge", () => {
     expect(run(T, (i) => ({ reflection: i >= 3 && i <= 6 })).verdict).toBe("pass");
