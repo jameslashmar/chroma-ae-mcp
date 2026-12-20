@@ -52,4 +52,30 @@ describe("createPanelMcp: the panel's Allow segmentation install switch", () => 
     expect(js).toContain('download.disabled = sam3Busy || !!v.blocked || !el("sam3-accept").checked;');
     expect(js).toContain('postSam3({ action: "download", accept_license: el("sam3-accept").checked === true });');
   });
+
+  it("the settings menu has a SAM 2.1 section with Install, and an \"i\" beside SAM 2.1 and SAM 3 that says what each is and its size", () => {
+    const client = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "client");
+    const html = fs.readFileSync(path.join(client, "index.html"), "utf8");
+    const menu = html.slice(html.indexOf('id="settings-menu"'), html.indexOf('id="settings-status"'));
+    expect(menu).toContain('id="sam2-section"');
+    expect(menu.indexOf('id="sam2-section"')).toBeLessThan(menu.indexOf('id="sam3-section"'));
+    expect(menu).toMatch(/<button id="sam2-install"[^>]*>Install<\/button>/);
+    for (const [id, name] of [["sam2-info", "SAM 2.1"], ["sam3-info", "SAM 3"]]) {
+      const btn = menu.match(new RegExp(`<button id="${id}"[^>]*>`))?.[0] ?? "";
+      expect(btn).toContain(`aria-label="About ${name}"`);
+      expect(btn).toContain('aria-describedby="info-tip"');
+    }
+    // the tooltip sits outside the menu, whose scroll box would clip it
+    expect(menu).not.toContain('id="info-tip"');
+    expect(html).toMatch(/<div id="info-tip" class="info-tip" role="tooltip" hidden><\/div>/);
+    const js = fs.readFileSync(path.join(client, "panel.js"), "utf8");
+    expect(js).toContain('postSam2({ action: "install" });');
+    expect(js).toMatch(/function openSettings\(\)[^}]*refreshSam2\(\)/);
+    // what each is, and how big it is here
+    expect(js).toMatch(/function sam2InfoText\(v\)[\s\S]*?Install downloads about " \+ aboutGb\(v\.size\.download_bytes\)/);
+    expect(js).toMatch(/function sam3InfoText\(v\)[\s\S]*?"Download: " \+ aboutGb\(v\.size\.sam3_bytes\)/);
+    const service = fs.readFileSync(path.join(client, "service.js"), "utf8");
+    expect(service).toContain('reqUrl === "/admin/sam2"');
+    expect(service).toContain("answerSam2(mcpSam2.sam2.install());");
+  });
 });

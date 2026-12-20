@@ -1011,6 +1011,47 @@
       return;
     }
 
+    // The settings menu's SAM 2.1 section: state, what an install would download here, and the person's Install,
+    // Cancel and Remove. GET answers the state; POST takes { action: "install" | "cancel" | "remove" }. The person's
+    // own buttons: segment.allow_install governs only the agent's ae_segment_setup.
+    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/sam2") {
+      var mcpSam2 = getPanelMcp();
+      if (!mcpSam2 || !mcpSam2.sam2) {
+        sendJson(res, 503, { ok: false, error: { kind: "unavailable", message: "The MCP bundle is not loaded" } });
+        return;
+      }
+      var answerSam2 = function (promise) {
+        Promise.resolve(promise)
+          .then(function (out) {
+            sendJson(res, out && out.ok === false ? 409 : 200, out);
+          })
+          .catch(function (err) {
+            sendJson(res, 500, { ok: false, error: { kind: "internal", message: err && err.message ? err.message : String(err) } });
+          });
+      };
+      if (req.method === "GET") {
+        answerSam2(mcpSam2.sam2.status());
+        return;
+      }
+      readRequestBody(req, res, function (rawBody) {
+        var wantedSam2 = null;
+        try {
+          wantedSam2 = JSON.parse(rawBody);
+        } catch (e) {
+          wantedSam2 = null;
+        }
+        var sam2Action = wantedSam2 && typeof wantedSam2 === "object" ? wantedSam2.action : null;
+        if (sam2Action !== "install" && sam2Action !== "cancel" && sam2Action !== "remove") {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/sam2 requires JSON {action: \"install\"|\"cancel\"|\"remove\"}" } });
+          return;
+        }
+        if (sam2Action === "install") answerSam2(mcpSam2.sam2.install());
+        else if (sam2Action === "cancel") answerSam2(mcpSam2.sam2.cancel());
+        else answerSam2(mcpSam2.sam2.remove());
+      });
+      return;
+    }
+
     // Save diagnostics button: the same file as the ae_diagnostics tool.
     if (req.method === "POST" && reqUrl === "/admin/diagnostics") {
       readRequestBody(req, res, function () {

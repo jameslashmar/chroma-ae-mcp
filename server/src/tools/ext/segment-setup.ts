@@ -169,6 +169,7 @@ function notAllowedMessage(settingsPath: string | null, plan: InstallPlan | null
   return (
     `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. ` +
     `Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file}. ` +
+    `Or they can install SAM 2.1 themselves in that menu (SAM 2.1, Install), which needs neither. ` +
     `Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`
   );
 }

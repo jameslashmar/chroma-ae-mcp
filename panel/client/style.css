@@ -746,6 +746,47 @@ input:focus-visible {
 .sam3-accept input { margin: 0; }
 .sam3-actions { display: flex; gap: var(--gap-in); }
 
+/* A section's row: its button, then an "i" that explains it (what it is, how big it is here) on hover or focus. */
+.seg-row { display: flex; align-items: center; }
+.seg-row .menu-item { flex: 1 1 auto; min-width: 0; }
+.info-i {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0 10px 0 4px;
+  padding: 0;
+  border: 1px solid var(--text-muted);
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  font: italic 600 10px/13px Georgia, "Times New Roman", serif;
+  text-align: center;
+  cursor: help;
+}
+.info-i:hover,
+.info-i:focus-visible,
+.info-i[aria-expanded="true"] { border-color: var(--blue-text); color: var(--blue-text); }
+
+/* The one tooltip: outside the menu (its scroll box would clip it), placed by panel.js beside the "i". */
+.info-tip {
+  position: fixed;
+  z-index: 100;
+  width: 240px;
+  max-width: calc(100vw - 16px);
+  padding: 7px 9px;
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  color: var(--text-strong);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: pre-line;
+  word-break: break-word;
+  pointer-events: none;
+}
+.info-tip[hidden] { display: none; }
+
 .settings-version {
   padding: 5px 12px 3px;
   border-top: 1px solid var(--border);

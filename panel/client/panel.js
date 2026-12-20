@@ -226,11 +226,13 @@
     setSettingsStatus("");
     refreshCodeMode();
     refreshSegmentInstall();
+    sam2Refused = "";
     sam3Refused = "";
     $settingsMenu.hidden = false;
     $settingsBtn.setAttribute("aria-expanded", "true");
     var items = settingsItems();
     if (items.length) items[0].focus();
+    refreshSam2();
     refreshSam3();
   }
 
@@ -238,6 +240,7 @@
     if (!$settingsMenu || !$settingsBtn) return;
     $settingsMenu.hidden = true;
     $settingsBtn.setAttribute("aria-expanded", "false");
+    hideInfo();
     if (returnFocus) $settingsBtn.focus();
   }
 
@@ -1281,6 +1284,256 @@
     });
   }
 
+  // ---------- SAM 2.1 (gear menu) ----------
+  // The person's own install of SAM 2.1 and the runtime it runs on: the service's GET / POST /admin/sam2. The agent's
+  // ae_segment_setup installs only with "Allow segmentation install" on and the user's yes in the chat; these
+  // buttons are the person's, so they need neither.
+  var $sam2 = el("sam2-section");
+  var sam2View = null;
+  var sam2Open = false;
+  var sam2Busy = false;
+  var sam2Loading = false;
+  var sam2Timer = null;
+  var sam2Refused = "";
+
+  /** "898 MB", "3.8 GB". */
+  function aboutGb(bytes) {
+    if (bytes < 1e9) return Math.round(bytes / 1e6) + " MB";
+    return (bytes / 1e9).toFixed(1) + " GB";
+  }
+
+  function sam2Running() {
+    return !!(sam2View && sam2View.job && sam2View.job.state === "running");
+  }
+
+  function sam2Progress(job) {
+    if (job.step === "weights" && job.download_percent !== null) return { text: "Downloading the weights " + job.download_percent + "%", value: job.download_percent };
+    if (job.step === "weights") return { text: "Downloading and checking the weights", value: null };
+    if (job.step === "selftest") return { text: "Testing SAM 2.1", value: null };
+    if (job.step === "prune") return { text: "Finishing", value: null };
+    return { text: "Installing the runtime: " + job.step + ", " + Math.round(job.percent) + "%", value: job.percent };
+  }
+
+  /** The "i" beside SAM 2.1: what it is, and how big it is on this computer. */
+  function sam2InfoText(v) {
+    var what = "Meta's Segment Anything 2.1 (Apache-2.0, free to use). With it, ae_segment cuts a person or object out of a layer " +
+      "from a box or a few clicks and follows it through the shot as a matte. It runs on this computer" +
+      (v.gpu ? ", on the " + v.gpu : "") + "; nothing is uploaded.";
+    var size;
+    if (v.installed) size = "Installed" + (v.disk_bytes !== null ? ": " + aboutGb(v.disk_bytes) + " on disk" : "") + (v.sam3_installed ? ", SAM 3 included" : "") + ", in " + v.folder + ". Remove deletes it.";
+    else if (v.size && v.runtime) size = "Install downloads the SAM 2.1 " + v.model + " weights, " + aboutGb(v.size.download_bytes) + ". The runtime is already installed.";
+    else if (v.size) size = "Install downloads about " + aboutGb(v.size.download_bytes) + " (Python, PyTorch and the SAM 2.1 " + v.model + " weights) and uses about " + aboutGb(v.size.disk_bytes) + " in " + v.folder + ". Remove deletes it.";
+    else size = "Install downloads Python, PyTorch and the SAM 2.1 weights: 0.6 GB to about 5 GB, depending on the computer.";
+    return what + "\n\n" + size + "\n\nSAM 3 adds text prompts (\"the hand\"); its Download includes SAM 2.1.";
+  }
+
+  function renderSam2() {
+    if (!$sam2) return;
+    var v = sam2View;
+    $sam2.hidden = !v;
+    if (!v) return;
+    var running = sam2Running();
+    var failed = !running && !v.installed && v.job && v.job.state === "failed";
+    var cancelled = !running && !v.installed && v.job && v.job.state === "cancelled";
+    var progress = running ? sam2Progress(v.job) : null;
+    var state = running ? progress.text : v.installed ? "installed" : failed ? "failed" : "not installed";
+    el("sam2-state").textContent = state;
+    el("sam2-toggle").setAttribute("aria-expanded", sam2Open ? "true" : "false");
+    el("sam2-body").hidden = !sam2Open;
+
+    var detail;
+    if (running) detail = progress.text + ". You can close this menu.";
+    else if (v.installed) detail = "Installed (" + v.model + ")" + (v.disk_bytes !== null ? ", " + aboutGb(v.disk_bytes) + " on disk" : "") + ".";
+    else {
+      detail = (cancelled ? "Cancelled. " : "") + "Not installed.";
+      if (v.size && v.runtime) detail += " Install downloads the " + v.model + " weights, " + aboutGb(v.size.download_bytes) + ".";
+      else if (v.size) detail += " Install downloads about " + aboutGb(v.size.download_bytes) + " and uses about " + aboutGb(v.size.disk_bytes) + ".";
+    }
+    el("sam2-detail").textContent = detail;
+
+    var bar = el("sam2-bar");
+    bar.hidden = !running;
+    if (running) {
+      if (progress.value === null) bar.removeAttribute("value");
+      else bar.value = progress.value;
+    }
+
+    var error = sam2Refused;
+    if (!error && failed) error = "Failed: " + v.job.error;
+    if (!error && !running && !v.installed && v.blocked) error = v.blocked.message;
+    el("sam2-error").textContent = error || "";
+    el("sam2-error").hidden = !error;
+
+    var install = el("sam2-install");
+    install.hidden = v.installed || running;
+    install.disabled = sam2Busy || !!v.blocked;
+    el("sam2-cancel").hidden = !running;
+    el("sam2-cancel").disabled = sam2Busy;
+    el("sam2-remove").hidden = !v.installed;
+    el("sam2-remove").disabled = sam2Busy;
+    refreshInfo("sam2-info");
+  }
+
+  function scheduleSam2() {
+    if (sam2Timer) clearTimeout(sam2Timer);
+    sam2Timer = null;
+    if (settingsOpen() && sam2Running()) sam2Timer = setTimeout(refreshSam2, 1000);
+  }
+
+  function applySam2(err, statusCode, body) {
+    var wasRunning = sam2Running();
+    if (!err && body && body.ok === true) {
+      sam2View = body;
+      if (sam2Running() && !wasRunning) sam2Open = true;
+    } else if (!err && body && body.error) {
+      sam2Refused = body.error.message;
+    }
+    renderSam2();
+    scheduleSam2();
+    // An install that ended changes what SAM 3's section offers (the runtime and SAM 2.1 are there now, or not).
+    if (wasRunning && !sam2Running()) refreshSam3();
+  }
+
+  function refreshSam2() {
+    if (!$sam2 || sam2Loading) return;
+    sam2Loading = true;
+    requestService("GET", "/admin/sam2", function (err, statusCode, body) {
+      sam2Loading = false;
+      applySam2(err, statusCode, body);
+    }, 30000);
+  }
+
+  function postSam2(request) {
+    if (sam2Busy) return;
+    sam2Busy = true;
+    sam2Refused = "";
+    renderSam2();
+    requestService("POST", "/admin/sam2", request, function (err, statusCode, body) {
+      sam2Busy = false;
+      if (err) sam2Refused = err.message;
+      applySam2(err, statusCode, body);
+      if (sam2Refused) {
+        logUi("err", "SAM 2.1: " + sam2Refused);
+        refreshSam2();
+      }
+    }, 60000);
+  }
+
+  function bindSam2() {
+    if (!$sam2) return;
+    el("sam2-toggle").addEventListener("click", function () {
+      sam2Open = !sam2Open;
+      renderSam2();
+    });
+    el("sam2-install").addEventListener("click", function () {
+      postSam2({ action: "install" });
+    });
+    el("sam2-cancel").addEventListener("click", function () {
+      postSam2({ action: "cancel" });
+    });
+    el("sam2-remove").addEventListener("click", function () {
+      var v = sam2View;
+      if (!v) return;
+      if (v.sam3_installed && !v.python_setting) {
+        sam2Refused = "SAM 3 runs on this runtime, so removing it would delete SAM 3 too. Remove SAM 3 first.";
+        renderSam2();
+        return;
+      }
+      closeSettings(false);
+      confirmInPanel({
+        title: "Remove SAM 2.1?",
+        body: v.python_setting
+          ? "Deletes the managed Python, packages and caches in " + v.folder + ". The weights stay: your segment.python setting uses them."
+          : "Deletes the segmentation runtime and SAM 2.1's weights" + (v.disk_bytes !== null ? " (" + aboutGb(v.disk_bytes) + ")" : "") + " from " + v.folder + ". ae_segment will not run until it is installed again.",
+        yes: "Remove",
+        focusBack: $settingsBtn
+      }, function () {
+        postSam2({ action: "remove" });
+      });
+    });
+  }
+
+  // ---------- The "i" beside a section: what it is and how big it is, on hover or focus ----------
+  // One tooltip element outside the menu, because the menu's scroll box would clip one inside it. Hover or focus
+  // shows it; a click keeps it open until the pointer or focus leaves.
+  var $infoTip = el("info-tip");
+  var infoFor = null;
+  var infoPinned = false;
+
+  function infoText(id) {
+    if (id === "sam2-info") return sam2View ? sam2InfoText(sam2View) : "";
+    if (id === "sam3-info") return sam3View ? sam3InfoText(sam3View) : "";
+    return "";
+  }
+
+  function placeInfo(btn) {
+    var r = btn.getBoundingClientRect();
+    var w = $infoTip.offsetWidth;
+    var h = $infoTip.offsetHeight;
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var left = Math.max(8, Math.min(r.right - w, vw - w - 8));
+    var top = r.bottom + 6;
+    if (top + h > vh - 8) top = Math.max(8, r.top - h - 6);
+    $infoTip.style.left = left + "px";
+    $infoTip.style.top = top + "px";
+  }
+
+  function showInfo(btn) {
+    if (!$infoTip) return;
+    var text = infoText(btn.id);
+    if (!text) return;
+    if (infoFor && infoFor !== btn) infoFor.setAttribute("aria-expanded", "false");
+    infoFor = btn;
+    $infoTip.textContent = text;
+    $infoTip.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    placeInfo(btn);
+  }
+
+  function hideInfo() {
+    if (!$infoTip) return;
+    $infoTip.hidden = true;
+    if (infoFor) infoFor.setAttribute("aria-expanded", "false");
+    infoFor = null;
+    infoPinned = false;
+  }
+
+  /** A section re-rendered (an install's progress): keep its open tooltip current. */
+  function refreshInfo(id) {
+    if (infoFor && infoFor.id === id && !$infoTip.hidden) showInfo(infoFor);
+  }
+
+  function bindInfo() {
+    if (!$infoTip) return;
+    var ids = ["sam2-info", "sam3-info"];
+    for (var i = 0; i < ids.length; i++) {
+      (function (btn) {
+        if (!btn) return;
+        btn.addEventListener("mouseenter", function () {
+          showInfo(btn);
+        });
+        btn.addEventListener("mouseleave", function () {
+          if (!infoPinned && document.activeElement !== btn) hideInfo();
+        });
+        btn.addEventListener("focus", function () {
+          showInfo(btn);
+        });
+        btn.addEventListener("blur", function () {
+          hideInfo();
+        });
+        btn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          if (infoFor === btn && infoPinned) hideInfo();
+          else {
+            showInfo(btn);
+            infoPinned = true;
+          }
+        });
+      })(el(ids[i]));
+    }
+  }
+
   // ---------- SAM 3 (gear menu) ----------
   // The one place SAM 3 is installed or removed: the service's GET / POST /admin/sam3. No MCP tool can do either.
   var $sam3 = el("sam3-section");
@@ -1305,6 +1558,17 @@
     if (job.step === "selftest") return { text: "Testing SAM 3", value: null };
     if (job.step === "prune") return { text: "Finishing", value: null };
     return { text: "Installing the runtime: " + job.step + ", " + Math.round(job.percent) + "%", value: job.percent };
+  }
+
+  /** The "i" beside SAM 3: what it is, and how big it is on this computer. */
+  function sam3InfoText(v) {
+    var what = "Meta's SAM 3. It adds text prompts: ae_segment finds and cuts out what you name (\"the hand\", \"phone screen\"), " +
+      "as well as boxes and clicks. Meta's SAM License, not open source: you accept it below before the download. " +
+      "It runs on this computer; nothing is uploaded.";
+    var size;
+    if (v.installed) size = "Installed: " + aboutGb(v.bytes) + ". Remove deletes SAM 3 only; SAM 2.1 stays.";
+    else size = "Download: " + aboutGb(v.size.sam3_bytes) + (v.size.extra_bytes > 0 ? ", plus about " + aboutGb(v.size.extra_bytes) + " for the runtime and SAM 2.1, which come with it" : "") + ".";
+    return what + "\n\n" + size;
   }
 
   function renderSam3() {
@@ -1364,6 +1628,7 @@
     el("sam3-cancel").disabled = sam3Busy;
     el("sam3-remove").hidden = !v.installed;
     el("sam3-remove").disabled = sam3Busy;
+    refreshInfo("sam3-info");
   }
 
   function scheduleSam3() {
@@ -1373,8 +1638,8 @@
   }
 
   function applySam3(err, statusCode, body) {
+    var wasRunning = sam3Running();
     if (!err && body && body.ok === true) {
-      var wasRunning = sam3Running();
       sam3View = body;
       if (sam3Running() && !wasRunning) sam3Open = true;
     } else if (!err && body && body.error) {
@@ -1382,6 +1647,8 @@
     }
     renderSam3();
     scheduleSam3();
+    // A download that ended changes SAM 2.1's section: it brings the runtime and SAM 2.1 large.
+    if (wasRunning && !sam3Running()) refreshSam2();
   }
 
   function refreshSam3() {
@@ -2386,7 +2653,9 @@
     renderRegister();
     bindCodeMode();
     bindSegmentInstall();
+    bindSam2();
     bindSam3();
+    bindInfo();
     refreshCodeMode();
     relayout();
 

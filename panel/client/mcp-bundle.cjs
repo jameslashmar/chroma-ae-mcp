@@ -28358,13 +28358,13 @@ async function respondToDialog(args) {
   } else {
     const psArgs = ["-Mode", "respond", "-Handle", String(args.handle), "-Button", args.button, ...aePidArgs()];
     let early = null;
-    const refuse3 = (error62, message, extra2 = {}) => {
+    const refuse4 = (error62, message, extra2 = {}) => {
       early = { ok: false, error: error62, message: `"${args.button}" was NOT pressed: ${message}`, handle: args.handle, button: args.button, ...extra2 };
     };
     if (meta3?.painted || meta3?.shown?.painted) {
       const seen = meta3.shown;
       if (!seen) {
-        refuse3("dialog_not_listed", "ae_dialogs has not shown this dialog yet. Call ae_dialogs, read it, then answer.");
+        refuse4("dialog_not_listed", "ae_dialogs has not shown this dialog yet. Call ae_dialogs, read it, then answer.");
       } else {
         const fresh = await listDialogsInternal({ screenshots: true });
         if (!fresh.ok) {
@@ -28374,15 +28374,15 @@ async function respondToDialog(args) {
           if (!d) {
             early = { ok: false, error: "dialog_gone", handle: args.handle, button: args.button };
           } else if (d.unattended === void 0) {
-            refuse3("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
+            refuse4("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
           } else {
             shown = d;
             const cancelOnly = labelKey(args.button) === "cancel";
             const sameText3 = textKey(d.text, cancelOnly) === textKey(seen.text, cancelOnly);
             if (d.title !== seen.title || !sameText3 || d.buttons.map((b) => b.name).join("|") !== seen.buttons || (d.default_button ?? null) !== seen.default_button || (d.window_rect ?? "") !== seen.rect) {
-              refuse3("dialog_changed", "this dialog is not the one ae_dialogs showed (its title, text, buttons, default button or position differ now). List the dialogs again.");
+              refuse4("dialog_changed", "this dialog is not the one ae_dialogs showed (its title, text, buttons, default button or position differ now). List the dialogs again.");
             } else if (fresh.dialogs.length > 1 && fresh.dialogs[0].handle !== args.handle) {
-              refuse3("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
+              refuse4("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
             } else {
               const decision = decidePaintedKey(d.buttons, args.button);
               if (decision.action === "refuse") {
@@ -28397,29 +28397,29 @@ async function respondToDialog(args) {
                   ...d.unattended ? { unattended: d.unattended } : {}
                 };
               } else if (args.check) {
-                refuse3("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
+                refuse4("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
               } else if (decision.action === "click" && !d.window_rect) {
-                refuse3("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
+                refuse4("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
               } else if (
                 // The label as read, not only the name asked for: "Deete" asked matches a "De|ete" read as Delete.
                 [d.buttons[decision.index].name, d.buttons[decision.index].raw_name ?? ""].some(isDestructiveButton) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
               ) {
-                refuse3(
+                refuse4(
                   "refused_destructive_button",
                   `its label "${d.buttons[decision.index].name}" reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
                 );
               } else if ((d.buttons.length > 1 || d.other_pill_unread === true) && [args.button, d.buttons[decision.index].name].some((n) => isSaveQuestionAnswer(`${d.title} ${d.text}`, n)) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
-                refuse3(
+                refuse4(
                   "refused_destructive_dialog",
                   `the text of this dialog asks about saving or about changes, so every answer except Cancel and Close ("${d.buttons[decision.index].name}" included) saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
               } else if (decision.action === "click" && !KNOWN_ANSWER.test(labelKey(d.buttons[decision.index].name)) && (args.user_instruction ?? "").trim().length === 0) {
-                refuse3(
+                refuse4(
                   "refused_unverified_button",
                   `on a dialog AE painted itself only OK, Yes, Continue, Cancel, No and Close are clicked without the user. "${d.buttons[decision.index].name}" (another button, the same words in another language, or a label OCR may have misread) is clicked only with a user_instruction quoting the user's pick: ask the user which button (the screenshot shows the dialog), then answer with their words.`
                 );
               } else if ((decision.action === "enter" || decision.action === "click" && OK_LIKE.test(labelKey(args.button))) && (d.buttons.length > 1 || d.other_pill_unread === true) && DESTRUCTIVE_BODY_PATTERN.test(d.text) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
-                refuse3(
+                refuse4(
                   "refused_destructive_dialog",
                   `the text of this dialog talks about replacing, overwriting, deleting, discarding or losing something, so OK on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
@@ -28437,7 +28437,7 @@ async function respondToDialog(args) {
     } else {
       const fresh = await listDialogsInternal({ screenshots: false });
       if (fresh.ok && fresh.dialogs.length > 1 && fresh.dialogs[0].handle !== args.handle && fresh.dialogs.some((x) => x.handle === args.handle)) {
-        refuse3("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
+        refuse4("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
       } else if (args.check) {
         psArgs.push("-Check", args.check);
       }
@@ -52991,14 +52991,14 @@ function snapshotOutput(fullPath, check2, scale, maxSize, hostResult) {
   };
 }
 async function saveChosenFrames(args, ctx, framesDir, opId) {
-  const refuse3 = (error62, message) => ({ ok: false, error: error62, message });
-  if (!args.save_to) return refuse3("save_to_required", "`frames` and `times` are for `save_to: { folder }`. Nothing was rendered.");
-  if (args.frames === void 0 === (args.times === void 0)) return refuse3("frames_or_times", "Pass either `frames` or `times` with `save_to`, not both and not neither. Nothing was rendered.");
-  if (args.time !== void 0) return refuse3("time_with_save_to", "`time` is for one snapshot; with `save_to` pass `frames` or `times`. Nothing was rendered.");
+  const refuse4 = (error62, message) => ({ ok: false, error: error62, message });
+  if (!args.save_to) return refuse4("save_to_required", "`frames` and `times` are for `save_to: { folder }`. Nothing was rendered.");
+  if (args.frames === void 0 === (args.times === void 0)) return refuse4("frames_or_times", "Pass either `frames` or `times` with `save_to`, not both and not neither. Nothing was rendered.");
+  if (args.time !== void 0) return refuse4("time_with_save_to", "`time` is for one snapshot; with `save_to` pass `frames` or `times`. Nothing was rendered.");
   const { folder } = args.save_to;
   const overwrite = args.save_to.overwrite === true;
   const folderProblem = checkSaveFolder(folder);
-  if (folderProblem) return refuse3(folderProblem.code, folderProblem.message);
+  if (folderProblem) return refuse4(folderProblem.code, folderProblem.message);
   fs35.mkdirSync(framesDir, { recursive: true });
   try {
     return await ctx.queue.run(`ae_snapshot_frame(${args.comp_id} save_to)`, async () => {
@@ -53012,17 +53012,17 @@ async function saveChosenFrames(args, ctx, framesDir, opId) {
       const comp = info.result ?? {};
       const fps = typeof comp.fps === "number" && comp.fps > 0 ? comp.fps : 0;
       const duration3 = typeof comp.duration === "number" ? comp.duration : 0;
-      if (fps === 0 || duration3 <= 0) return refuse3("comp_unreadable", `Could not read the frame rate and duration of comp ${args.comp_id}. Nothing was rendered.`);
+      if (fps === 0 || duration3 <= 0) return refuse4("comp_unreadable", `Could not read the frame rate and duration of comp ${args.comp_id}. Nothing was rendered.`);
       const compName = typeof comp.name === "string" ? comp.name : `comp${args.comp_id}`;
       const plan2 = planFrames({ frames: args.frames, times: args.times }, fps, duration3);
-      if (plan2.problem) return refuse3(plan2.problem.code, plan2.problem.message);
+      if (plan2.problem) return refuse4(plan2.problem.code, plan2.problem.message);
       const lastFrame = Math.max(0, Math.round(duration3 * fps) - 1);
       const targets = plan2.picks.map((p) => ({ ...p, dest: path36.join(folder, savedFrameName(compName, p.frame, lastFrame)) }));
       if (!overwrite) {
         const taken = targets.filter((t) => fs35.existsSync(t.dest)).map((t) => t.dest);
         if (taken.length > 0) {
           return {
-            ...refuse3("file_exists", `${taken.length} file(s) already exist and overwrite is not set; nothing was rendered or written: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}.`),
+            ...refuse4("file_exists", `${taken.length} file(s) already exist and overwrite is not set; nothing was rendered or written: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}.`),
             existing: taken.slice(0, 50)
           };
         }
@@ -95413,21 +95413,21 @@ async function planInstall(root, helperScript, opts = {}) {
     notes,
     summary: ""
   });
-  const refuse3 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
+  const refuse4 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
   const unsupported = unsupportedReason(deps.platform, deps.arch);
-  if (unsupported) return refuse3(base(null), "unsupported_platform", unsupported);
+  if (unsupported) return refuse4(base(null), "unsupported_platform", unsupported);
   const rp = rootProblem(root, deps);
-  if (rp) return refuse3(base(null), "root_invalid", rp);
+  if (rp) return refuse4(base(null), "root_invalid", rp);
   const probe = await probeGpus(deps, t.probeMs);
   if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
   const choice = chooseBuild({ platform: deps.platform, arch: deps.arch, gpus: probe.gpus, device: opts.device });
   notes.push(...choice.notes);
   const plan2 = base(choice);
   plan2.gpus = probe.gpus;
-  if (!choice.lock) return refuse3(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
+  if (!choice.lock) return refuse4(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
   const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
   const bad4 = models.filter((m) => m !== "sam3" && !MODEL_NAMES.includes(m));
-  if (bad4.length) return refuse3(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
+  if (bad4.length) return refuse4(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
   const wantsSam3 = models.includes("sam3");
   if (wantsSam3 && !models.some((m) => m !== "sam3")) {
     models.unshift(DEFAULT_MODEL[choice.device]);
@@ -95438,7 +95438,7 @@ async function planInstall(root, helperScript, opts = {}) {
   if (wantsSam3) {
     plan2.sam3 = { license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url }, page: SAM3_PAGE_URL, bytes: SAM3_BYTES, steps: SAM3_PANEL_STEPS };
     const alreadyHere = (await findSam3(layout.hfHome, deps)).ok;
-    if (!alreadyHere && choice.device !== "cuda") return refuse3(plan2, "sam3_device_unsupported", choice.device === "mps" ? SAM3_APPLE_MESSAGE : SAM3_NO_GPU_MESSAGE);
+    if (!alreadyHere && choice.device !== "cuda") return refuse4(plan2, "sam3_device_unsupported", choice.device === "mps" ? SAM3_APPLE_MESSAGE : SAM3_NO_GPU_MESSAGE);
   }
   const lockDir = lockDirOf(helperScript, opts, deps.platform);
   const lockPath = lockDir ? opts.lockDir ? path64.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
@@ -95450,7 +95450,7 @@ async function planInstall(root, helperScript, opts = {}) {
     const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
     plan2.long_paths = { deepest_chars: need.deepest, limit_chars: WIN_MAX_PATH_CHARS, needed: need.needed, enabled };
     if (need.needed && enabled !== true) {
-      return refuse3(
+      return refuse4(
         plan2,
         "long_paths",
         `The segmentation folder ${root} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over ${WIN_MAX_PATH_CHARS}, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). Set the segment root setting to a short folder such as C:\\chroma-seg, or have an administrator set LongPathsEnabled to 1, then install again.`
@@ -95463,15 +95463,15 @@ async function planInstall(root, helperScript, opts = {}) {
   plan2.free_bytes = await freeBytes(root, deps, t.probeMs);
   if (plan2.free_bytes === null) notes.push(`Free space on ${root}'s drive could not be read; the install needs about ${gb2(plan2.required_free_bytes)}.`);
   else if (plan2.free_bytes < plan2.required_free_bytes) {
-    return refuse3(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
+    return refuse4(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
   }
-  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse3(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
+  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse4(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
   const unknown2 = await unknownEntries(root, deps.fs);
   if (unknown2.length > 0 && !deps.fs.existsSync(layout.marker)) {
-    return refuse3(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
+    return refuse4(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
   }
   if (opts.requireHelper !== false && (!helperScript || !deps.fs.existsSync(helperScript))) {
-    return refuse3(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
+    return refuse4(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
   }
   const s = plan2.sizes;
   const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
@@ -99054,7 +99054,7 @@ function sameDir(a, b) {
 function notAllowedMessage(settingsPath, plan2) {
   const file2 = settingsPath ?? "settings.json in the server's data folder";
   const what = plan2?.ok ? `An install would download: ${plan2.summary}` : "An install downloads a Python runtime, PyTorch and the SAM 2.1 weights (0.6 to about 5 GB, depending on the GPU and the model).";
-  return `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file2}. Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`;
+  return `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file2}. Or they can install SAM 2.1 themselves in that menu (SAM 2.1, Install), which needs neither. Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`;
 }
 function progressView(p) {
   return {
@@ -115982,13 +115982,137 @@ init_quarantine();
 init_queue();
 init_render_gate();
 
+// src/segment/sam2-panel.ts
+init_instance();
+init_settings();
+init_manifest2();
+init_install();
+init_paths2();
+init_worker();
+var SAM2_LICENSE = { name: "Apache-2.0", url: "https://www.apache.org/licenses/LICENSE-2.0" };
+var refuse2 = (kind, message) => ({ ok: false, error: { kind, message } });
+var FLEET = "This is a hidden instance of a Chroma AE fleet. Install or remove SAM 2.1 from your own After Effects.";
+function panelSam2Model(seg) {
+  const m = seg?.model;
+  return m && MODEL_NAMES.includes(m) ? m : DEFAULT_SEGMENT_MODEL;
+}
+function createSam2Panel(options) {
+  let job = null;
+  let shutdownHooked = false;
+  let disk = null;
+  const platform = () => options.installDeps?.platform ?? process.platform;
+  const helperPath = () => options.helper !== void 0 ? options.helper : locateHelper();
+  const fsOps = () => options.installDeps?.fs;
+  function segment() {
+    options.settings.refreshIfChanged();
+    return options.settings.get().segment;
+  }
+  const rootNow = () => segRoot(segment(), options.dataDir);
+  const installing2 = () => job !== null && job.progress().state === "running";
+  const workersIn = (root) => segmentWorkers().filter((w) => w.root.toLowerCase() === root.toLowerCase());
+  const common = () => ({ deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts });
+  async function status() {
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const model2 = panelSam2Model(seg);
+    const running2 = installing2();
+    const st = await installStatus(root, helperPath(), { ...common(), models: [model2], probe: false, segmentPython: seg.python ?? void 0 });
+    const installed = st.installed && st.models[model2].present && !running2;
+    const plan2 = !installed && !running2 && !st.installed && st.supported ? await planInstall(root, helperPath(), { ...common(), models: [model2] }) : null;
+    let size = null;
+    if (!installed) {
+      if (st.installed) size = { download_bytes: MODELS[model2].bytes, disk_bytes: MODELS[model2].bytes };
+      else if (plan2?.sizes) size = { download_bytes: plan2.sizes.download_bytes, disk_bytes: plan2.sizes.disk_bytes };
+    }
+    if (installed && (!disk || disk.root !== root)) disk = { root, bytes: await diskUsage(root, fsOps()) };
+    const other = runningInstall(root, platform());
+    let blocked = null;
+    if (instanceId() !== null) blocked = { code: "fleet_instance", message: FLEET };
+    else if (!st.supported) blocked = { code: "unsupported_platform", message: st.reason ?? "This computer cannot run the segmentation runtime." };
+    else if (!installed && other?.state === "running" && !running2) blocked = { code: "install_running", message: "Another segmentation install is running (SAM 3's, or one the agent started). Wait for it to end." };
+    else if (!installed && plan2?.refusal) blocked = { code: plan2.refusal.code, message: plan2.refusal.message };
+    const p = job?.progress() ?? null;
+    const gpu = st.gpu ?? plan2?.gpu ?? null;
+    return {
+      ok: true,
+      model: model2,
+      installed,
+      runtime: st.installed,
+      size,
+      disk_bytes: installed && disk ? disk.bytes : null,
+      folder: root,
+      device: st.device ?? plan2?.device ?? null,
+      gpu: gpu ? gpu.name : null,
+      blocked,
+      job: p ? { state: p.state, step: p.step, percent: p.percent, download_percent: p.download_percent ?? null, error: p.error?.message ?? null } : null,
+      sam3_installed: st.sam3.present,
+      python_setting: !!seg.python,
+      license: { ...SAM2_LICENSE },
+      model_page: `https://huggingface.co/${MODELS[model2].repo}`
+    };
+  }
+  async function install() {
+    if (instanceId() !== null) return refuse2("fleet_instance", FLEET);
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const model2 = panelSam2Model(seg);
+    if (installing2()) return status();
+    if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "Another segmentation install is running (SAM 3's, or one the agent started). Wait for it to end.");
+    try {
+      job = startInstall(root, helperPath(), { ...common(), models: [model2] });
+    } catch (e) {
+      if (e instanceof InstallError) return refuse2(e.code, e.message);
+      throw e;
+    }
+    disk = null;
+    if (!shutdownHooked) {
+      shutdownHooked = true;
+      onSegmentShutdown(() => {
+        killInstallsSync();
+      });
+    }
+    options.log?.("ok", `SAM 2.1 install started (${model2})`);
+    void job.promise.then((o) => {
+      if (o.ok) for (const w of workersIn(root)) w.invalidate();
+      options.log?.(o.ok ? "ok" : "err", o.ok ? `SAM 2.1 installed (${model2})` : `SAM 2.1 not installed: ${o.error?.code}: ${o.error?.message}`);
+    });
+    return status();
+  }
+  async function cancel() {
+    if (job && installing2()) {
+      await cancelInstall(job.root, { platform: platform() });
+      options.log?.("warn", "SAM 2.1 install cancelled");
+    }
+    return status();
+  }
+  async function remove() {
+    if (instanceId() !== null) return refuse2("fleet_instance", FLEET);
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const scope = seg.python ? "managed" : "all";
+    if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "An install is running into the segmentation folder. Cancel it or wait for it to end.");
+    const st = await installStatus(root, helperPath(), { ...common(), probe: false });
+    if (scope === "all" && st.sam3.present) return refuse2("sam3_installed", "SAM 3 runs on this runtime, so removing it would delete SAM 3 too. Remove SAM 3 in its section first. Nothing was deleted.");
+    const helpers = workersIn(root);
+    if (helpers.some((h) => h.busy)) return refuse2("segment_running", "An ae_segment run is using the model now. Wait for it to end.");
+    for (const h of helpers) await h.stop();
+    const out = await removeRuntime(root, { scope, deps: options.installDeps });
+    if (!out.ok) return refuse2(out.error?.code ?? "failed", out.error?.message ?? "Nothing was deleted.");
+    job = null;
+    disk = null;
+    options.log?.("ok", scope === "managed" ? "SAM 2.1's managed runtime removed (the segment.python setting's weights stay)" : "SAM 2.1 and the segmentation runtime removed");
+    return status();
+  }
+  return { status, install, cancel, remove };
+}
+
 // src/segment/sam3-panel.ts
 init_instance();
 init_manifest2();
 init_install();
 init_paths2();
 init_worker();
-var refuse2 = (kind, message) => ({ ok: false, error: { kind, message } });
+var refuse3 = (kind, message) => ({ ok: false, error: { kind, message } });
 function createSam3Panel(options) {
   let job = null;
   let shutdownHooked = false;
@@ -116036,17 +116160,17 @@ function createSam3Panel(options) {
     };
   }
   async function download(request3) {
-    if (request3?.accept_license !== true) return refuse2("license_not_accepted", `Download needs Meta's ${SAM3_LICENSE.name} accepted first: tick the box. Nothing was downloaded.`);
-    if (instanceId() !== null) return refuse2("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects.");
+    if (request3?.accept_license !== true) return refuse3("license_not_accepted", `Download needs Meta's ${SAM3_LICENSE.name} accepted first: tick the box. Nothing was downloaded.`);
+    if (instanceId() !== null) return refuse3("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects.");
     const root = rootNow();
     if (downloading()) return status();
-    if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "Another segmentation install is running. Wait for it to end.");
+    if (runningInstall(root, platform())?.state === "running") return refuse3("install_running", "Another segmentation install is running. Wait for it to end.");
     const now = options.installDeps?.now?.() ?? Date.now();
     options.settings.recordSam3LicenseAcceptance({ license: SAM3_LICENSE.name, url: SAM3_LICENSE.url, accepted_at: new Date(now).toISOString() });
     try {
       job = startInstall(root, helperPath(), { deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts, models: ["sam3"] });
     } catch (e) {
-      if (e instanceof InstallError) return refuse2(e.code, e.message);
+      if (e instanceof InstallError) return refuse3(e.code, e.message);
       throw e;
     }
     if (!shutdownHooked) {
@@ -116070,13 +116194,13 @@ function createSam3Panel(options) {
     return status();
   }
   async function remove() {
-    if (instanceId() !== null) return refuse2("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Remove SAM 3 from your own After Effects.");
+    if (instanceId() !== null) return refuse3("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Remove SAM 3 from your own After Effects.");
     const root = rootNow();
     const helpers = workersIn(root);
-    if (helpers.some((h) => h.busy)) return refuse2("segment_running", "An ae_segment run is using the model now. Wait for it to end.");
+    if (helpers.some((h) => h.busy)) return refuse3("segment_running", "An ae_segment run is using the model now. Wait for it to end.");
     for (const h of helpers) await h.stop();
     const out = await removeSam3(root, { deps: options.installDeps });
-    if (!out.ok) return refuse2(out.error?.code ?? "failed", out.error?.message ?? "Nothing was deleted.");
+    if (!out.ok) return refuse3(out.error?.code ?? "failed", out.error?.message ?? "Nothing was deleted.");
     job = null;
     options.log?.("ok", "SAM 3 removed");
     return status();
@@ -116390,6 +116514,7 @@ data: ${JSON.stringify(msg)}
       return { allow_install: store.get().segment.allow_install };
     },
     setAllowSegmentInstall: (on) => ({ allow_install: ctx.settings.setSegmentAllowInstall(on).segment.allow_install }),
+    sam2: createSam2Panel({ settings: ctx.settings, dataDir: resolvedDataDir, log }),
     sam3: createSam3Panel({ settings: ctx.settings, dataDir: resolvedDataDir, log })
   };
 }

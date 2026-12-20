@@ -24,6 +24,7 @@ import type { PeersFn } from "./instances.js";
 import { adoptStoppedQuarantine, defaultDataDir, QuarantineStore } from "./quarantine.js";
 import { SingleWriterQueue } from "./queue.js";
 import { renderGate, renderGateMessage, type RenderGateInfo } from "./render-gate.js";
+import { createSam2Panel, type Sam2Panel } from "./segment/sam2-panel.js";
 import { createSam3Panel, type Sam3Panel } from "./segment/sam3-panel.js";
 import { shutdownSegment } from "./segment/worker.js";
 import { configureAerenderStore, getDefaultAerenderRegistry, peerJobsReader, removeIdleAerenderMirror, teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
@@ -159,6 +160,8 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   /** The panel's "Allow segmentation install" menu item (GET / POST /admin/segment): whether ae_segment_setup may install. Only the panel sets it; no tool can. */
   segmentSettings: () => { allow_install: boolean };
   setAllowSegmentInstall: (on: boolean) => { allow_install: boolean };
+  /** The settings menu's SAM 2.1 section (GET / POST /admin/sam2): the person's own Install, Cancel and Remove. */
+  sam2: Sam2Panel;
   /** The settings menu's SAM 3 section (GET / POST /admin/sam3): install and remove are the person's alone. */
   sam3: Sam3Panel;
 } {
@@ -490,6 +493,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
       return { allow_install: store.get().segment.allow_install };
     },
     setAllowSegmentInstall: (on: boolean) => ({ allow_install: (ctx.settings as SettingsStore).setSegmentAllowInstall(on).segment.allow_install }),
+    sam2: createSam2Panel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, log }),
     sam3: createSam3Panel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, log }),
   };
 }
