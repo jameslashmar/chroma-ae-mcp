@@ -33,6 +33,16 @@ export const DRAFT_MIN_AREA_SHARE = 1 / 2000;
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 const r4 = (v: number): number => Math.round(v * 10000) / 10000;
 
+/**
+ * A time on the comp's frame grid: rounded to the nearest frame, then kept inside [0, duration - one frame]. The draft is made at
+ * a frame, and a track's keys sit on frames, so a time between two frames would be interpolated between keys.
+ */
+export function snapToFrame(time: number, fps: number, duration: number): number {
+  const rate = fps > 0 ? fps : 25;
+  const last = Math.max(0, duration - 1 / rate);
+  return Math.min(last, Math.max(0, Math.round(time * rate) / rate));
+}
+
 /** What a layer's comment says about the draft: its role and where `create` put it. Null for any other comment. */
 export function parseDraftComment(comment: unknown): { role: DraftRole | "outline"; at?: Vec2; time?: number; track?: string } | null {
   if (typeof comment !== "string" || !comment.startsWith(DRAFT_MARK)) return null;

@@ -35,7 +35,7 @@ import { fail, PlanarError, resolveTrackSource, TrackSourceSchema } from "./plan
 import { encodePng } from "./png-utils.js";
 import { LABEL_DRAFT, LABEL_DRAFT_FIRST, LABEL_DRAFT_NOW } from "./proof-labels.js";
 import { drawGivenCornersProof, queued, readComp, renderFrame } from "./screenrep.js";
-import { DraftError, DRAFT_NAMES, DRAFT_ROLES, draftErrorResult, draftPoints, draftState, readDraftHost, type HostDraftRead } from "./screendraft-core.js";
+import { DraftError, DRAFT_NAMES, DRAFT_ROLES, draftErrorResult, draftPoints, draftState, readDraftHost, snapToFrame, type HostDraftRead } from "./screendraft-core.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
 const TOOL = "ae_screen_draft";
@@ -143,6 +143,15 @@ export function followKeys(track: PlanarTrack, corners: Vec2[], time: number, du
     times.push(r4(f.time));
     out.push((q as Vec2[]).map((p) => [r4(p[0]), r4(p[1])] as Vec2));
   }
+  // The corners were given at `time`, and the track re-based there is the identity: a key of its own, so the draft sits on them
+  // exactly at `time` when no solved frame falls on it (a track solved every second frame, or off the comp's grid).
+  const tk = r4(time);
+  if (times.length > 0 && !times.some((x) => Math.abs(x - tk) < 5e-5) && tk >= 0 && tk <= duration + 1e-9) {
+    let at = times.findIndex((x) => x > tk);
+    if (at < 0) at = times.length;
+    times.splice(at, 0, tk);
+    out.splice(at, 0, corners.map((c) => [r4(c[0]), r4(c[1])] as Vec2));
+  }
   return times.length >= 2 ? { times, corners: out } : null;
 }
 
@@ -192,8 +201,8 @@ async function draftCreate(ctx: ToolContext, args: AeScreenDraftArgs): Promise<R
     if (stale) notes.push(stale);
     const comp = await readComp(ctx, opId, args.comp_id, undefined, TOOL);
     const fps = comp.fps > 0 ? comp.fps : 25;
-    const last = Math.max(0, comp.duration - 1 / fps);
-    const time = Math.min(last, Math.max(0, args.time ?? (comp.time >= 0 && comp.time <= comp.duration ? comp.time : 0)));
+    // On the comp's frame grid: a track's keys sit on frames, and the receipt compares the nulls with the corners at this time.
+    const time = snapToFrame(args.time ?? (comp.time >= 0 && comp.time <= comp.duration ? comp.time : 0), fps, comp.duration);
     let corners: Vec2[];
     let source: string;
     let trackId: string | undefined;
