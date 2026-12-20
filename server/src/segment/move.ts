@@ -33,7 +33,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { instanceId } from "../instance.js";
 import type { SettingsStore } from "../settings.js";
-import { folderKey, rootUses, setMoving } from "./activity.js";
+import { IN_USE_DIR, folderKey, otherProcessUses, ownJobIds, rootUses, setMoving } from "./activity.js";
+import { CK_LOCKS, ckLayout, ckLockFor } from "./ck-manifest.js";
 import {
   CancelSignal,
   DEFAULT_TIMEOUTS,
@@ -74,8 +75,16 @@ const MARKER = ".chroma-seg";
 /** Written into a copy's target before the first file, so a half-made copy can be told from anything else. */
 export const MOVE_MARKER = ".chroma-seg-move";
 
+/** The folder other After Effects write what they are doing in the AI models folder into: not ours to copy or delete. */
+const IN_USE = IN_USE_DIR;
+/** A record younger than this, with a live process behind it, is a move running somewhere (the heartbeat is every 30 s). */
+const RECORD_LIVE_MS = 2 * 60_000;
+/** An install or a job that wrote to the folder this recently may be running in another After Effects. */
+const RECENT_MS = 10 * 60_000;
+
 /** Every entry the installers and the helper make in the folder (install.ts KNOWN_ENTRIES, and CorridorKey's ck/). */
-export const MOVE_ENTRIES: readonly string[] = Array.from(new Set<string>([...KNOWN_ENTRIES, "ck"]));
+/** Not `.in-use`: other After Effects write there, so a move neither copies it nor deletes it (it is deleted only when empty). */
+export const MOVE_ENTRIES: readonly string[] = Array.from(new Set<string>([...KNOWN_ENTRIES, "ck"])).filter((n) => n !== IN_USE);
 /** Installer scratch: not copied, deleted with the old folder. */
 const COPY_SKIP_TOP = ["tmp", "uv.partial", "state.json.tmp"];
 /** Entries that say something is installed (the marker, logs, jobs and scratch alone do not). */
@@ -124,6 +133,8 @@ export interface MoveFsOps extends FsOps {
   utimes(p: string, atimeMs: number, mtimeMs: number): Promise<void>;
   /** lstat with exact 64-bit device and file numbers (a plain number loses them on NTFS). */
   lstatBig(p: string): Promise<fs.BigIntStats>;
+  /** Writes a file and fsyncs it before returning (the record and state.json: a rename of an unsynced file can leave it empty after a power cut). `exclusive`: fails with EEXIST when the file is there. */
+  writeDurable(p: string, text: string, exclusive: boolean): Promise<void>;
 }
 
 export const nodeMoveFs: MoveFsOps = {
@@ -157,6 +168,15 @@ export const nodeMoveFs: MoveFsOps = {
   readlink: (p) => fs.promises.readlink(p),
   utimes: (p, a, m) => fs.promises.utimes(p, new Date(a), new Date(m)),
   lstatBig: (p) => fs.promises.lstat(p, { bigint: true }),
+  writeDurable: async (p, text, exclusive) => {
+    const h = await fs.promises.open(p, exclusive ? "wx" : "w");
+    try {
+      await h.writeFile(text);
+      await h.sync();
+    } finally {
+      await h.close();
+    }
+  },
 };
 
 /** A running helper, as far as a move needs to know it (segment/worker.ts SegmentWorker). */
@@ -308,6 +328,8 @@ export interface MoveEnv {
   present(root: string): boolean;
   /** Before anything moves, while the old environment still works: how to rebuild it offline, or why it cannot be. */
   prepare(root: string): Promise<{ ok: true; plan: unknown; notes?: string[] } | { ok: false; code: string; message: string }>;
+  /** False when this install has no environment of its own to rebuild (SAM with the segment.python setting): nothing is rebuilt, swapped or looked for, and only verify runs. Default true. */
+  needsRebuild?(plan: unknown): boolean;
   /** Builds a fresh environment at `<target>/<venv>.move`, offline, from <target>'s uv, Python and cache. Throws on failure. */
   rebuild(target: string, plan: unknown, ctx: MoveEnvContext): Promise<void>;
   /** After the swap, before the setting switches: the environment works at `target` (copied: also hash-check the weights). */
@@ -317,7 +339,11 @@ export interface MoveEnv {
 /** `<root>/<venv segments>`. */
 export const venvPathOf = (root: string, venv: string[], platform: NodeJS.Platform = process.platform): string => pathApi(platform).join(root, ...venv);
 
-const withinOrEqual = (child: string, parent: string, platform: NodeJS.Platform): boolean => folderKey(child, platform) === folderKey(parent, platform) || isInside(child, parent, platform);
+/** isInside without case where the file system has none (Windows, macOS): `folderKey` already ignores case there. */
+const isInsideCI = (child: string, parent: string, platform: NodeJS.Platform): boolean =>
+  platform === "win32" || platform === "darwin" ? isInside(child.toLowerCase(), parent.toLowerCase(), platform) : isInside(child, parent, platform);
+
+const withinOrEqual = (child: string, parent: string, platform: NodeJS.Platform): boolean => folderKey(child, platform) === folderKey(parent, platform) || isInsideCI(child, parent, platform);
 
 /** What SAM's environment needs to be rebuilt (the plan prepare returns). */
 interface SamPlan {
@@ -375,6 +401,7 @@ export function samMoveEnv(o: SamMoveEnvOptions = {}): MoveEnv {
     name: "SAM runtime",
     venv: ["venv"],
     present: (root) => d().fs.existsSync(pathApi(d().platform).join(root, "state.json")),
+    needsRebuild: (plan) => (plan as SamPlan).kind !== "none",
     async prepare(root) {
       const deps = d();
       const p = pathApi(deps.platform);
@@ -551,8 +578,8 @@ export async function resolveTarget(r: TargetRequest): Promise<TargetResult> {
   if (move) {
     const cur = p.resolve(r.currentRoot);
     if (folderKey(chosen, deps.platform) === folderKey(cur, deps.platform)) return { ok: false, kind: "target_is_current", message: `The AI models are in ${cur} already. Pick another folder. ${suffix}` };
-    if (isInside(chosen, cur, deps.platform)) return { ok: false, kind: "target_inside_current", message: `${chosen} is inside the folder being moved (${cur}). Pick a folder outside it. ${suffix}` };
-    if (isInside(cur, chosen, deps.platform)) return { ok: false, kind: "target_contains_current", message: `The folder being moved (${cur}) is inside ${chosen}. Pick a folder that does not contain it. ${suffix}` };
+    if (isInsideCI(chosen, cur, deps.platform)) return { ok: false, kind: "target_inside_current", message: `${chosen} is inside the folder being moved (${cur}). Pick a folder outside it. ${suffix}` };
+    if (isInsideCI(cur, chosen, deps.platform)) return { ok: false, kind: "target_contains_current", message: `The folder being moved (${cur}) is inside ${chosen}. Pick a folder that does not contain it. ${suffix}` };
     // Through a junction or a link the paths can differ and still be the same place.
     const real = async (x: string): Promise<string | null> => {
       let probe = x;
@@ -573,16 +600,25 @@ export async function resolveTarget(r: TargetRequest): Promise<TargetResult> {
     if (fsx.existsSync(p.join(chosen, MARKER))) return { ok: false, kind: "target_has_models", message: `${chosen} already holds an AI models folder (it has a .chroma-seg marker). Pick another folder. ${suffix}` };
     const inside = await listing(chosen);
     if (inside !== null && inside.length > 0) return { ok: false, kind: "target_not_empty", message: `${chosen} is not empty (${inside.slice(0, 4).join(", ")}${inside.length > 4 ? ", ..." : ""}). Pick an empty folder: nothing in it was touched. ${suffix}` };
-    if (deps.platform === "win32" && r.lock) {
-      const need = longPathNeed(rootLayout(chosen, deps.platform), r.lock);
-      if (need.needed) {
+    if (deps.platform === "win32") {
+      // SAM's deepest path, and CorridorKey's when ck/ is installed: its venv sits one folder deeper (ck\\venv), so it can
+      // be the one that does not fit.
+      const needs: Array<{ what: string; deepest: number; needed: boolean }> = [];
+      if (r.lock) needs.push({ what: "torch's deepest file", ...longPathNeed(rootLayout(chosen, deps.platform), r.lock) });
+      if (fsx.existsSync(p.join(cur, "ck"))) {
+        const spec = ckLockFor(deps.platform, deps.arch) ?? CK_LOCKS["win-cu128"];
+        const sitePackages = p.join(ckLayout(chosen, deps.platform, null).venv, "Lib", "site-packages");
+        needs.push({ what: "CorridorKey's deepest file", ...longPathNeed({ sitePackages, cacheDir: rootLayout(chosen, deps.platform).cacheDir }, spec) });
+      }
+      const over = needs.filter((n) => n.needed).sort((x, y) => y.deepest - x.deepest)[0];
+      if (over) {
         const enabled = await longPathsEnabled(deps);
         if (enabled !== true) {
           return {
             ok: false,
             kind: "long_paths",
             message:
-              `${chosen} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over 259, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). ` +
+              `${chosen} is too deep for Windows' path limit: ${over.what} would be ${over.deepest} characters there, over 259, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). ` +
               `Pick a shorter folder such as C:\\chroma-seg. ${suffix}`,
           };
         }
@@ -618,20 +654,60 @@ export interface MoveRecord {
   envs: Array<{ venv: string[] }>;
 }
 
-async function readRecord(eng: Eng): Promise<{ rec: MoveRecord } | { corrupt: string } | null> {
+type RecordRead = { rec: MoveRecord } | { corrupt: string; raw: string } | null;
+
+async function readRecord(eng: Eng): Promise<RecordRead> {
   let text: string;
   try {
     text = (await eng.mfs.readFile(eng.recordFile)).toString("utf8");
   } catch (e) {
-    return errCode(e) === "ENOENT" ? null : { corrupt: errText(e) };
+    return errCode(e) === "ENOENT" ? null : { corrupt: errText(e), raw: "" };
   }
   try {
     const j = JSON.parse(text) as MoveRecord;
     if (j && j.schema === 1 && typeof j.from === "string" && typeof j.to === "string" && (j.mode === "rename" || j.mode === "copy")) return { rec: j };
-    return { corrupt: "it is not a move record" };
+    return { corrupt: "it is not a move record", raw: text };
   } catch (e) {
-    return { corrupt: errText(e) };
+    return { corrupt: errText(e), raw: text };
   }
+}
+
+/**
+ * Whether the record is a move running right now: another process that lives and wrote it in the last two minutes (the
+ * heartbeat is every 30 s, so a live move is never older; a pid alone proves nothing, Windows hands pids out again), or
+ * a move of this process that is running. Anything else is a move that stopped, to be undone or finished.
+ */
+function recordIsLive(eng: Eng, rec: MoveRecord): boolean {
+  if (rec.pid === eng.pid) return current?.id === rec.id;
+  return eng.pidAlive(rec.pid) && eng.now() - Date.parse(rec.updated_at) < RECORD_LIVE_MS;
+}
+
+/**
+ * What to tell the person about a record that cannot be read: it names the two folders when enough of it survives, and
+ * says where the AI models folder is by its .chroma-seg marker and what the setting points at. Reads only; nothing moves.
+ */
+async function unreadableText(eng: Eng, root: string, r: { corrupt: string; raw: string }): Promise<string> {
+  const named = (key: string): string | null => {
+    const m = new RegExp(`"${key}"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(r.raw);
+    if (!m) return null;
+    try {
+      const v = JSON.parse(m[1]) as unknown;
+      return typeof v === "string" && v ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const places: string[] = [];
+  for (const x of [root, named("from"), named("to")]) if (x && !places.some((y) => folderKey(y, eng.platform) === folderKey(x, eng.platform))) places.push(x);
+  const marked: string[] = [];
+  for (const x of places) if (await lexists(eng.mfs, eng.p.join(x, MARKER))) marked.push(x);
+  const where =
+    marked.length === 0
+      ? `No folder with the .chroma-seg marker was found at ${places.join(" or ")}.`
+      : marked.length === 1
+        ? `The AI models folder is ${marked[0]} (it has the .chroma-seg marker).`
+        : `Both ${marked.join(" and ")} have the .chroma-seg marker: look at which one holds the models.`;
+  return `${eng.recordFile} is there but cannot be read (${r.corrupt}), so a move that did not finish cannot be told from none. The setting points at ${root}. ${where} Nothing was moved or deleted: once you have checked the folders, delete that file by hand.`;
 }
 
 async function renameRetry(eng: Eng, from: string, to: string, tries = eng.retries.tries, delayMs = eng.retries.delayMs): Promise<void> {
@@ -652,7 +728,7 @@ function saveRecord(eng: Eng, rec: MoveRecord): Promise<void> {
     rec.updated_at = iso(eng.now());
     const tmp = `${eng.recordFile}.tmp`;
     await eng.mfs.mkdir(path.dirname(eng.recordFile));
-    await eng.mfs.writeFile(tmp, JSON.stringify(rec, null, 1));
+    await eng.mfs.writeDurable(tmp, JSON.stringify(rec, null, 1), false);
     await renameRetry(eng, tmp, eng.recordFile, 8, 50);
   };
   const p = eng.chain.then(write, write);
@@ -660,8 +736,40 @@ function saveRecord(eng: Eng, rec: MoveRecord): Promise<void> {
   return p;
 }
 
-async function dropRecord(eng: Eng): Promise<void> {
+/**
+ * Writes the first record, failing when there is one already: two moves that both passed the checks cannot both go on,
+ * and the second must not overwrite (and later delete) the first's record. Called before anything is changed.
+ */
+async function createRecord(eng: Eng, rec: MoveRecord): Promise<void> {
+  rec.updated_at = iso(eng.now());
+  await eng.mfs.mkdir(path.dirname(eng.recordFile));
+  try {
+    await eng.mfs.writeDurable(eng.recordFile, JSON.stringify(rec, null, 1), true);
+  } catch (e) {
+    if (errCode(e) !== "EEXIST") throw e;
+    const other = await readRecord(eng);
+    const who = other && "rec" in other ? `a move to ${other.rec.to} (process ${other.rec.pid})` : "another move";
+    throw new MoveError("move_running", `${who} wrote its record at the same moment, so this one stopped before changing anything. Wait for it to end, then try again. Nothing was moved.`);
+  }
+}
+
+/** Stops the heartbeat and waits for its last write, then deletes the record (a late heartbeat must not bring it back). */
+async function dropRecord(eng: Eng, run?: Run): Promise<void> {
+  if (run?.beat) {
+    clearInterval(run.beat);
+    run.beat = null;
+  }
+  await eng.chain;
   await eng.mfs.unlink(eng.recordFile).catch(() => undefined);
+}
+
+/** Refreshes the record every 30 s until the move ends (execute's finally) or the record is dropped, so another After Effects sees it live. */
+function startBeat(run: Run, rec: MoveRecord): void {
+  const { eng } = run;
+  run.beat = setInterval(() => {
+    void saveRecord(eng, rec).catch(() => undefined);
+  }, eng.heartbeatMs);
+  run.beat.unref?.();
 }
 
 // ---------- files ----------
@@ -808,15 +916,19 @@ async function rewriteStatePaths(eng: Eng, root: string, oldRoot: string): Promi
     }
     if (!changed) return;
     const tmp = `${file}.tmp`;
-    await eng.mfs.writeFile(tmp, JSON.stringify(state, null, 1));
+    await eng.mfs.writeDurable(tmp, JSON.stringify(state, null, 1), false);
     await renameRetry(eng, tmp, file, 8, 50);
   } catch (e) {
     eng.log("warn", `Could not update the paths in ${file}: ${errText(e)}`);
   }
 }
 
-/** Removes `names` (known entries) of `dir`, the marker last, then `dir` itself when it is empty. Stops at the first failure. */
-async function removeKnown(eng: Eng, dir: string, names: readonly string[]): Promise<{ removed: string[]; kept: string[]; error: string | null }> {
+/**
+ * Removes `names` (known entries) of `dir`, the marker last, then `dir` itself when it is empty (not with `keepDir`: a
+ * folder the person made and chose stays, it may be a junction or have permissions). Stops at the first failure. An
+ * empty `.in-use` folder (what other After Effects write their work into) goes too; one with entries in it stays.
+ */
+async function removeKnown(eng: Eng, dir: string, names: readonly string[], keepDir = false): Promise<{ removed: string[]; kept: string[]; error: string | null }> {
   const removed: string[] = [];
   let error: string | null = null;
   const order = [...names.filter((n) => n !== MARKER && n !== MOVE_MARKER), ...names.filter((n) => n === MARKER), ...names.filter((n) => n === MOVE_MARKER)];
@@ -831,8 +943,9 @@ async function removeKnown(eng: Eng, dir: string, names: readonly string[]): Pro
       break;
     }
   }
+  if (!error) await eng.mfs.rmdir(eng.p.join(dir, IN_USE)).catch(() => undefined);
   const kept = await eng.mfs.readdir(dir).catch(() => [] as string[]);
-  if (!error && kept.length === 0) {
+  if (!error && !keepDir && kept.length === 0) {
     await eng.mfs.rmdir(dir).catch((e) => {
       error = `${dir}: ${errText(e)}`;
     });
@@ -962,20 +1075,55 @@ function blockInMemory(eng: Eng, root: string): MoveBlock | null {
 }
 
 /** Reads the record: another After Effects moving the same folder, or an unreadable record, also blocks. */
-async function blockOnRecord(eng: Eng): Promise<MoveBlock | null> {
+async function blockOnRecord(eng: Eng, root: string): Promise<MoveBlock | null> {
   const r = await readRecord(eng);
   if (!r) return null;
-  if ("corrupt" in r) return { code: "move_record_unreadable", message: `${eng.recordFile} is there but cannot be read (${r.corrupt}), so a move that did not finish cannot be told from none. Look at what is in ${path.dirname(eng.recordFile)} and in the folders the move named, then delete that file by hand. Nothing was moved.` };
-  const age = eng.now() - Date.parse(r.rec.updated_at);
-  if (r.rec.pid !== eng.pid && eng.pidAlive(r.rec.pid) && age < 10 * 60_000) return { code: "move_running", message: `Another After Effects (process ${r.rec.pid}) is moving the AI models folder to ${r.rec.to}. Wait for it to end. Nothing was moved.` };
+  if ("corrupt" in r) return { code: "move_record_unreadable", message: await unreadableText(eng, root, r) };
+  if (recordIsLive(eng, r.rec)) return { code: "move_running", message: `Another After Effects (process ${r.rec.pid}) is moving the AI models folder to ${r.rec.to}. Wait for it to end. Nothing was moved.` };
   // A record left by a move that did not finish and was not recovered yet (the panel restarts it) also holds up a new move.
   return { code: "move_unfinished", message: `A move to ${r.rec.to} did not finish and has not been cleaned up yet. Restart After Effects' panel so it can undo or finish it, then move the folder. Nothing was moved.` };
+}
+
+/**
+ * What another After Effects may be doing in the folder, which this process cannot see in memory: what activity.ts
+ * knows of other processes, an install that wrote its state in the last ten minutes, and an ae_segment or ae_key job
+ * folder that changed in the last ten minutes (nothing of this process holds one here, startMove has checked). A guess
+ * that errs towards waiting: the person can try again in ten minutes.
+ */
+async function blockOnOtherProcesses(eng: Eng, root: string): Promise<MoveBlock | null> {
+  const others = otherProcessUses(root, eng.platform);
+  if (others.length > 0) return { code: "folder_in_use", message: `The folder is in use by ${others.join(", ")}. Wait for that to end, then move the folder. Nothing was moved.` };
+  const mins = (ms: number): string => `${Math.max(0, Math.round(ms / 60_000))} minute${Math.round(ms / 60_000) === 1 ? "" : "s"}`;
+  for (const f of [eng.p.join(root, "state.json"), eng.p.join(root, "ck", "state.json")]) {
+    try {
+      const j = JSON.parse((await eng.mfs.readFile(f)).toString("utf8")) as { status?: string; updated_at?: string };
+      const age = eng.now() - Date.parse(j.updated_at ?? "");
+      if (j.status === "partial" && age >= 0 && age < RECENT_MS) return { code: "install_running", message: `An install in ${root} wrote its progress ${mins(age)} ago (${f}): it is probably running in another After Effects. Wait for it to end, then move the folder. Nothing was moved.` };
+    } catch {
+      /* no state, or not readable: nothing to learn */
+    }
+  }
+  const jobs = eng.p.join(root, "jobs");
+  // This After Effects' own jobs (running ones are refused by blockInMemory; finished ones are no reason to wait).
+  const own = new Set(ownJobIds(root, eng.platform));
+  for (const name of await eng.mfs.readdir(jobs).catch(() => [] as string[])) {
+    if (!name.startsWith("seg_") && !name.startsWith("key_")) continue;
+    if (own.has(name)) continue;
+    let newest = 0;
+    for (const sub of ["", "frames", "input"]) {
+      const st = await eng.mfs.stat(sub ? eng.p.join(jobs, name, sub) : eng.p.join(jobs, name)).catch(() => null);
+      if (st) newest = Math.max(newest, st.mtimeMs);
+    }
+    const age = eng.now() - newest;
+    if (newest > 0 && age >= 0 && age < RECENT_MS) return { code: "folder_in_use", message: `The job folder ${eng.p.join(jobs, name)} changed ${mins(age)} ago: an ae_segment or ae_key job may be running in another After Effects. Wait for it to end (or ten minutes), then move the folder. Nothing was moved.` };
+  }
+  return null;
 }
 
 /** Whether a move could start for the folder now (the panel's "blocked" line), without starting anything. */
 export async function moveBlock(o: Pick<MoveOptions, "dataDir" | "installDeps" | "deps" | "log">, root: string): Promise<MoveBlock | null> {
   const eng = engine(o);
-  return blockInMemory(eng, root) ?? (await blockOnRecord(eng));
+  return blockInMemory(eng, root) ?? (await blockOnRecord(eng, root)) ?? (await blockOnOtherProcesses(eng, root));
 }
 
 // ---------- starting a move ----------
@@ -1004,7 +1152,7 @@ export async function startMove(o: MoveOptions, req: MoveRequest): Promise<Start
   const refuse = (kind: string, message: string): StartResult => ({ ok: false, kind, message });
   const sync = blockInMemory(eng, from);
   if (sync) return refuse(sync.code, sync.message);
-  if (folderKey(from, eng.platform) === folderKey(to, eng.platform) || isInside(to, from, eng.platform) || isInside(from, to, eng.platform)) {
+  if (folderKey(from, eng.platform) === folderKey(to, eng.platform) || isInsideCI(to, from, eng.platform) || isInsideCI(from, to, eng.platform)) {
     return refuse("target_invalid", `${to} and the current folder (${from}) are the same place, or one holds the other. Pick another folder. Nothing was moved.`);
   }
   // Reserved from here on: no ae_segment run, install or second move starts while this one prepares.
@@ -1041,7 +1189,7 @@ export async function startMove(o: MoveOptions, req: MoveRequest): Promise<Start
       release();
       return refuse("nothing_installed", `Nothing is installed in ${from}: choose the folder with Change instead. Nothing was moved.`);
     }
-    const rec = await blockOnRecord(eng);
+    const rec = (await blockOnRecord(eng, from)) ?? (await blockOnOtherProcesses(eng, from));
     if (rec) {
       release();
       return refuse(rec.code, rec.message);
@@ -1174,9 +1322,12 @@ async function setPhase(run: Run, phase: MovePhase): Promise<void> {
   await saveRecord(run.eng, run.rec);
 }
 
+/** The environments with a Python environment of their own to rebuild (SAM with the segment.python setting has none: only its weights move). */
+const rebuilt = (run: Run): Array<{ env: MoveEnv; plan: unknown }> => run.envs.filter((e) => e.env.needsRebuild?.(e.plan) !== false);
+
 /** Rebuilds every environment at `run.to` into <venv>.move, one after another. */
 async function rebuildAll(run: Run): Promise<void> {
-  for (const e of run.envs) {
+  for (const e of rebuilt(run)) {
     say(run, "rebuilding", `Rebuilding ${e.env.name}'s Python environment from the moved cache (no network).`);
     await checkpoint(run, "rebuild", { env: e.env.name });
     const mv = `${venvPathOf(run.to, e.env.venv, run.eng.platform)}.move`;
@@ -1239,11 +1390,13 @@ async function renameMode(run: Run): Promise<"done" | "exdev"> {
     if (inside === null || inside.length > 0) throw new MoveError("target_not_empty", `${to} is not empty. Nothing was moved.`);
   }
   const rec = newRecord(run, "rename", { target_existed: existed, created_target: !existed, created_parent: existed ? null : await highestMissingAbove(eng, to) });
+  // The record first, and exclusively: a failure here changed nothing, so nothing is undone and no record is dropped.
+  await createRecord(eng, rec);
   run.rec = rec;
+  startBeat(run, rec);
   let renamed = false;
   try {
     say(run, "renaming", "Renaming the folder (same drive: this takes a moment).");
-    await saveRecord(eng, rec);
     await checkpoint(run, "renaming");
     await mfs.mkdir(p.dirname(to));
     if (existed) await mfs.rmdir(to);
@@ -1252,7 +1405,7 @@ async function renameMode(run: Run): Promise<"done" | "exdev"> {
     } catch (e) {
       if (errCode(e) === "EXDEV") {
         await rollbackRename(eng, rec).catch(() => undefined);
-        await dropRecord(eng);
+        await dropRecord(eng, run);
         run.rec = null;
         return "exdev";
       }
@@ -1269,7 +1422,7 @@ async function renameMode(run: Run): Promise<"done" | "exdev"> {
     await repointTree(eng, to, from, to, venvs);
     // Each environment: rebuilt beside the old one, then swapped in; the old one stays as <venv>.old until the end.
     await rebuildAll(run);
-    for (const e of run.envs) {
+    for (const e of rebuilt(run)) {
       const v = venvPathOf(to, e.env.venv, eng.platform);
       await checkpoint(run, "swap", { env: e.env.name });
       await renameRetry(eng, v, `${v}.old`);
@@ -1287,7 +1440,7 @@ async function renameMode(run: Run): Promise<"done" | "exdev"> {
       () => null,
       (err) => errText(err)
     );
-    if (rb === null) await dropRecord(eng);
+    if (rb === null) await dropRecord(eng, run);
     if (e instanceof MoveCancelled) {
       if (rb !== null) throw new MoveError("rollback_incomplete", rollbackText(rb, from, to));
       throw e;
@@ -1297,7 +1450,7 @@ async function renameMode(run: Run): Promise<"done" | "exdev"> {
   }
   // Past the switch: finish. A failure here is a note, not a failure.
   say(run, "cleaning", "Deleting the old environments.");
-  for (const e of run.envs) {
+  for (const e of rebuilt(run)) {
     const old = `${venvPathOf(to, e.env.venv, eng.platform)}.old`;
     try {
       if (await lexists(mfs, old)) await removeTree(old, to, { fs: mfs, platform: eng.platform });
@@ -1306,7 +1459,7 @@ async function renameMode(run: Run): Promise<"done" | "exdev"> {
     }
   }
   await rewriteStatePaths(eng, to, from);
-  await dropRecord(eng);
+  await dropRecord(eng, run);
   run.progress.message = `The AI models folder was moved to ${to}.`;
   return "done";
 }
@@ -1322,12 +1475,23 @@ const rollbackText = (reason: string, from: string, to: string): string =>
  */
 async function rollbackRename(eng: Eng, rec: MoveRecord): Promise<void> {
   const { mfs, p } = eng;
-  const fromExists = await lexists(mfs, rec.from);
-  const toHasMarker = await lexists(mfs, p.join(rec.to, MARKER));
-  let base: string;
-  if (!fromExists && toHasMarker) base = rec.to;
-  else if (fromExists) base = rec.from;
-  else throw new Error(`neither ${rec.from} nor ${rec.to} holds the folder`);
+  // Where the tree is is told by its marker, never by which folder exists: after a crash between the rename and the
+  // switch, something (a job folder, a log) may have made `from` again.
+  const fromMarked = await lexists(mfs, p.join(rec.from, MARKER));
+  const toMarked = await lexists(mfs, p.join(rec.to, MARKER));
+  const both = `${rec.from} and ${rec.to}`;
+  if (fromMarked && toMarked) throw new Error(`both ${both} hold an AI models folder (each has a .chroma-seg marker), so which one is the move's is not guessed. Nothing was changed; look at them and remove the one that is not needed`);
+  if (!fromMarked && !toMarked) throw new Error(`neither ${rec.from} nor ${rec.to} holds the folder (no .chroma-seg marker in either)`);
+  const base = toMarked ? rec.to : rec.from;
+  if (base === rec.to) {
+    // The tree is in `to`. It goes back to `from`, which must be missing or an empty folder something made since.
+    const there = await lexists(mfs, rec.from);
+    if (there) {
+      const names = await mfs.readdir(rec.from).catch(() => null);
+      if (names === null || names.length > 0) throw new Error(`the AI models folder is in ${rec.to}, and ${rec.from} was made again and holds ${names ? names.slice(0, 4).join(", ") : "something"}, so it cannot be renamed back. Nothing was changed; move or delete what is in ${rec.from}, then restart the panel`);
+      await mfs.rmdir(rec.from);
+    }
+  }
   for (const e of rec.envs) {
     const v = venvPathOf(base, e.venv, eng.platform);
     const old = `${v}.old`;
@@ -1358,7 +1522,7 @@ async function planCopy(run: Run): Promise<CopyPlan> {
   const { eng, from } = run;
   const names = await eng.mfs.readdir(from);
   const known = names.filter((n) => MOVE_ENTRIES.includes(n) && !COPY_SKIP_TOP.includes(n));
-  const unknown = await unknownEntries(from, eng.mfs).then((u) => u.filter((n) => !MOVE_ENTRIES.includes(n)));
+  const unknown = await unknownEntries(from, eng.mfs).then((u) => u.filter((n) => !MOVE_ENTRIES.includes(n) && n !== IN_USE));
   const skip = new Set(run.envs.map((e) => folderKey(eng.p.join(...e.env.venv), eng.platform)));
   const nodes = await walkTree(eng, from, known, (rel) => skip.has(folderKey(rel, eng.platform)));
   let total = 0;
@@ -1397,23 +1561,20 @@ async function copyMode(run: Run): Promise<void> {
     if (inside === null || inside.length > 0) throw new MoveError("target_not_empty", `${to} is not empty. Nothing was moved.`);
   }
   const rec = newRecord(run, "copy", { target_existed: existed, created_target: !existed, created_parent: existed ? null : await highestMissingAbove(eng, to) });
+  // The record first, and exclusively: a failure here changed nothing, so nothing is undone and no record is dropped.
+  await createRecord(eng, rec);
   run.rec = rec;
+  // The heartbeat goes on to the end of the move (the rebuild and the check can take longer than ten minutes on a slow drive).
+  startBeat(run, rec);
   try {
     say(run, "copying", "Copying the AI models folder.");
-    await saveRecord(eng, rec);
     await checkpoint(run, "copying");
     await mfs.mkdir(to);
     await mfs.writeFile(p.join(to, MOVE_MARKER), JSON.stringify({ move_id: run.id, from, at: iso(eng.now()) }));
-    run.beat = setInterval(() => {
-      void saveRecord(eng, rec).catch(() => undefined);
-    }, eng.heartbeatMs);
-    run.beat.unref?.();
     await copyTree(run, plan);
-    clearInterval(run.beat);
-    run.beat = null;
     await mfs.mkdir(p.join(to, "tmp"));
     await rebuildAll(run);
-    for (const e of run.envs) {
+    for (const e of rebuilt(run)) {
       const v = venvPathOf(to, e.env.venv, eng.platform);
       await renameRetry(eng, `${v}.move`, v);
     }
@@ -1422,17 +1583,13 @@ async function copyMode(run: Run): Promise<void> {
     await setPhase(run, "verified");
     await switchSetting(run);
   } catch (e) {
-    if (run.beat) {
-      clearInterval(run.beat);
-      run.beat = null;
-    }
     if (run.switched) throw e;
     say(run, "rolling back", "Deleting the partial copy.");
     const rb = await rollbackCopy(eng, rec).then(
       () => null,
       (err) => errText(err)
     );
-    if (rb === null) await dropRecord(eng);
+    if (rb === null) await dropRecord(eng, run);
     const left = `Deleting the partial copy did not finish (${rb}). The old folder ${from} was not touched; delete what is left in ${to} by hand.`;
     if (e instanceof MoveCancelled) {
       if (rb !== null) throw new MoveError("rollback_incomplete", left);
@@ -1446,9 +1603,13 @@ async function copyMode(run: Run): Promise<void> {
   await rewriteStatePaths(eng, to, from);
   const gone = await removeKnown(eng, from, MOVE_ENTRIES);
   if (gone.error) run.progress.notes.push(`The old folder ${from} could not be deleted completely (${gone.error}). The AI models are in ${to} and work; delete what is left in ${from} by hand.`);
-  else if (gone.kept.length > 0) run.progress.notes.push(`${from} still holds ${gone.kept.join(", ")}: not the installer's, so it was left.`);
+  else if (gone.kept.length > 0) {
+    const mine = gone.kept.filter((n) => n !== IN_USE);
+    if (mine.length > 0) run.progress.notes.push(`${from} still holds ${mine.join(", ")}: not the installer's, so it was left.`);
+    if (gone.kept.includes(IN_USE)) run.progress.notes.push(`${from} still holds ${IN_USE}, where another After Effects wrote what it is doing in the folder: it was not copied and not deleted. Delete it by hand when nothing uses the old folder.`);
+  }
   await mfs.unlink(p.join(to, MOVE_MARKER)).catch(() => undefined);
-  await dropRecord(eng);
+  await dropRecord(eng, run);
   run.progress.message = `The AI models folder was copied to ${to} and the old folder was deleted.`;
 }
 
@@ -1515,6 +1676,9 @@ async function copyTree(run: Run, plan: CopyPlan): Promise<void> {
     const type: "dir" | "file" | "junction" = isDir ? (eng.platform === "win32" && abs ? "junction" : "dir") : "file";
     await mfs.symlink(target, p.join(to, n.rel), type);
   }
+  // Folders keep their times (deepest first, since a file's creation changed its folder's): a job folder that looks
+  // new would make the next Move think a job is running.
+  for (const d of [...dirs].reverse()) await mfs.utimes(p.join(to, d.rel), d.atimeMs, d.mtimeMs).catch(() => undefined);
   // The marker last: until then the copy does not look like a finished folder.
   const marker = plan.nodes.find((n) => n.kind === "file" && n.rel === MARKER);
   if (marker) {
@@ -1541,23 +1705,25 @@ async function rollbackCopy(eng: Eng, rec: MoveRecord): Promise<void> {
     ours = false;
   }
   if (!ours) {
-    // No marker: nothing was written yet. Only an empty folder this move made is removed.
-    const names = await mfs.readdir(rec.to).catch(() => [] as string[]);
-    if (names.length === 0 && rec.created_target) {
-      await mfs.rmdir(rec.to);
-      await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
+    // No marker of this move: nothing was written yet (a cancel before the first file, a failure before the marker).
+    // An empty folder the move made goes; one that was there before stays exactly as it was (a junction, permissions).
+    const names = await mfs.readdir(rec.to).catch(() => null);
+    if (names !== null && names.length === 0) {
+      if (rec.created_target) {
+        await mfs.rmdir(rec.to);
+        await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
+      }
       return;
     }
-    throw new Error(`${rec.to} does not carry this move's marker, so it was not touched`);
+    throw new Error(`${rec.to} holds ${names ? names.slice(0, 4).join(", ") : "something"} and does not carry this move's marker, so it was not touched`);
   }
-  const res = await removeKnown(eng, rec.to, [...MOVE_ENTRIES, MOVE_MARKER]);
+  const res = await removeKnown(eng, rec.to, [...MOVE_ENTRIES, MOVE_MARKER], rec.target_existed);
   if (res.error) throw new Error(res.error);
   if (res.kept.length > 0) {
     // Something else is in there (the person put it there since): the folder stays, the marker is gone.
     return;
   }
-  await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
-  if (rec.target_existed) await mfs.mkdir(rec.to);
+  if (rec.created_target) await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
 }
 
 // ---------- recovery ----------
@@ -1610,18 +1776,17 @@ async function recoverInner(o: RecoverOptions): Promise<string | null> {
   const eng = engine({ dataDir: o.dataDir, installDeps: o.installDeps, deps: o.deps, log: o.log });
   const r = await readRecord(eng);
   if (!r) return null;
+  o.settings.refreshIfChanged();
+  const now = segRoot(o.settings.get().segment, o.dataDir);
   if ("corrupt" in r) {
     eng.log("err", `${eng.recordFile} cannot be read (${r.corrupt}): left alone.`);
-    return `A move of the AI models folder left a note that cannot be read (${eng.recordFile}). Nothing was changed; look at the folders and delete that file by hand.`;
+    return unreadableText(eng, now, r);
   }
   const rec = r.rec;
-  const age = eng.now() - Date.parse(rec.updated_at);
-  if (rec.pid !== eng.pid && eng.pidAlive(rec.pid) && age < 10 * 60_000) {
+  if (recordIsLive(eng, rec)) {
     eng.log("info", `A move to ${rec.to} is running in process ${rec.pid}: left alone.`);
     return null;
   }
-  o.settings.refreshIfChanged();
-  const now = segRoot(o.settings.get().segment, o.dataDir);
   const switched = rec.phase === "switched" || folderKey(now, eng.platform) === folderKey(rec.to, eng.platform);
   if (switched) {
     // Roll forward: what the move left behind goes.

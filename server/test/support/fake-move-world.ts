@@ -66,6 +66,9 @@ export function makeInstalled(root: string, o: { unknown?: boolean; ck?: boolean
   put(path.join(root, "tmp", "junk.txt"), "scratch");
   put(path.join(root, "jobs", "seg_1", "stats.json"), "{}");
   put(path.join(root, "logs", "install.log"), "log");
+  // A job folder changed in the last ten minutes reads as a job running in another After Effects: these are old.
+  const old = new Date(Date.now() - 3 * 3600_000);
+  fs.utimesSync(path.join(root, "jobs", "seg_1"), old, old);
   if (o.unknown) put(path.join(root, "notes.txt"), "the person's own file");
   if (o.ck) makeCk(root);
 }

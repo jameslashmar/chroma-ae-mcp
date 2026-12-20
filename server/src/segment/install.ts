@@ -78,7 +78,7 @@ import {
   type SetupModelName,
   type SizeEstimate,
 } from "./manifest.js";
-import { rootUses } from "./activity.js";
+import { beginCrossProcessUse, otherProcessUses, rootUses } from "./activity.js";
 import { GPU_UUID, gpuPinEnv, helperDirs, helperEnv, managedPython } from "./paths.js";
 
 // ---------- types ----------
@@ -369,7 +369,7 @@ export const MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"] as const;
  * its code, venv, weights and state. It shares uv/, py/ and cache/ with SAM, so those are kept while ck/ exists (see
  * sharedWithCk).
  */
-export const KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", "ck", ".chroma-seg"] as const;
+export const KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", "ck", ".in-use", ".chroma-seg"] as const;
 
 /** What SAM's install, Remove and status leave alone while CorridorKey (ck/) is in the root: the runtime both use. */
 export const CK_SHARED_ENTRIES = ["uv", "py", "cache", "ck", ".chroma-seg", "logs"] as const;
@@ -1677,6 +1677,8 @@ export async function planInstall(root: string, helperScript: string | null, opt
   const rp = rootProblem(root, deps);
   if (rp) return refuse(base(null), "root_invalid", rp);
   if (ckInstallProbe?.(root, deps.platform)) return refuse(base(null), "install_running", CK_RUNNING_MESSAGE(root));
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) return refuse(base(null), "install_running", otherInstallMessage(root, otherInstall));
 
   const probe = await probeGpus(deps, t.probeMs);
   if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
@@ -1825,6 +1827,10 @@ export function runningInstall(root: string, platform: NodeJS.Platform = process
   return j ? j.progress() : null;
 }
 
+function otherInstallMessage(root: string, uses: string[]): string {
+  return `An install into ${root} is running (${uses.join(", ")}): wait for it to end. Nothing was installed.`;
+}
+
 /** Starts an install in the background; one per root at a time. Refusals end the job at once with ok false. */
 export function startInstall(root: string, helperScript: string | null, opts: InstallOptions = {}): InstallJob {
   const deps = withDeps(opts.deps);
@@ -1832,6 +1838,8 @@ export function startInstall(root: string, helperScript: string | null, opts: In
   const existing = jobs.get(key);
   if (existing && existing.progress().state === "running") throw new InstallError("install_running", `An install into ${root} is already running (job ${existing.id}).`);
   if (ckInstallProbe?.(root, deps.platform)) throw new InstallError("install_running", CK_RUNNING_MESSAGE(root));
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) throw new InstallError("install_running", otherInstallMessage(root, otherInstall));
 
   const id = `seg-install-${deps.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
   const cancel = new CancelSignal();
@@ -1870,6 +1878,8 @@ export function startInstall(root: string, helperScript: string | null, opts: In
     },
   };
   jobs.set(key, job);
+  // Other After Effects see this install in the folder's .in-use (file only: this process knows it from `jobs`). A folder not made yet is not made for it: the record starts once it exists.
+  const endCrossUse = beginCrossProcessUse(root, "SAM install", deps.platform);
   // runInstall reports a step's failure as an outcome; anything thrown outside its steps (the root cannot be made, the
   // lock file cannot be read) ends the job the same way, so it never stays "running" and the promise never rejects.
   const failed = (e: unknown): InstallOutcome => ({
@@ -1882,6 +1892,7 @@ export function startInstall(root: string, helperScript: string | null, opts: In
     log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log,
   });
   job.promise = runInstall(root, helperScript, opts, deps, cancel, report, startedMs).catch(failed).then((outcome) => {
+    endCrossUse();
     report({
       state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
       percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
@@ -2807,7 +2818,8 @@ export async function removeRuntime(root: string, opts: RemoveOptions = {}): Pro
   if (ckInstallProbe?.(root, deps.platform)) return { ...result, error: { code: "install_running", message: CK_RUNNING_MESSAGE(root) } };
   // A job (ae_segment, ae_key) or the other install is working in the folder: its frames, caches or venv would go from
   // under it. Say what, and delete nothing.
-  const uses = rootUses(root, deps.platform);
+  // Another After Effects on this computer shares the folder: its jobs, installs and helper count too.
+  const uses = [...rootUses(root, deps.platform), ...otherProcessUses(root, deps.platform)];
   if (uses.length) return { ...result, error: { code: "in_use", message: `The AI models folder is in use (${uses.join(", ")}): wait for that to end, then remove. Nothing was deleted.` } };
   let st: fs.Stats;
   try {

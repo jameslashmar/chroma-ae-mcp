@@ -121,6 +121,15 @@ describe("the folder line", () => {
     expect(view(await p.status()).blocked).toBeNull();
   });
 
+  it("an unreadable record: the blocked line says where the AI models folder is and what the setting points at", async () => {
+    makeInstalled(w.root);
+    fs.writeFileSync(path.join(w.dataDir, "seg-move.json"), "{ half a record");
+    const b = view(await panel().status()).blocked;
+    expect(b).toMatchObject({ code: "move_record_unreadable", message: expect.stringContaining(`The setting points at ${w.root}`) });
+    expect(b?.message).toContain(`The AI models folder is ${w.root}`);
+    expect(b?.message).toMatch(/Nothing was moved or deleted/);
+  });
+
   it("refuses a move with nothing installed, and a target that is the current folder", async () => {
     const p = panel();
     expect(await p.move({ folder: path.join(w.tmp, "X") })).toMatchObject({ ok: false, error: { kind: "nothing_installed" } });

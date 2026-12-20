@@ -27,6 +27,7 @@
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { beginCrossProcessUse } from "./activity.js";
 import { gpuPinEnv, helperDirs, helperSpawnEnv, sweepJobFrames, workerLogPath } from "./paths.js";
 
 export type SpawnLike = (command: string, args: readonly string[], options: childProcess.SpawnOptions) => childProcess.ChildProcess;
@@ -242,6 +243,8 @@ export class SegmentWorker {
   /** The model cache when the running helper was started (modelCacheStamp); its probe is stale once this changes. */
   private probeStamp: string | null = null;
   private invalidated = false;
+  /** Ends this helper's record in the folder's .in-use (other After Effects see a helper running from it). */
+  private endCrossUse: (() => void) | null = null;
   /** The helper has answered a ping at least once: later starts are warm (files scanned, in the disk cache). */
   private answeredOnce = false;
   /** Spawns so far (tests and the result's notes). */
@@ -445,6 +448,9 @@ export class SegmentWorker {
     }
     this.child = child;
     this.starts++;
+    // Only for other processes: an idle helper of this one must not block this one's own Move (move.ts stops it first).
+    this.endCrossUse?.();
+    this.endCrossUse = beginCrossProcessUse(this.root, "SAM helper");
     live.add(child);
     liveWorkers.add(this);
     installExitHook();
@@ -579,6 +585,8 @@ export class SegmentWorker {
   private onDead(child: childProcess.ChildProcess): void {
     live.delete(child);
     if (this.child !== child) return;
+    this.endCrossUse?.();
+    this.endCrossUse = null;
     liveWorkers.delete(this);
     this.child = null;
     this.probe = null;
@@ -593,6 +601,8 @@ export class SegmentWorker {
   private onExit(child: childProcess.ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
     live.delete(child);
     if (this.child !== child) return;
+    this.endCrossUse?.();
+    this.endCrossUse = null;
     liveWorkers.delete(this);
     this.child = null;
     this.probe = null;

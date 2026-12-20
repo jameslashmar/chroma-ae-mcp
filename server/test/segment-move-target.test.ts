@@ -71,6 +71,31 @@ describe("resolveTarget", () => {
     expect(await r(path.join(w.dataDir, "seg"), "change", { exact: true })).toMatchObject({ ok: true, setting: null });
   });
 
+  it("on macOS and Windows a folder's case does not hide that the target is inside, or holds, the current one", async () => {
+    for (const platform of ["darwin", "win32"] as const) {
+      const cur = platform === "win32" ? "C:\\Models\\Seg" : "/Volumes/Data/Models/Seg";
+      const up = (x: string) => x.toUpperCase();
+      const sep = platform === "win32" ? "\\" : "/";
+      const base = { mode: "move" as const, dataDir: w.dataDir, exact: true, currentRoot: cur, deps: { homedir: () => home, platform } };
+      expect(await resolveTarget({ ...base, folder: up(cur) + sep + "inner" })).toMatchObject({ ok: false, kind: "target_inside_current" });
+      expect(await resolveTarget({ ...base, folder: up(cur) })).toMatchObject({ ok: false, kind: "target_is_current" });
+      expect(await resolveTarget({ ...base, folder: up(cur.slice(0, cur.lastIndexOf(sep))) })).toMatchObject({ ok: false, kind: "target_contains_current" });
+    }
+  });
+
+  it.skipIf(process.platform !== "win32")("on Windows CorridorKey's deeper venv can be the one that does not fit", async () => {
+    fs.mkdirSync(path.join(current, "ck"));
+    // Deep enough for ck\venv\Lib\site-packages + 119 and not for SAM's venv\Lib\site-packages alone.
+    const deep = path.join(w.tmp, "d".repeat(100));
+    const deps = { homedir: () => home, spawn: (() => { throw new Error("no reg"); }) as never };
+    const sam = await r(deep, "move", { lock: LOCKS["win-cu128"], deps });
+    const both = await r(deep + "dddd", "move", { lock: LOCKS["win-cu128"], deps });
+    const ckOnly = await r(deep + "dddd", "move", { lock: null, deps });
+    expect(ckOnly).toMatchObject({ ok: false, kind: "long_paths", message: expect.stringMatching(/CorridorKey's deepest file/) });
+    expect(both).toMatchObject({ ok: false, kind: "long_paths" });
+    void sam;
+  });
+
   it.skipIf(process.platform !== "win32")("on Windows a place too deep for torch is refused unless long paths are on", async () => {
     const deep = path.join(w.tmp, "d".repeat(120));
     const res = await r(deep, "move", { lock: LOCKS["win-cu128"], deps: { homedir: () => home, spawn: (() => { throw new Error("no reg"); }) as never } });

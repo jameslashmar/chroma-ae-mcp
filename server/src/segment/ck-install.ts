@@ -33,7 +33,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import { instanceId } from "../instance.js";
-import { beginRootUse, moveRefusal, rootUses } from "./activity.js";
+import { beginRootUse, moveRefusal, otherProcessUses, rootUses } from "./activity.js";
 import {
   CK_GPU_REQUIREMENTS,
   CK_LICENSES,
@@ -288,6 +288,8 @@ export async function planCkInstall(root: string, opts: CkInstallOptions = {}): 
   if (moving) return refusePlan(plan, "folder_moving", `${moving} CorridorKey was not installed.`);
   if (!opts.selfRunning && runningCkInstall(root, deps.platform)) return refusePlan(plan, "install_running", "A CorridorKey install into this folder is already running.");
   if (runningInstall(root, deps.platform)?.state === "running") return refusePlan(plan, "install_running", `A SAM install into ${root} is running; it shares this folder's Python and cache. Wait for it to end, then install CorridorKey. Nothing was installed.`);
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) return refusePlan(plan, "install_running", `An install into ${root} is running (${otherInstall.join(", ")}); it shares this folder's Python and cache. Wait for it to end. Nothing was installed.`);
   const pending = ckPendingPins(manifest);
   if (pending.length) return refusePlan(plan, "pins_unset", `This build of the extension does not pin everything CorridorKey needs yet (${pending.slice(0, 4).join(", ")}${pending.length > 4 ? ", ..." : ""}). Nothing was installed.`);
   if (opts.requireLicense !== false && opts.licenseAccepted !== true) {
@@ -425,6 +427,8 @@ export function startCkInstall(root: string, opts: CkInstallOptions = {}): CkIns
   if (runningInstall(root, deps.platform)?.state === "running") throw new InstallError("install_running", `A SAM install into ${root} is running; it shares this folder's Python and cache. Wait for it to end. Nothing was installed.`);
   const moving = moveRefusal(root, deps.platform);
   if (moving) throw new InstallError("folder_moving", `${moving} CorridorKey was not installed.`);
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) throw new InstallError("install_running", `An install into ${root} is running (${otherInstall.join(", ")}); it shares this folder's Python and cache. Wait for it to end. Nothing was installed.`);
 
   const release = beginRootUse(root, "CorridorKey install", deps.platform);
   const id = `ck-install-${deps.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
@@ -948,8 +952,6 @@ export async function removeCk(root: string, opts: { deps?: Partial<InstallDeps>
   if (runningInstall(root, deps.platform)?.state === "running") return fail("install_running", "A SAM install is running in this folder: cancel it first. Nothing was deleted.");
   const moving = moveRefusal(root, deps.platform);
   if (moving) return fail("folder_moving", `${moving} Nothing was deleted.`);
-  const busy = rootUses(root, deps.platform).filter((u) => /ae_key|CorridorKey/i.test(u));
-  if (busy.length) return fail("in_use", `CorridorKey is in use (${busy.join(", ")}): wait for it to end, then remove it. Nothing was deleted.`);
   let st: fs.Stats;
   try {
     st = await deps.fs.lstat(root);
@@ -959,6 +961,14 @@ export async function removeCk(root: string, opts: { deps?: Partial<InstallDeps>
   if (st.isSymbolicLink() || !st.isDirectory()) return fail("root_invalid", `${root} is a link or a file, not the AI models folder: nothing deleted.`);
   const layout = rootLayout(root, deps.platform);
   if (!(await lexists(deps.fs, layout.marker))) return fail("root_not_ours", `${root} was not made by the AI models installer (no .chroma-seg in it): nothing deleted.`);
+
+  // Before anything goes. Without SAM the shared runtime goes too, so any use of the folder counts (here or in another
+  // After Effects); with SAM staying, only CorridorKey's own uses do.
+  const samThere = (await lexists(deps.fs, layout.state)) || (await lexists(deps.fs, layout.venv)) || (await lexists(deps.fs, layout.hfHome));
+  const mine = rootUses(root, deps.platform);
+  const others = otherProcessUses(root, deps.platform);
+  const busy = samThere ? [...mine, ...others].filter((u) => /ae_key|CorridorKey/i.test(u)) : [...mine, ...others];
+  if (busy.length) return fail("in_use", `${samThere ? "CorridorKey" : "The AI models folder"} is in use (${busy.join(", ")}): wait for that to end, then remove ${samThere ? "it" : "it all"}. Nothing was deleted.`);
 
   const ck = ckLayout(root, deps.platform, null);
   if (await lexists(deps.fs, ck.dir)) {
@@ -970,7 +980,6 @@ export async function removeCk(root: string, opts: { deps?: Partial<InstallDeps>
     await removeTree(p.join(layout.logs, n), root, deps);
     result.removed.push(`logs/${n}`);
   }
-  const samThere = (await lexists(deps.fs, layout.state)) || (await lexists(deps.fs, layout.venv)) || (await lexists(deps.fs, layout.hfHome));
   if (samThere) {
     result.note = "SAM is still installed in this folder and uses uv, Python and the package cache, so those stayed. Only CorridorKey was removed.";
     result.ok = true;

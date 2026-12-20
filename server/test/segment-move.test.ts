@@ -298,7 +298,9 @@ describe("a move to another volume (copy)", () => {
 
 describe("what stops a move before it starts (nothing changes)", () => {
   const untouched = (before: Record<string, string>) => {
-    expect(snapshot(w.root)).toEqual(before);
+    // .in-use is the cross-process record of what uses the folder (activity.ts), not part of the folder's contents.
+    const now = Object.fromEntries(Object.entries(snapshot(w.root)).filter(([k]) => !k.startsWith(".in-use")));
+    expect(now).toEqual(before);
     expect(rootSetting()).toBe(w.root);
     expect(movingFolder()).toBeNull();
     expect(fs.existsSync(record())).toBe(false);
