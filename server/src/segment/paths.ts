@@ -131,6 +131,21 @@ export function helperSpawnEnv(base: NodeJS.ProcessEnv, root: string, extra: Rec
   return { ...env, ...own, ...extra };
 }
 
+/**
+ * The variables that start the helper on one GPU: nvidia-smi's UUID for it in CUDA_VISIBLE_DEVICES. Left to itself,
+ * CUDA numbers the GPUs fastest first, not in nvidia-smi's order, so on a machine with two cards the helper can run
+ * on another card than the one the install chose (2026-12-20: PRISM's SAM jobs ran on its RTX 4090, not the 5090).
+ * Empty when there is no UUID, or when the person's own environment already sets CUDA_VISIBLE_DEVICES: theirs wins.
+ */
+export function gpuPinEnv(uuid: string | null | undefined, base: NodeJS.ProcessEnv = {}, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (!uuid || !GPU_UUID.test(uuid)) return {};
+  const own = Object.keys(base).some((k) => (platform === "win32" ? k.toUpperCase() : k) === "CUDA_VISIBLE_DEVICES" && (base[k] ?? "") !== "");
+  return own ? {} : { CUDA_DEVICE_ORDER: "PCI_BUS_ID", CUDA_VISIBLE_DEVICES: uuid };
+}
+
+/** nvidia-smi's GPU UUID ("GPU-" and hex groups), as CUDA_VISIBLE_DEVICES takes it. */
+export const GPU_UUID = /^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
+
 export interface SegmentRuntime {
   python: string;
   helper: string;

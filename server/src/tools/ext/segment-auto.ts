@@ -242,7 +242,7 @@ export async function detectOccluders(o: {
   return { samples: out, plan, untracked, parts };
 }
 
-interface MatteSource {
+export interface MatteSource {
   dir: string;
   base: string;
   /** The frames the object is present on, from the helper's summary (undefined: not said, read every file). */

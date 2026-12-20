@@ -151,6 +151,15 @@ describe("decide: one case per code, each message carries its fix", () => {
       says: /busy for 40 min with "ae_export_mogrt"/,
       fixSays: /ae_status/,
     },
+    {
+      code: "served_on_other_port",
+      facts: {
+        next_free_port: true,
+        ports: [{ port: 7791, owner: { present: true, instance: { pid: 4242, ae_label: "2026" }, pid_alive: true, age_ms: 1000 } }],
+      },
+      says: /nothing is listening on 127\.0\.0\.1:7790, but the service runs for After Effects 2026 on port 7791\. A client connected straight to port 7790 cannot reach it/,
+      fixSays: /takes port 7790 again/,
+    },
   ];
 
   for (const c of cases) {
@@ -175,11 +184,23 @@ describe("decide: one case per code, each message carries its fix", () => {
         "other_ae_holds_port",
         "panel_not_installed",
         "port_other_program",
+        "served_on_other_port",
         "service_busy",
         "service_down",
         "token_rejected",
       ].sort()
     );
+  });
+
+  it("a closed base port with a walked port is service_down when that service is gone, the option is off, or it is the port asked about", () => {
+    const owner = (alive: boolean | null) => ({ present: true, instance: { pid: 4242, ae_label: "2026" }, pid_alive: alive, age_ms: 1000 });
+    expect(diag.decide(facts({ next_free_port: true, ports: [{ port: 7791, owner: owner(false) }] })).code).toBe("service_down");
+    expect(diag.decide(facts({ next_free_port: true, ports: [{ port: 7791, owner: owner(null) }] })).code).toBe("service_down");
+    expect(diag.decide(facts({ next_free_port: false, ports: [{ port: 7791, owner: owner(true) }] })).code).toBe("service_down");
+    expect(diag.decide(facts({ port: 7791, next_free_port: true, ports: [{ port: 7791, owner: owner(true) }] })).code).toBe("service_down");
+    // Two walked services are both named.
+    const two = diag.decide(facts({ next_free_port: true, ports: [{ port: 7791, owner: owner(true) }, { port: 7792, owner: { ...owner(true), instance: { pid: 5, ae_label: "Beta" } } }] }));
+    expect(two.message).toMatch(/After Effects 2026 on port 7791, After Effects Beta on port 7792/);
   });
 
   describe("another After Effects beside the one that holds the base port", () => {

@@ -700,6 +700,20 @@ function decide(facts) {
       ["Stop that program, or set CHROMA_AE_MCP_PORT to a free port for the service and for every client."]);
   }
 
+  // Nothing answers on the port, but with next_free_port another After Effects serves on a port past it (the
+  // one that held this port has closed): say where instead of "service down". The relay reaches it; a client
+  // connected straight to this port does not.
+  if (f.next_free_port !== false) {
+    const elsewhere = (f.ports || []).filter((p) => p.port !== port && p.owner && p.owner.pid_alive === true && p.owner.instance);
+    if (elsewhere.length) {
+      const served = elsewhere.map((p) => ("After Effects " + (p.owner.instance.ae_label || "")).trim() + " on port " + p.port);
+      return result(f, "served_on_other_port", false,
+        prefix + "nothing is listening on 127.0.0.1:" + port + ", but the service runs for " + served.join(", ") +
+          ". A client connected straight to port " + port + " cannot reach it; a client that goes through the relay can.",
+        ["Restart the After Effects you want to use so it takes port " + port + " again, or register the client through the relay (the Chroma AE MCP panel does it for Claude Code)."]);
+    }
+  }
+
   // Nothing answers on the port.
   const panelKnownMissing = f.panel && f.panel.installed === false;
   if (f.token && f.token.present === false && !(f.owner && f.owner.present)) {

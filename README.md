@@ -30,7 +30,7 @@ This is an internal Chroma tool, not a consumer product.
 - **Read and write** the project, comps, layers, effects, keyframes, expressions and text. Every write is guarded, one undo step, checkpointed and read back.
 - **Build** layers of every kind, precomps, mattes, shapes, masks and text animators, with hundreds of properties set in one undo step.
 - **Look at motion**: render frames and contact sheets, graph a property's value and speed, and review a comp's animation the way an animator would, with ready easing fixes.
-- **Track, key and composite**: point and planar tracking, stabilizing, object removal, screen replacement, green-screen keys, and mattes from SAM 2.1 run on this machine.
+- **Track, key and composite**: point and planar tracking, stabilizing, object removal, screen replacement, green-screen keys, and mattes from SAM 3 or SAM 2.1 run on this machine.
 - **Produce versions**: one comp per data row, social reframes, and saved recipes for house rigs and lower thirds.
 - **Work to sound, deliver and render**: beats and VO markers, render checks, MOGRTs, and renders through the render queue, aerender or Media Encoder.
 - **Ask you** in the chat, and read and answer After Effects popups.
@@ -112,7 +112,7 @@ Next: tool groups by name, a render in After Effects that can be stopped, and de
 - [TOOLS.md](docs/TOOLS.md): what it can do, every tool by group, the motion guidance, and where the MCP keeps its files.
 - [SKILLS.md](docs/SKILLS.md): the skills served over MCP (MCP 2026-07-28), how Claude Code loads them, and how to add one.
 - [SAFETY.md](docs/SAFETY.md): the safety model in full, and the outside programs a tool may use, each only with your OK.
-- [SEGMENTATION.md](docs/SEGMENTATION.md): object segmentation with SAM 2.1: installing the helper, disk and GPU needs, privacy and limits.
+- [SEGMENTATION.md](docs/SEGMENTATION.md): object segmentation with SAM 3 and SAM 2.1: installing the helper, disk and GPU needs, privacy and limits.
 - [FLEET.md](docs/FLEET.md): several hidden After Effects behind one MCP (Windows).
 - [USAGE-LOG.md](docs/USAGE-LOG.md): the local log of tool use.
 - [RELEASES.md](docs/RELEASES.md): what each release added and what it was tested on.

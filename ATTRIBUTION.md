@@ -124,6 +124,7 @@ and the rest were not re-verified against each release.
 | Component | Version | Licence |
 |---|---|---|
 | SAM 2.1 weights (`facebook/sam2.1-hiera-*`, Hugging Face) | pinned revisions in `manifest.ts` | Apache-2.0 (per `manifest.ts`) |
+| SAM 3 weights (`facebook/sam3`, Hugging Face; optional, gated) | commit pinned in `manifest.ts` once someone with access sets it | SAM License (Meta; custom, not Apache-2.0; <https://github.com/facebookresearch/sam3/blob/main/LICENSE>). Never redistributed here: each person downloads them under their own Hugging Face account and acceptance. |
 | uv (Astral) | 0.13.12 | Apache-2.0 or MIT, at the user's option |
 | CPython, as built by python-build-standalone | 3.12.16 (build 20261201) | Python Software Foundation License. The build also bundles third-party libraries (OpenSSL, SQLite, zlib and others) under their own licences; see the notices inside the downloaded distribution. |
 | PyTorch | 2.11.0 | BSD-3-Clause |

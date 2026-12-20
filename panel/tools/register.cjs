@@ -402,9 +402,11 @@ function existingJsonServer(file) {
   }
 }
 
+const CLAUDE_MISSING = "The Claude Code CLI was not found. Install Claude Code, or copy the setup command instead.";
+
 async function runClaude(env, args) {
   const claude = findClaude(env);
-  if (!claude) throw new Error("The Claude Code CLI was not found. Install Claude Code, or copy the setup command instead.");
+  if (!claude) throw new Error(CLAUDE_MISSING);
   // .cmd shims need a shell on Windows; the arguments are fixed strings and a hex token.
   const viaShell = /\.cmd$/i.test(claude);
   const quoted = viaShell ? args.map((a) => (/[\s"]/.test(a) ? '"' + a.replace(/"/g, '\\"') + '"' : a)) : args;
@@ -541,43 +543,58 @@ function pidAlive(pid) {
   }
 }
 
+// A lock file with no readable owner is normally one being created this instant (it is opened, then
+// written), so it counts as stale only after this grace, not at once; a crash between the two leaves an
+// empty file that the grace still clears.
+const LOCK_UNREADABLE_GRACE_MS = 10000;
+
 // Takes the lock; returns a release function, or null when another live switch holds it.
+// Each holder writes its own id, and its release removes the file only while that id is still in it: a lock
+// taken over as stale (a switch that ran past the timeout) belongs to the new holder.
 function acquireSwitchLock(env) {
   const file = lockPath(env);
   const staleMs = typeof env.lockStaleMs === "number" ? env.lockStaleMs : LOCK_STALE_MS;
+  const graceMs = Math.min(staleMs, LOCK_UNREADABLE_GRACE_MS);
+  const id = process.pid + "-" + Date.now() + "-" + Math.random().toString(16).slice(2);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = fs.openSync(file, "wx");
       try {
-        fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), id }));
       } finally {
         fs.closeSync(fd);
       }
       return () => {
         try {
-          fs.unlinkSync(file);
+          const owner = JSON.parse(fs.readFileSync(file, "utf8"));
+          if (owner && owner.id === id) fs.unlinkSync(file);
         } catch (e) {
-          // already gone
+          // already gone, or no longer ours
         }
       };
     } catch (e) {
       if (!e || e.code !== "EEXIST") throw e;
+      let seen;
       let stale = false;
       try {
-        let owner = {};
+        seen = fs.readFileSync(file, "utf8");
+        let owner = null;
         try {
-          owner = JSON.parse(fs.readFileSync(file, "utf8"));
+          owner = JSON.parse(seen);
         } catch (err) {
-          owner = {};
+          owner = null;
         }
-        stale = Date.now() - fs.statSync(file).mtimeMs > staleMs || !pidAlive(owner.pid);
+        const age = Date.now() - fs.statSync(file).mtimeMs;
+        if (owner && typeof owner.pid === "number") stale = age > staleMs || !pidAlive(owner.pid);
+        else stale = age > graceMs;
       } catch (err) {
-        stale = true; // vanished meanwhile: try again
+        continue; // vanished meanwhile: try again
       }
       if (!stale) return null;
+      // Remove it only while it is still the file judged stale: another contender may have replaced it.
       try {
-        fs.unlinkSync(file);
+        if (fs.readFileSync(file, "utf8") === seen) fs.unlinkSync(file);
       } catch (err) {
         // someone else removed it
       }
@@ -646,11 +663,21 @@ async function repairClaudeCodeEntry(env) {
 // The switch itself; the caller holds the lock. The old entry goes into the journal first, so a process that
 // dies after the remove leaves what repairClaudeCodeEntry needs. A failed add puts the old entry back only
 // when there is no entry at all: an entry that appeared meanwhile (another switch's relay) is never overwritten.
+// The journal is deleted only once an entry is in place: when the old one cannot be put back it stays, so the
+// next service start restores it, and the error then carries entryMissing.
 async function registerClaudeCodeLocked(env, opts) {
+  // Checked before the journal is written: one left behind by a switch that never ran could later put back
+  // an entry the user has removed since.
+  if (!findClaude(env)) throw new Error(CLAUDE_MISSING);
   const old = claudeCodeEntry(env);
   const relay = opts.direct ? null : claudeCodeRelay(env);
   if (old) writeJournal(env, old);
-  await runClaude(env, ["mcp", "remove", NAME, "--scope", "user"]);
+  try {
+    await runClaude(env, ["mcp", "remove", NAME, "--scope", "user"]);
+  } catch (err) {
+    if (claudeCodeEntry(env)) dropJournal(env);
+    throw err;
+  }
   let args;
   if (relay) {
     args = ["mcp", "add", "--scope", "user", NAME];
@@ -664,12 +691,22 @@ async function registerClaudeCodeLocked(env, opts) {
   if (res.error || res.status !== 0) {
     const secrets = [opts.token, entryToken(old)];
     let note = "";
+    let missing = false;
     if (old) {
-      if (claudeCodeEntry(env)) note = " Claude Code's chroma-ae entry was left as it is now.";
-      else note = restoreClaudeCodeEntry(env, old) ? " The old registration was restored." : " The old registration could not be restored.";
-      dropJournal(env);
+      if (claudeCodeEntry(env)) {
+        note = " Claude Code's chroma-ae entry was left as it is now.";
+        dropJournal(env);
+      } else if (restoreClaudeCodeEntry(env, old)) {
+        note = " The old registration was restored.";
+        dropJournal(env);
+      } else {
+        note = " The old registration could not be restored now; it is put back the next time After Effects starts the service.";
+        missing = true;
+      }
     }
-    throw new Error("claude mcp add failed: " + redact(res.out.trim() || String(res.error), secrets) + note);
+    const failure = new Error("claude mcp add failed: " + redact(res.out.trim() || String(res.error), secrets) + note);
+    if (missing) failure.entryMissing = true;
+    throw failure;
   }
   dropJournal(env);
   if (relay) return "Registered at user scope through the relay, so each chat reaches the right After Effects. New Claude Code sessions get the ae_* tools.";
@@ -858,7 +895,8 @@ async function setRegistered(id, on, opts, env) {
  * The service calls it after it binds a port past the main one. opts: { basePort } (the main port of this
  * computer). Resolves { status, message }:
  *   "upgraded": the entry now goes through the relay (message is the line for the panel log);
- *   "failed": the change did not work and the old entry was put back (message is the warning line);
+ *   "failed": the change did not work (message is the warning line); the old entry was put back, or, when even
+ *     that failed, its journal stays for the next service start;
  *   "skipped": nothing was touched (reason says why: no_entry, already_relay, other_entry, other_port,
  *     no_node, no_claude).
  * Only the user-scope entry is read or changed. Never rejects.
@@ -888,10 +926,12 @@ async function upgradeClaudeCodeEntry(opts, env) {
     } catch (err) {
       if (describeClaudeCodeEntry(claudeCodeEntry(e)).kind === "relay") return skipped("already_relay");
       const why = err && err.message ? String(err.message) : String(err);
+      // With the entry gone the "still reaches" line would be false; the error already says when it comes back.
+      const still = err && err.entryMissing ? "" : " Claude Code still reaches only the After Effects on port " + state.port + ".";
       return {
         status: "failed",
         reason: "add_failed",
-        message: "Claude Code's chroma-ae entry could not be switched to the relay (" + redact(why, [entryToken(old)]) + "). Claude Code still reaches only the After Effects on port " + state.port + ".",
+        message: "Claude Code's chroma-ae entry could not be switched to the relay (" + redact(why, [entryToken(old)]) + ")." + still,
       };
     }
     return { status: "upgraded", reason: "", message: UPGRADED_MESSAGE };
