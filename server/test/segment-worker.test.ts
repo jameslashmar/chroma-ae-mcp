@@ -328,7 +328,8 @@ describe("SegmentWorker", () => {
   });
 
   it("shutdownSegment runs the shutdown hooks and kills every helper without restarting it; what was in flight fails as stopped", async () => {
-    const a = worker({ FAKE_SEG_FRAME_MS: "50" }).w;
+    const logs: Array<[string, string]> = [];
+    const a = worker({ FAKE_SEG_FRAME_MS: "50" }, { log: (level: string, msg: string) => logs.push([level, msg]) }).w;
     const b = worker().w;
     await Promise.all([a.start(), b.start()]);
     expect(segmentWorkers()).toEqual(expect.arrayContaining([a, b]));
@@ -346,6 +347,8 @@ describe("SegmentWorker", () => {
     expect([a.starts, b.starts]).toEqual([1, 1]);
     expect(segmentWorkers()).not.toContain(a);
     expect(segmentWorkers()).not.toContain(b);
+    // a helper the panel killed on purpose is logged as stopped, not as a crash (no yellow line on every reload)
+    expect(logs.filter(([, m]) => !m.startsWith("segment helper started"))).toEqual([["info", expect.stringMatching(/^segment helper stopped \(/)]]);
     shutdownSegment();
     expect(hooks).toBe(1);
   });

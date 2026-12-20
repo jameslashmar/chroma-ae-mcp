@@ -96994,7 +96994,7 @@ var init_worker = __esm({
         this.probe = null;
         const announced = this.announcedExit;
         const why = announced ? `exited (${announced})` : `exited with ${signal ?? `code ${code}`}`;
-        this.o.log?.(announced ? "info" : "warn", `segment helper ${why}`);
+        this.o.log?.(announced || this.stopping ? "info" : "warn", `segment helper ${this.stopping && !announced ? `stopped (${signal ?? `code ${code}`})` : why}`);
         const left = [...this.pending.values()];
         if (!left.length) return;
         for (const p of left) {

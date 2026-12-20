@@ -582,7 +582,8 @@ export class SegmentWorker {
     this.probe = null;
     const announced = this.announcedExit;
     const why = announced ? `exited (${announced})` : `exited with ${signal ?? `code ${code}`}`;
-    this.o.log?.(announced ? "info" : "warn", `segment helper ${why}`);
+    // A helper this side stopped (stop(), or halt() at the panel's shutdown or reload) is not a crash: info, not warn.
+    this.o.log?.(announced || this.stopping ? "info" : "warn", `segment helper ${this.stopping && !announced ? `stopped (${signal ?? `code ${code}`})` : why}`);
     const left = [...this.pending.values()];
     if (!left.length) return;
     // An announced exit (idle, end of input) raced a request: send it again without counting it. A crash sends
