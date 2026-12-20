@@ -30,28 +30,66 @@
           <button id="diagnostics-btn" class="menu-item" type="button" role="menuitem" title="Save versions, queue, popups and the log to one file">Save diagnostics</button>
           <button id="update-check-btn" class="menu-item" type="button" role="menuitem" title="Look for a newer release on GitHub">Check for updates</button>
           <button id="code-mode-btn" class="menu-item menu-check" type="button" role="menuitemcheckbox" aria-checked="false" title="Experimental. Claude Code writes JavaScript that makes several tool calls in one step. Changes Claude Code's settings.json; new Claude Code terminal sessions only (not the Desktop app or VS Code)." hidden>Code Mode for Claude Code <span class="menu-tag">experimental</span></button>
-          <div id="sam-section" class="sam3" role="group" aria-label="SAM" hidden>
+          <div id="ai-section" class="sam3" role="group" aria-label="AI models" hidden>
             <div class="seg-row">
-              <button id="sam-toggle" class="menu-item sam3-toggle" type="button" role="menuitem" aria-expanded="false" aria-controls="sam-body">SAM <span id="sam-state" class="sam3-state"></span></button>
-              <button id="sam-info" class="info-i" type="button" aria-label="About SAM" aria-describedby="info-tip" aria-expanded="false">i</button>
+              <button id="ai-toggle" class="menu-item sam3-toggle" type="button" role="menuitem" aria-expanded="false" aria-controls="ai-body">AI models <span id="ai-state" class="sam3-state"></span></button>
+              <button id="ai-info" class="info-i" type="button" aria-label="About the AI models" aria-describedby="info-tip" aria-expanded="false">i</button>
             </div>
-            <div id="sam-body" class="sam3-body" hidden>
-              <div id="sam-detail" class="sam3-text" role="status" aria-live="polite"></div>
-              <progress id="sam-bar" class="sam3-bar" max="100" value="0" aria-label="SAM install" hidden></progress>
-              <div id="sam-error" class="sam3-text sam3-error" hidden></div>
-              <div id="sam3-offer" class="sam3-license" hidden>
-                <label class="sam3-accept"><input id="sam3-accept" type="checkbox" /> <span id="sam3-accept-label">Include SAM 3 (text prompts): I accept Meta's SAM License</span></label>
-                <div class="sam3-text">Licence: <button id="sam3-license-link" class="btn-link" type="button">SAM License (Meta)</button></div>
-                <ul id="sam3-limits" class="sam3-limits"></ul>
-                <div class="sam3-text">SAM 3 comes from a public, unmodified copy of Meta's files: <button id="sam3-copy-link" class="btn-link" type="button"></button></div>
+            <div id="ai-body" class="ai-body" hidden>
+              <div id="sam-section" class="sam3" role="group" aria-label="SAM" hidden>
+                <div class="seg-row">
+                  <button id="sam-toggle" class="menu-item sam3-toggle" type="button" role="menuitem" aria-expanded="false" aria-controls="sam-body">SAM <span id="sam-state" class="sam3-state"></span></button>
+                  <button id="sam-info" class="info-i" type="button" aria-label="About SAM" aria-describedby="info-tip" aria-expanded="false">i</button>
+                </div>
+                <div id="sam-body" class="sam3-body" hidden>
+                  <div id="sam-detail" class="sam3-text" role="status" aria-live="polite"></div>
+                  <progress id="sam-bar" class="sam3-bar" max="100" value="0" aria-label="SAM install" hidden></progress>
+                  <div id="sam-error" class="sam3-text sam3-error" hidden></div>
+                  <div id="sam3-offer" class="sam3-license" hidden>
+                    <label class="sam3-accept"><input id="sam3-accept" type="checkbox" /> <span id="sam3-accept-label">Include SAM 3 (text prompts): I accept Meta's SAM License</span></label>
+                    <div class="sam3-text">Licence: <button id="sam3-license-link" class="btn-link" type="button">SAM License (Meta)</button></div>
+                    <ul id="sam3-limits" class="sam3-limits"></ul>
+                    <div class="sam3-text">SAM 3 comes from a public, unmodified copy of Meta's files: <button id="sam3-copy-link" class="btn-link" type="button"></button></div>
+                  </div>
+                  <div id="sam-size" class="sam3-text"></div>
+                  <div class="sam3-actions">
+                    <button id="sam-install" class="btn btn-primary btn-small" type="button" hidden>Install</button>
+                    <button id="sam-cancel" class="btn btn-small" type="button" hidden>Cancel</button>
+                    <button id="sam3-remove" class="btn btn-small" type="button" hidden>Remove SAM 3</button>
+                    <button id="sam-remove" class="btn btn-small" type="button" hidden>Remove</button>
+                  </div>
+                </div>
               </div>
-              <div id="sam-size" class="sam3-text"></div>
-              <div id="sam-folder" class="sam3-text">Folder: <span id="sam-folder-path" class="sam-path"></span> <button id="sam-folder-change" class="btn-link" type="button" hidden>Change…</button> <button id="sam-folder-default" class="btn-link" type="button" hidden>Use the default</button></div>
-              <div class="sam3-actions">
-                <button id="sam-install" class="btn btn-primary btn-small" type="button" hidden>Install</button>
-                <button id="sam-cancel" class="btn btn-small" type="button" hidden>Cancel</button>
-                <button id="sam3-remove" class="btn btn-small" type="button" hidden>Remove SAM 3</button>
-                <button id="sam-remove" class="btn btn-small" type="button" hidden>Remove</button>
+              <div id="ck-section" class="sam3" role="group" aria-label="CorridorKey" hidden>
+                <div class="seg-row">
+                  <button id="ck-toggle" class="menu-item sam3-toggle" type="button" role="menuitem" aria-expanded="false" aria-controls="ck-body">CorridorKey <span id="ck-state" class="sam3-state"></span></button>
+                  <button id="ck-info" class="info-i" type="button" aria-label="About CorridorKey" aria-describedby="info-tip" aria-expanded="false">i</button>
+                </div>
+                <div id="ck-body" class="sam3-body" hidden>
+                  <div id="ck-detail" class="sam3-text" role="status" aria-live="polite"></div>
+                  <progress id="ck-bar" class="sam3-bar" max="100" value="0" aria-label="CorridorKey install" hidden></progress>
+                  <div id="ck-error" class="sam3-text sam3-error" hidden></div>
+                  <div id="ck-offer" class="sam3-license" hidden>
+                    <label class="sam3-accept"><input id="ck-accept" type="checkbox" /> <span>I accept CorridorKey's licence and the model licences below</span></label>
+                    <div id="ck-licenses" class="ck-licenses"></div>
+                  </div>
+                  <div id="ck-size" class="sam3-text"></div>
+                  <div class="sam3-actions">
+                    <button id="ck-install" class="btn btn-primary btn-small" type="button" hidden>Install</button>
+                    <button id="ck-cancel" class="btn btn-small" type="button" hidden>Cancel</button>
+                    <button id="ck-remove" class="btn btn-small" type="button" hidden>Remove</button>
+                  </div>
+                </div>
+              </div>
+              <div id="ai-folder" class="sam3-text ai-folder">
+                <div>Folder: <span id="ai-folder-path" class="sam-path"></span> <button id="ai-folder-change" class="btn-link" type="button" hidden>Change…</button> <button id="ai-folder-move" class="btn-link" type="button" hidden>Move…</button> <button id="ai-folder-default" class="btn-link" type="button" hidden>Use the default</button></div>
+                <div id="ai-folder-note" class="sam3-text" hidden></div>
+                <div id="ai-move" class="ai-move" hidden>
+                  <div id="ai-move-text" role="status" aria-live="polite"></div>
+                  <progress id="ai-move-bar" class="sam3-bar" max="100" value="0" aria-label="Moving the AI models folder" hidden></progress>
+                  <div class="sam3-actions"><button id="ai-move-cancel" class="btn btn-small" type="button" hidden>Cancel</button></div>
+                </div>
+                <div id="ai-folder-error" class="sam3-text sam3-error" hidden></div>
               </div>
             </div>
           </div>

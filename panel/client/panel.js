@@ -1243,6 +1243,16 @@
   var samLoading = 0;
   var samTimer = null;
   var samRefused = "";
+  // The AI models heading, the CorridorKey row and the shared folder line (routes /admin/corridorkey, /admin/segfolder).
+  var ckView = null;
+  var segView = null;
+  var aiOpen = false;
+  var ckOpen = false;
+  var ckRefused = "";
+  var folderRefused = "";
+  var recoveredNote = "";
+  // CorridorKey cannot run here at all for these reasons: its row is not shown, the heading's "i" says why instead.
+  var CK_HIDDEN_CODES = ["unsupported_platform", "no_gpu", "gpu_too_old", "gpu_too_small", "fleet_instance"];
 
   /** "898 MB", "3.8 GB". */
   function aboutGb(bytes) {
@@ -1264,6 +1274,33 @@
     var b2 = sam2View && sam2View.blocked;
     var b3 = sam3View && sam3View.blocked;
     return !!((b2 && b2.code === "install_running") || (b3 && b3.code === "install_running"));
+  }
+
+  function ckRunning() {
+    return jobRunning(ckView);
+  }
+
+  /** The folder is being moved: no install or remove until it ends. */
+  function moveRunning() {
+    return !!(segView && segView.move && segView.move.state === "running");
+  }
+
+  /** Why CorridorKey is not offered here, or "" when its row shows. */
+  function ckHiddenReason() {
+    if (!ckView) return "";
+    var b = ckView.blocked;
+    if (b && CK_HIDDEN_CODES.indexOf(b.code) >= 0) return b.message;
+    return "";
+  }
+
+  function ckVisible() {
+    return !!ckView && !ckHiddenReason();
+  }
+
+  /** An install the agent started (or another After Effects) holds the folder; neither button started it. */
+  function ckBusyElsewhere() {
+    if (ckRunning() || !ckView) return false;
+    return !!(ckView.blocked && ckView.blocked.code === "install_running");
   }
 
   /** Where SAM 3 cannot run at all (a Mac, no NVIDIA GPU, a GPU too small, a fleet instance): no licence box. */
@@ -1302,7 +1339,7 @@
     return t;
   }
 
-  function renderSam() {
+  function renderSamRow() {
     if (!$sam) return;
     var s2 = sam2View;
     var s3 = sam3View;
@@ -1377,12 +1414,7 @@
     el("sam-size").textContent = size;
     el("sam-size").hidden = !size;
 
-    // Where it goes: Change while nothing is installed there (nothing is ever moved).
-    el("sam-folder-path").textContent = s2.folder;
-    var movable = s2.can_move && !running && !elsewhere && !samBusy && !!folderPicker();
-    el("sam-folder-change").hidden = !movable;
-    el("sam-folder-default").hidden = !movable || s2.folder_default;
-
+    // The folder line is shared with CorridorKey (renderFolder).
     // Install: SAM 2.1 and the runtime, or SAM 3 with them when its licence is ticked. Add SAM 3: SAM 2.1 is there.
     var add3 = has2 && offer3;
     var use3 = offer3 && accepted;
@@ -1400,24 +1432,249 @@
     remove.hidden = running || elsewhere || !(has2 || has3 || s2.runtime);
     remove.textContent = has3 ? "Remove all" : "Remove";
     remove.disabled = samBusy;
+    // A move holds the folder: SAM's buttons wait for it.
+    if (moveRunning()) {
+      install.disabled = true;
+      el("sam3-remove").disabled = true;
+      remove.disabled = true;
+    }
     refreshInfo("sam-info");
+  }
+
+  /** "SAM 3, CorridorKey" / "not installed": what the heading's summary says is installed. */
+  function aiSummary() {
+    var parts = [];
+    var s3 = sam3View;
+    var s2 = sam2View;
+    if (s3 && s3.installed) parts.push("SAM 3");
+    else if (s2 && s2.installed === true) parts.push("SAM 2.1");
+    if (ckVisible() && ckView.installed) parts.push("CorridorKey");
+    if (parts.length) return parts.join(", ");
+    if (samRunning() || ckRunning()) return "installing";
+    return "not installed";
+  }
+
+  function aiInfoText() {
+    var t = "The AI models that ae_segment (SAM) and ae_key (CorridorKey) use. They run on this computer; nothing is uploaded.";
+    var folder = segView ? segView.folder : (sam2View ? sam2View.folder : "");
+    if (folder) t += "\n\nThey share one folder, " + folder + ". Move\u2026 takes everything in it to another drive or folder.";
+    var why = ckHiddenReason();
+    if (why) t += "\n\nCorridorKey is not offered here: " + why;
+    return t;
+  }
+
+  /** "Copying 3.2 of 9.8 GB", "Rebuilding the Python environments", ... */
+  function movePhaseText(m) {
+    var ph = String(m.phase || "");
+    if (ph.indexOf("copy") >= 0) {
+      if (m.bytes_total > 0) return "Copying " + (m.bytes_done / 1e9).toFixed(1) + " of " + aboutGb(m.bytes_total);
+      return "Copying the files";
+    }
+    if (ph.indexOf("renam") >= 0) return "Moving the folder";
+    if (ph.indexOf("rebuild") >= 0) return "Rebuilding the Python environments";
+    if (ph.indexOf("verif") >= 0 || ph.indexOf("check") >= 0) return "Checking the new folder";
+    if (ph.indexOf("delet") >= 0 || ph.indexOf("remov") >= 0 || ph.indexOf("clean") >= 0) return "Removing the old folder";
+    return m.message || ph || "Moving";
+  }
+
+  function renderFolder() {
+    var v = segView;
+    var any = !!(sam2View || ckView);
+    el("ai-folder").hidden = !any;
+    if (!any) return;
+    var folder = v ? v.folder : (sam2View ? sam2View.folder : "");
+    el("ai-folder-path").textContent = folder;
+    var m = v && v.move ? v.move : null;
+    var moving = moveRunning();
+    var installing = samRunning() || ckRunning() || samBusyElsewhere() || ckBusyElsewhere();
+    var idle = !!v && !moving && !installing && !samBusy && !folderBusy && !!folderPicker();
+    el("ai-folder-change").hidden = !(idle && v.can_change);
+    el("ai-folder-move").hidden = !(idle && v.can_move);
+    el("ai-folder-default").hidden = !(idle && (v.can_move || v.can_change) && !v.folder_default);
+
+    var notes = [];
+    if (v && v.recovered) recoveredNote = v.recovered;
+    if (recoveredNote) notes.push(recoveredNote);
+    if (v && v.installed && v.installed.any && !moving && v.blocked && !v.can_move) notes.push(v.blocked.message);
+    if (v && v.hf_home_outside) notes.push("The model weights in " + v.hf_home_outside + " stay where they are.");
+    el("ai-folder-note").textContent = notes.join(" ");
+    el("ai-folder-note").hidden = !notes.length;
+
+    var text = "";
+    var bar = el("ai-move-bar");
+    bar.hidden = true;
+    if (m && moving) {
+      text = movePhaseText(m);
+      if (m.bytes_total > 0 && String(m.phase || "").indexOf("copy") >= 0) {
+        bar.hidden = false;
+        bar.value = Math.min(100, Math.round(100 * m.bytes_done / m.bytes_total));
+      } else {
+        bar.hidden = false;
+        bar.removeAttribute("value");
+      }
+    } else if (m && m.state === "done") text = "Moved to " + m.to + "." + (m.notes && m.notes.length ? " " + m.notes.join(" ") : "");
+    else if (m && m.state === "failed") text = "The move failed: " + (m.error || m.message || "unknown error") + " Nothing was changed.";
+    else if (m && m.state === "cancelled") text = "Cancelled: nothing was moved.";
+    el("ai-move-text").textContent = text;
+    el("ai-move").hidden = !text;
+    el("ai-move-cancel").hidden = !moving;
+    el("ai-move-cancel").disabled = folderBusy;
+
+    el("ai-folder-error").textContent = folderRefused;
+    el("ai-folder-error").hidden = !folderRefused;
+  }
+
+  function ckProgress() {
+    var job = ckView.job;
+    if (job.step === "weights" && job.download_percent !== null && job.download_percent !== undefined) return { text: "Downloading " + job.download_percent + "%", value: job.download_percent };
+    if (job.step === "weights") return { text: "Downloading and checking the weights", value: null };
+    if (job.step === "selftest") return { text: "Testing", value: null };
+    if (job.step === "prune") return { text: "Finishing", value: null };
+    return { text: "Installing: " + job.step + ", " + Math.round(job.percent) + "%", value: job.percent };
+  }
+
+  function ckInfoText() {
+    var c = ckView;
+    if (!c) return "";
+    var t = "CorridorKey is Corridor Digital's AI keyer for green and blue screen footage (ae_key). It runs on this computer's NVIDIA GPU; nothing is uploaded.";
+    if (c.gpu) t += "\n\nIt would use the " + c.gpu + ".";
+    if (c.installed) t += "\n\nInstalled" + (c.disk_bytes !== null && c.disk_bytes !== undefined ? ", " + aboutGb(c.disk_bytes) + " on disk" : "") + ".";
+    else if (c.size) t += "\n\nInstall downloads about " + aboutGb(c.size.download_bytes) + " and uses about " + aboutGb(c.size.disk_bytes) + " on disk.";
+    t += "\n\nEverything goes in " + c.folder + ".";
+    var names = [];
+    for (var i = 0; c.licenses && i < c.licenses.length; i++) names.push(c.licenses[i].name);
+    if (names.length) t += "\n\nLicences you accept: " + names.join("; ") + ". CorridorKey's own may be used commercially, but a company over US $20 million revenue needs a paid seat for each person; the other models carry their own terms (listed under the tick box).";
+    return t;
+  }
+
+  function renderCk() {
+    var c = ckView;
+    var shown = ckVisible();
+    el("ck-section").hidden = !shown;
+    if (!shown) return;
+    var running = ckRunning();
+    var elsewhere = ckBusyElsewhere();
+    var has = c.installed === true;
+    var progress = running ? ckProgress() : null;
+    var failed = !running && !has && c.job && c.job.state === "failed" ? c.job : null;
+    var cancelled = !running && !has && c.job && c.job.state === "cancelled";
+    var moving = moveRunning();
+
+    var state;
+    if (running) state = progress.text;
+    else if (elsewhere) state = "installing";
+    else if (has) state = c.usable === false ? "installed, self-test failed" : "installed";
+    else if (failed) state = "failed";
+    else state = "not installed";
+    el("ck-state").textContent = state;
+    el("ck-toggle").setAttribute("aria-expanded", ckOpen ? "true" : "false");
+    el("ck-body").hidden = !ckOpen;
+
+    var detail;
+    if (running) detail = progress.text + ". You can close this menu.";
+    else if (elsewhere) detail = "An install is running in this folder. Wait for it to end.";
+    else if (has) {
+      detail = "Installed" + (c.disk_bytes !== null && c.disk_bytes !== undefined ? ", " + aboutGb(c.disk_bytes) + " on disk" : "") + ".";
+      if (c.usable === false) detail += " Its self-test failed, so ae_key will not use it: " + (c.selftest_message || "see the log");
+    } else detail = (cancelled ? "Cancelled. " : "") + "Not installed.";
+    el("ck-detail").textContent = detail;
+
+    var bar = el("ck-bar");
+    bar.hidden = !running;
+    if (running) {
+      if (progress.value === null || progress.value === undefined) bar.removeAttribute("value");
+      else bar.value = progress.value;
+    }
+
+    var error = ckRefused;
+    if (!error && failed) error = "Failed: " + failed.error;
+    if (!error && !running && !elsewhere && !has && c.blocked) error = c.blocked.message;
+    el("ck-error").textContent = error || "";
+    el("ck-error").hidden = !error;
+
+    var offer = !has && !running && !elsewhere;
+    el("ck-offer").hidden = !offer;
+    var list = el("ck-licenses");
+    if (c.licenses && list.childNodes.length !== c.licenses.length) {
+      while (list.firstChild) list.removeChild(list.firstChild);
+      for (var i = 0; i < c.licenses.length; i++) {
+        (function (lic) {
+          var box = document.createElement("div");
+          box.className = "sam3-text ck-license";
+          var link = document.createElement("button");
+          link.className = "btn-link";
+          link.type = "button";
+          link.textContent = lic.name;
+          link.addEventListener("click", function () {
+            openLink(lic.url);
+          });
+          box.appendChild(link);
+          var summary = lic.summary;
+          if (Object.prototype.toString.call(summary) === "[object Array]") summary = summary.join("\n");
+          var sum = document.createElement("div");
+          sum.className = "ck-license-summary";
+          sum.textContent = String(summary || "");
+          box.appendChild(sum);
+          list.appendChild(box);
+        })(c.licenses[i]);
+      }
+    }
+
+    var size = "";
+    if (offer && c.size) size = "Install downloads about " + aboutGb(c.size.download_bytes) + " and uses about " + aboutGb(c.size.disk_bytes) + ".";
+    el("ck-size").textContent = size;
+    el("ck-size").hidden = !size;
+
+    var install = el("ck-install");
+    install.hidden = !offer;
+    install.disabled = samBusy || !el("ck-accept").checked || !!c.blocked || moving || samRunning();
+    el("ck-cancel").hidden = !running;
+    el("ck-cancel").disabled = samBusy;
+    var remove = el("ck-remove");
+    remove.hidden = running || elsewhere || !has;
+    remove.disabled = samBusy || moving;
+    refreshInfo("ck-info");
+  }
+
+  function renderAi() {
+    var anything = !!(sam2View || ckVisible());
+    el("ai-section").hidden = !anything && !ckView;
+    el("ai-toggle").setAttribute("aria-expanded", aiOpen ? "true" : "false");
+    el("ai-body").hidden = !aiOpen;
+    el("ai-state").textContent = aiSummary();
+    refreshInfo("ai-info");
+  }
+
+  function renderSam() {
+    renderSamRow();
+    renderCk();
+    renderFolder();
+    renderAi();
   }
 
   function scheduleSam() {
     if (samTimer) clearTimeout(samTimer);
     samTimer = null;
-    if (settingsOpen() && (samRunning() || samBusyElsewhere())) samTimer = setTimeout(refreshSam, 1000);
+    if (settingsOpen() && (samRunning() || samBusyElsewhere() || ckRunning() || ckBusyElsewhere() || moveRunning())) samTimer = setTimeout(refreshSam, 1000);
   }
 
   /** Reads both routes, then draws once. */
   function refreshSam() {
     if (!$sam || samLoading > 0) return;
-    samLoading = 2;
-    var wasRunning = samRunning();
+    samLoading = 4;
+    var wasRunning = samRunning() || ckRunning() || moveRunning();
     var done = function () {
       samLoading -= 1;
       if (samLoading > 0) return;
-      if (samRunning() && !wasRunning) samOpen = true;
+      if (samRunning() && !wasRunning) {
+        samOpen = true;
+        aiOpen = true;
+      }
+      if (ckRunning() && !wasRunning) {
+        ckOpen = true;
+        aiOpen = true;
+      }
+      if (moveRunning() && !wasRunning) aiOpen = true;
       renderSam();
       scheduleSam();
     };
@@ -1429,29 +1686,52 @@
       if (!err && body && body.ok === true) sam3View = body;
       done();
     }, 30000);
+    requestService("GET", "/admin/corridorkey", function (err, statusCode, body) {
+      if (!err && body && body.ok === true) ckView = body;
+      done();
+    }, 30000);
+    requestService("GET", "/admin/segfolder", function (err, statusCode, body) {
+      if (!err && body && body.ok === true) segView = body;
+      done();
+    }, 30000);
+  }
+
+  var folderBusy = false;
+
+  /** Each row shows its own refusal: SAM's, CorridorKey's, or the folder line's. */
+  function setRefused(route, message) {
+    if (route === "/admin/corridorkey") ckRefused = message;
+    else if (route === "/admin/segfolder") folderRefused = message;
+    else samRefused = message;
   }
 
   /** One button's request; then() runs after a success (Remove all: SAM 3 first, then the rest). */
   function postSam(route, request, then) {
     if (samBusy) return;
     samBusy = true;
-    samRefused = "";
+    setRefused(route, "");
     renderSam();
     requestService("POST", route, request, function (err, statusCode, body) {
       samBusy = false;
-      if (err) samRefused = err.message;
-      else if (body && body.ok === false && body.error) samRefused = body.error.message;
+      var refused = "";
+      if (err) refused = err.message;
+      else if (body && body.ok === false && body.error) refused = body.error.message;
       else if (body && body.ok === true) {
         if (route === "/admin/sam3") sam3View = body;
+        else if (route === "/admin/corridorkey") ckView = body;
+        else if (route === "/admin/segfolder") segView = body;
         else sam2View = body;
       }
+      setRefused(route, refused);
       if (route === "/admin/sam3" && request.action === "remove") el("sam3-accept").checked = false;
-      if (samRefused) logUi("err", "SAM: " + samRefused);
-      if (!samRefused && then) {
+      if (route === "/admin/corridorkey" && request.action === "remove") el("ck-accept").checked = false;
+      if (refused) logUi("err", (route === "/admin/corridorkey" ? "CorridorKey: " : route === "/admin/segfolder" ? "AI models folder: " : "SAM: ") + refused);
+      if (!refused && then) {
         then();
         return;
       }
       if (samRunning()) samOpen = true;
+      if (ckRunning()) ckOpen = true;
       renderSam();
       refreshSam();
     }, 60000);
@@ -1464,12 +1744,56 @@
     return fsx.showOpenDialogEx || fsx.showOpenDialog || null;
   }
 
-  function chooseSamFolder() {
+  /** CEP's folder dialog, then the shared folder route: "change" while nothing is installed, "move" with it. */
+  function chooseFolder(action) {
     var pick = folderPicker();
-    if (!pick || !sam2View) return;
-    var r = pick.call(window.cep.fs, false, true, "Where to install SAM", sam2View.folder);
+    if (!pick || !segView) return;
+    var title = action === "move" ? "Move the AI models to" : "Where to keep the AI models";
+    var r = pick.call(window.cep.fs, false, true, title, segView.folder);
     if (!r || r.err || !r.data || !r.data.length || !r.data[0]) return;
-    postSam("/admin/sam2", { action: "folder", folder: String(r.data[0]) });
+    var picked = String(r.data[0]);
+    if (action === "change") {
+      postSam("/admin/segfolder", { action: "change", folder: picked });
+      return;
+    }
+    askMove(picked, "into the folder you chose (or a chroma-ae-mcp-seg folder inside it if it already holds files): " + picked, picked);
+  }
+
+  /** What Move would carry, in words: "SAM and CorridorKey (9.8 GB)". */
+  function moveWhat() {
+    var inst = segView && segView.installed ? segView.installed : {};
+    var names = [];
+    if (inst.sam) names.push("SAM");
+    if (inst.corridorkey) names.push("CorridorKey");
+    var text = names.length ? names.join(" and ") : "The AI models";
+    var bytes = 0;
+    var known = false;
+    if (inst.sam && sam2View && typeof sam2View.disk_bytes === "number") {
+      bytes += sam2View.disk_bytes;
+      known = true;
+    }
+    if (inst.corridorkey && ckView && typeof ckView.disk_bytes === "number") {
+      bytes += ckView.disk_bytes;
+      known = true;
+    }
+    return text + (known ? " (" + aboutGb(bytes) + ")" : "");
+  }
+
+  /** Moving is confirmed in the panel; the server answers with the real target. */
+  function askMove(picked, where, request) {
+    var body = "Moves " + moveWhat() + " " + (picked === null ? "to the default folder (" + segView.default_folder + ")" : where) +
+      ". The old folder is deleted once the new one is checked. You can cancel while it copies, and nothing changes then. " +
+      "Do not close After Effects meanwhile.";
+    closeSettings(false);
+    confirmInPanel({
+      title: "Move the AI models?",
+      body: body,
+      yes: "Move",
+      focusBack: $settingsBtn
+    }, function () {
+      if (picked === null) postSam("/admin/segfolder", { action: "default" });
+      else postSam("/admin/segfolder", { action: "move", folder: request });
+    });
   }
 
   function openLink(url) {
@@ -1484,9 +1808,50 @@
       renderSam();
     });
     el("sam3-accept").addEventListener("change", renderSam);
-    el("sam-folder-change").addEventListener("click", chooseSamFolder);
-    el("sam-folder-default").addEventListener("click", function () {
-      postSam("/admin/sam2", { action: "folder", folder: null });
+    el("ai-toggle").addEventListener("click", function () {
+      aiOpen = !aiOpen;
+      renderSam();
+    });
+    el("ck-toggle").addEventListener("click", function () {
+      ckOpen = !ckOpen;
+      renderSam();
+    });
+    el("ck-accept").addEventListener("change", renderSam);
+    el("ai-folder-change").addEventListener("click", function () {
+      chooseFolder("change");
+    });
+    el("ai-folder-move").addEventListener("click", function () {
+      chooseFolder("move");
+    });
+    el("ai-folder-default").addEventListener("click", function () {
+      if (segView && segView.can_move) askMove(null, "", null);
+      else postSam("/admin/segfolder", { action: "default" });
+    });
+    el("ai-move-cancel").addEventListener("click", function () {
+      postSam("/admin/segfolder", { action: "cancel" });
+    });
+    el("ck-install").addEventListener("click", function () {
+      postSam("/admin/corridorkey", { action: "install", accept_license: el("ck-accept").checked === true });
+    });
+    el("ck-cancel").addEventListener("click", function () {
+      postSam("/admin/corridorkey", { action: "cancel" });
+    });
+    el("ck-remove").addEventListener("click", function () {
+      var c = ckView;
+      if (!c) return;
+      var size = c.disk_bytes !== null && c.disk_bytes !== undefined ? " (" + aboutGb(c.disk_bytes) + ")" : "";
+      var rest = c.sam_installed
+        ? " SAM and the Python runtime it shares stay."
+        : " SAM is not installed, so the shared Python runtime goes too.";
+      closeSettings(false);
+      confirmInPanel({
+        title: "Remove CorridorKey?",
+        body: "Deletes CorridorKey, its code, packages and model weights" + size + " from " + c.folder + "." + rest + " ae_key will not run until it is installed again.",
+        yes: "Remove",
+        focusBack: $settingsBtn
+      }, function () {
+        postSam("/admin/corridorkey", { action: "remove" });
+      });
     });
     el("sam3-license-link").addEventListener("click", function () {
       if (sam3View) openLink(sam3View.license.url);
@@ -1545,6 +1910,8 @@
 
   function infoText(id) {
     if (id === "sam-info") return samInfoText();
+    if (id === "ck-info") return ckInfoText();
+    if (id === "ai-info") return aiInfoText();
     return "";
   }
 
@@ -1588,7 +1955,7 @@
 
   function bindInfo() {
     if (!$infoTip) return;
-    var ids = ["sam-info"];
+    var ids = ["ai-info", "sam-info", "ck-info"];
     for (var i = 0; i < ids.length; i++) {
       (function (btn) {
         if (!btn) return;
