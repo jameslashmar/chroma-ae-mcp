@@ -141,8 +141,8 @@ const COMP = {
   workAreaDuration: 4,
   duration: 4,
   layers: [
-    { index: 1, id: 11, name: "Roto", inPoint: 0.5, outPoint: 1.7, enabled: true },
-    { index: 2, id: 12, name: "Plate", inPoint: 0, outPoint: 4, enabled: true },
+    { index: 1, id: 11, name: "Roto", type: "ShapeLayer", inPoint: 0.5, outPoint: 1.7, enabled: true },
+    { index: 2, id: 12, name: "Plate", type: "AVLayer", sourceId: 70, inPoint: 0, outPoint: 4, enabled: true },
   ],
 };
 
@@ -288,12 +288,14 @@ describe("ae_matte_check edge check", () => {
     expect(calls.filter((c) => c.fn === "planarIsolateBegin")).toHaveLength(1);
   });
 
-  it("without a layer the comp's own alpha has no picture to follow until `plate` names one", async () => {
+  it("without a layer and a plate the edge check is skipped with a note to pass `plate`: no picture block, no not_verified", async () => {
     const { ctx, calls } = scripted(disc(40), picture(40));
     const out = (await tool.handler(AeMatteCheckSchema.parse({ comp_id: 1 }), ctx)) as any;
     expect(out.ok).toBe(true);
-    expect(out.picture.checks[0]).toMatchObject({ check: "edge", not_measurable: true });
-    expect(out.picture.checks[0].summary).toMatch(/plate/);
+    expect(out.picture).toBeUndefined();
+    expect(out.verdict).toBe("clean");
+    expect(out.notes.join(" ")).toMatch(/edge check was skipped.*plate/s);
+    expect(out.edge_check).toMatchObject({ skipped: true });
     expect(calls.map((c) => c.fn)).not.toContain("planarIsolateBegin");
     // with a plate the comp's alpha is compared with it
     const b = scripted(disc(40), picture(40));
@@ -301,6 +303,41 @@ describe("ae_matte_check edge check", () => {
     expect(withPlate.picture.verdict).toBe("pass");
     expect(withPlate.range_checked.default_from).toBe("work area");
     expect(b.calls.filter((c) => c.fn === "planarIsolateBegin")).toHaveLength(1);
+  });
+
+  const footageComp = (matteLayer: Record<string, unknown>) => ({ ...COMP, layers: [{ index: 1, id: 11, name: "Roto", inPoint: 0.5, outPoint: 1.7, enabled: true, ...matteLayer }, COMP.layers[1]] });
+
+  it("a keyed footage layer without `plate` skips the edge check: the other layers show the new background, not the subject", async () => {
+    for (const layer of [{ type: "AVLayer", sourceId: 7 }]) {
+      const { ctx, calls } = scripted(disc(40), picture(40), { comp: footageComp(layer), solidIds: [8] });
+      const out = (await tool.handler(parse(), ctx)) as any;
+      expect(out.ok).toBe(true);
+      expect(out.picture).toBeUndefined();
+      expect(out.verdict).toBe("clean");
+      expect(out.edge_check.skipped).toBe(true);
+      expect(out.notes.join(" ")).toMatch(/plate/);
+      expect(out.frames[0].edge_verdict).toBeUndefined();
+      expect(calls.filter((c) => c.fn === "snapshotFrame")).toHaveLength(DEFAULT_SAMPLES * 3);
+      expect(calls.filter((c) => c.fn === "planarIsolateBegin")).toHaveLength(1);
+    }
+  });
+
+  it("a shape layer or a masked solid has no picture of its own: the edge check runs against the other layers", async () => {
+    for (const [layer, solidIds] of [[{ type: "ShapeLayer" }, []], [{ type: "AVLayer", sourceId: 8 }, [8]]] as const) {
+      const { ctx, calls } = scripted(disc(40), picture(40), { comp: footageComp(layer), solidIds: [...solidIds] });
+      const out = (await tool.handler(parse(), ctx)) as any;
+      expect(out.picture.verdict).toBe("pass");
+      expect(out.edge_check).toBeUndefined();
+      expect(calls.filter((c) => c.fn === "planarIsolateBegin")).toHaveLength(2);
+      expect(calls.filter((c) => c.fn === "planarIsolateBegin")[1].args.show_layers).toEqual([{ index: 2, id: 12 }]);
+    }
+  });
+
+  it("a keyed footage layer with `plate` runs the edge check against the plate", async () => {
+    const { ctx } = scripted(disc(40), picture(40), { comp: footageComp({ type: "AVLayer", sourceId: 7 }) });
+    const out = (await tool.handler(parse({ plate: { name: "Plate" } }), ctx)) as any;
+    expect(out.picture.verdict).toBe("pass");
+    expect(out.edge_check).toBeUndefined();
   });
 
   it("a layer longer than the comp is limited to the comp: every frame of every sample is inside it, spread over its range", async () => {

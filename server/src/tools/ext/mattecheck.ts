@@ -201,8 +201,8 @@ export const AeMatteCheckSchema = z.object({
   start: z.number().min(0).optional().describe("First time, seconds. Default the layer's in point with `layer`, else the work area start. Kept inside the comp."),
   end: z.number().min(0).optional().describe("Last time, seconds. Default the layer's out point with `layer`, else the work area end. Kept inside the comp: a layer longer than the comp is checked over the comp's duration only."),
   samples: z.number().int().min(1).max(MAX_SAMPLES).default(DEFAULT_SAMPLES).describe("Times checked, spread over the range; each renders three consecutive frames (for chatter) and, for the edge check, one picture frame. Default 8."),
-  edge: z.enum(["auto", "off"]).default("auto").describe("auto: also check that the matte's outline (the 50% alpha contour) sits on an edge of the picture, on every sampled frame. off: alpha only, as before."),
-  plate: LayerSelectorSchema.optional().describe("The layer that shows the picture the matte has to follow (the footage under a roto, the original plate under a key). It is rendered alone in a temporary copy of the comp. Default with `layer`: every other enabled layer of the comp, without `layer` and `with_layers`. Without `layer` and without `plate` the edge check is not_measurable. Needs `expect`."),
+  edge: z.enum(["auto", "off"]).default("auto").describe("auto: also check that the matte's outline (the 50% alpha contour) sits on an edge of the picture, on every sampled frame, when there is a real picture to compare with: `plate` given, or a matte `layer` with no picture of its own (a shape layer, a masked solid). For a keyed footage or precomp layer, or the comp's own alpha, without `plate` the edge check is skipped with a note (no picture block). off: alpha only."),
+  plate: LayerSelectorSchema.optional().describe("The layer that shows the picture the matte has to follow (the footage under a roto, the original plate under a key). It is rendered alone in a temporary copy of the comp. Default, only when `layer` has no picture of its own (a shape layer, a masked solid): every other enabled layer of the comp, without `layer` and `with_layers`. For a footage or precomp `layer`, or without `layer`, and no `plate`, the edge check is skipped. Needs `expect`."),
   max_seconds: z.number().min(5).max(600).default(DEFAULT_MAX_SECONDS).describe("Rendering budget in seconds. No new sample is started after it; the frames done are judged and the picture verdict is not_verified. Default 90."),
   min_hole_px: z.number().int().min(1).max(100000).default(4).describe("Holes and garbage pieces smaller than this are ignored (noise). Default 4 px."),
   expect: ExpectSchema.optional().describe("Needed with `layer` or `plate` (the temporary copy is a write)."),
@@ -224,7 +224,7 @@ export const matteCheckTools: ToolDefinition<any>[] = [
       "Give `layer` to check one layer's alpha (rendered alone in a temporary copy of the comp, removed in the same call; keep its track matte with `with_layers`; needs `expect`), or leave it out to check the comp's own alpha (a keyed-subject precomp). " +
       "Some holes are real (the gap between an arm and a body): the result says where they are, so look before filling them. Pairs with ae_key_greenscreen, which reports holes and spill for its own key. " +
       "The range defaults to the layer's in and out point, limited to the comp (the work area without `layer`), and 8 samples, within a rendering budget (`max_seconds`, default 90; a budget cut is not_verified). " +
-      "The edge check (`edge`, on by default) looks at whether the matte's outline (the 50% alpha contour, also for a soft or feathered matte) sits on an edge of the PICTURE: along the outline it compares the picture's gradient with the gradient up to 12 px to either side, on every sampled frame. The picture is `plate` rendered alone, or with `layer` every other enabled layer (a roto layer over its footage); give `plate` when the matte layer is the footage itself. An outline that mostly sits where the picture has no edge is a warn or fail in `picture` (with a proof image of the worst frame: green outline points on an edge, red off it); flat colour or graphics near the outline is not_measurable. A matte check writes nothing, so `ok` stays true when the check ran: the verdict is in `picture.verdict`, and not_verified or fail also show in `verdict` and `findings`. " +
+      "The edge check (`edge`, on by default when there is a real picture to compare with) looks at whether the matte's outline (the 50% alpha contour, also for a soft or feathered matte) sits on an edge of the PICTURE: along the outline it compares the picture's gradient with the gradient up to 12 px to either side, on every sampled frame. The picture is `plate` rendered alone, or, when `layer` has no colour of its own (a shape or roto layer, a masked solid), every other enabled layer (the footage under it). When the matte layer is the footage or a precomp itself (a keyed plate), or without `layer`, the other layers show a different picture, so without `plate` the edge check is skipped with a note and the alpha findings alone decide `verdict`: give `plate` (the clean plate or the original footage layer) to check the outline against the picture. An outline that mostly sits where the picture has no edge is a warn or fail in `picture` (with a proof image of the worst frame: green outline points on an edge, red off it); flat colour or graphics near the outline is not_measurable. A matte check writes nothing, so `ok` stays true when the check ran: the verdict is in `picture.verdict`, and not_verified or fail also show in `verdict` and `findings`. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeMatteCheckSchema,
     handler: async (args: Args, ctx: ToolContext) => {
@@ -235,7 +235,7 @@ export const matteCheckTools: ToolDefinition<any>[] = [
       fs.mkdirSync(framesDir, { recursive: true });
       const toolName = "ae_matte_check";
       const label = `${toolName}(${args.comp_id})`;
-      type CompLayer = { index: number; id: number; name: string; inPoint?: number | string; outPoint?: number | string; enabled?: boolean };
+      type CompLayer = { index: number; id: number; name: string; type?: string; sourceId?: number; inPoint?: number | string; outPoint?: number | string; enabled?: boolean };
       return queued(ctx, label, opId, async () => {
         const comp = (await ctx.bridge.evalRaw<{ width: number | string; height: number | string; fps: number | string; workAreaStart: number | string; workAreaDuration: number | string; duration: number | string; layers?: CompLayer[] }>({ id: `${opId}_comp`, script: buildJsxCall("getComp", { comp_id: args.comp_id }), label: `${label} getComp`, mutates: false, toolName })).result;
         const fps = Number(comp.fps) > 0 ? Number(comp.fps) : 25;
@@ -281,22 +281,44 @@ export const matteCheckTools: ToolDefinition<any>[] = [
         const times: number[] = [];
         for (let i = 0; i < args.samples; i++) times.push(args.samples === 1 ? start : start + ((end - start) * i) / (args.samples - 1));
 
-        // What the edge check compares the outline with: the plate, or every other enabled layer.
+        // A matte layer whose RGB is the picture: footage or a precomp (an AV layer with a source that is not a solid).
+        // Shape, text and layers with no source, and solids (masked), have no picture of their own.
+        const carriesPicture = async (l: CompLayer): Promise<boolean> => {
+          if (l.type !== "AVLayer" || typeof l.sourceId !== "number") return false;
+          const solids = new Set<number>();
+          let offset = 0;
+          for (let page = 0; page < 20; page++) {
+            const res = (await ctx.bridge.evalRaw<{ items?: Array<{ id: number }>; next_offset?: number | null }>({ id: `${opId}_solids${page}`, script: buildJsxCall("getProject", { type: "solid", sort: "id", depth: 20, offset }), label: `${label} solids`, mutates: false, toolName })).result;
+            for (const it of res.items ?? []) solids.add(it.id);
+            if (typeof res.next_offset !== "number") break;
+            offset = res.next_offset;
+          }
+          return !solids.has(l.sourceId);
+        };
+
+        // What the edge check compares the outline with: the plate, or (for a matte layer with no picture of its own) every
+        // other enabled layer. With neither, the check is skipped: no check is listed, so it cannot make the verdict not_verified.
         let edgeNote: string | null = null;
+        let edgeSkip: string | null = null;
         let pictureShow: Array<{ index: number; id: number }> | null = plateShow;
         if (args.edge === "off") {
           pictureShow = null;
         } else if (!pictureShow) {
           if (args.layer) {
             const matteIds = new Set(show!.map((l) => l.id));
-            const others = compLayers.filter((l) => !matteIds.has(l.id) && l.enabled !== false).map((l) => ({ index: l.index, id: l.id }));
-            if (others.length > 0) pictureShow = others;
-            else edgeNote = "No other enabled layer shows the picture the matte has to follow: give `plate`.";
+            const matteLayer = compLayers.find((l) => l.id === show![0].id);
+            if (matteLayer && (await carriesPicture(matteLayer))) {
+              edgeSkip = `The edge check was skipped: "${matteLayer.name}" carries the picture itself (footage or a precomp), so the other layers show a different picture. Pass \`plate\` (the clean plate or the original footage layer) to check the outline against the picture.`;
+            } else {
+              const others = compLayers.filter((l) => !matteIds.has(l.id) && l.enabled !== false).map((l) => ({ index: l.index, id: l.id }));
+              if (others.length > 0) pictureShow = others;
+              else edgeSkip = "The edge check was skipped: no other enabled layer shows the picture the matte has to follow. Pass `plate` to check the outline against the picture.";
+            }
           } else {
-            edgeNote = "Without `layer` the comp's own alpha is the matte, so the picture to compare its outline with has to be named: give `plate` (and `expect`).";
+            edgeSkip = "The edge check was skipped: without `layer` the comp's own alpha is the matte and there is no picture to compare its outline with. Pass `plate` (and `expect`) to check the outline against the picture.";
           }
         }
-        const wantEdge = args.edge !== "off";
+        const wantEdge = args.edge !== "off" && edgeSkip === null;
 
         type Row = { time: number; frame: MatteFrame; chatter: number; edge: EdgeResult | null };
         const holder: { worst: { time: number; edge: EdgeResult; png: { width: number; height: number; data: Buffer | Uint8Array } } | null } = { worst: null };
@@ -422,7 +444,9 @@ export const matteCheckTools: ToolDefinition<any>[] = [
           notes: [
             "Measured on the 8-bit alpha AE renders. Holes are see-through pieces the subject surrounds; garbage is separate solid pieces; both ignore pieces under min_hole_px.",
             "The edge check compares the 50% alpha contour with the picture's gradient (see picture); a matte check writes nothing, so `ok` stays true when the check ran and the verdict is in `picture`.",
+            ...(edgeSkip ? [edgeSkip] : []),
           ],
+          ...(edgeSkip ? { edge_check: { skipped: true, reason: edgeSkip } } : {}),
         };
         if (!picture) return result;
         const report = reportForEdge(picture);
