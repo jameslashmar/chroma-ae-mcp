@@ -81,7 +81,7 @@ export const OCCLUSION_MIN_CROSSINGS = 8;
 export const OCCLUSION_MODE_RADIUS = 14;
 /** A second look at a cell (a mode) must hold at least this share of the frames that see the cell, and 3 frames, to replace the median. */
 export const OCCLUSION_MODE_MIN_SHARE = 0.25;
-/** Over a connected region of such cells the evidence (the median's look being looser than the surface's, in levels) must average at least this. */
+/** Over a connected region of such cells the evidence (how many times looser the median's look is than the surface's) must average at least this. */
 export const OCCLUSION_MODE_MIN_GAIN = 2;
 /** A covered share of the quad from which a frame counts as occluded (warn). */
 export const OCCLUSION_WARN_SHARE = 0.02;
@@ -595,10 +595,10 @@ export class OcclusionCollector {
  * its look at a cell scatters from frame to frame. At each cell the frames' looks (the plate after the gain fit, the largest channel step as the
  * distance) are split in two: the frames within OCCLUSION_DIFF_LEVELS of the median (the median's look, M) and the rest. The steadiness of M is
  * its mean distance from the median; the typical steadiness of the footage is the median of that over all the cells (the noise). A cell is a
- * candidate when M is much looser than that noise (3 times) while the densest ball of radius OCCLUSION_MODE_RADIUS among the rest (S) is
+ * candidate when M is looser than that noise (1.25 times, and 1.25 times looser than S) while the densest ball of radius OCCLUSION_MODE_RADIUS among the rest (S) is
  * as steady as the noise (at most 2 times), M and S each hold 3 frames and OCCLUSION_MODE_MIN_SHARE of the frames that see the cell. The
  * candidates are joined into 4-connected regions (the cells of the quad and of the ring together), and a region counts only when it is
- * not just a few cells and the evidence, summed over it, is clear (OCCLUSION_MODE_MIN_GAIN levels on average), so neighbouring cells choose
+ * not just a few cells and the evidence, summed over it, is clear (M OCCLUSION_MODE_MIN_GAIN times looser than S on average), so neighbouring cells choose
  * the same way and a cell does not flip on its own. Returns, per cell of such a region, the frames of S, over which the clean look is then
  * taken; the other cells keep the median. A thing that holds still on more than half of the frames is as steady as the surface: nothing
  * separates them, the median stays (a limit).
