@@ -330,7 +330,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     }
 
     // The stdio relay sends X-Chroma-Toolset on every request (the service is stateless).
-    // A missing header, or any value but "core", is the full list.
+    // Only "full" gives the full list; a missing header, "core", and any other value give the core list.
     const headerValue = req.headers?.[TOOLSET_HEADER];
     const choice = parseToolset(headerValue);
     if (choice.invalid) {

@@ -19,6 +19,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pickAeAppMac } from "./ae-app.mjs";
 import { createClient } from "./client.js";
+import { defaultStateDir, serviceLogPathFor } from "./service-log.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(__dirname, "..");
@@ -57,14 +58,9 @@ function extensionDir() {
   return path.join(base, "london.chroma.aemcp");
 }
 
+// The log of the service this run talks to (a service on another port logs under ports/<port>/).
 function serviceLogPath() {
-  const base =
-    process.platform === "win32"
-      ? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "chroma-ae-mcp")
-      : process.platform === "darwin"
-        ? path.join(os.homedir(), "Library", "Application Support", "chroma-ae-mcp")
-        : path.join(os.homedir(), ".chroma-ae-mcp");
-  return path.join(base, "service.log");
+  return serviceLogPathFor(defaultStateDir());
 }
 
 function logSize() {

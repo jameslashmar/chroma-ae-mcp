@@ -25,6 +25,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "./client.js";
+import { cleanEvidenceText } from "./evidence-text.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(__dirname, "..");
@@ -94,10 +95,10 @@ const report = {
   smoke: {
     total: results.length,
     passed: results.filter((r) => r.ok).length,
-    fatal: smoke.fatal ? String(smoke.fatal).slice(0, 300) : null,
+    fatal: smoke.fatal ? cleanEvidenceText(smoke.fatal, 300) : null,
     checked: results.map((r) => String(r.tool)),
-    failed: results.filter((r) => !r.ok).map((r) => ({ tool: String(r.tool), note: String(r.note ?? "").slice(0, 200) })),
-    skipped: (smoke.skipped ?? []).map((s) => ({ tool: String(s.tool), why: String(s.why ?? "").slice(0, 200) })),
+    failed: results.filter((r) => !r.ok).map((r) => ({ tool: String(r.tool), note: cleanEvidenceText(r.note, 200) })),
+    skipped: (smoke.skipped ?? []).map((s) => ({ tool: String(s.tool), why: cleanEvidenceText(s.why, 200) })),
   },
   manual: Array.isArray(notes.manual) ? notes.manual : [],
   explainedFailures: notes.explainedFailures && typeof notes.explainedFailures === "object" ? notes.explainedFailures : {},

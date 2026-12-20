@@ -115436,7 +115436,7 @@ function listTools(toolset) {
 var SUPPORTED_PROTOCOL_VERSIONS = LEGACY_PROTOCOL_VERSIONS;
 var DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 var SERVER_NAME = "chroma-ae-mcp";
-var SERVER_VERSION = "0.11.0";
+var SERVER_VERSION = "0.12.0";
 function makeErrorResponse(id, code, message, data) {
   const error62 = { code, message };
   if (data !== void 0) {

@@ -131,7 +131,7 @@ interface World {
 }
 
 /** n services on consecutive ports outside 7790-7799 (the first is the configured port), owner files written. */
-async function world(projects: Array<string | null>, opts: { config?: object | null } = {}): Promise<World> {
+async function world(projects: Array<string | null>, opts: { config?: object | null | ((base: number) => object) } = {}): Promise<World> {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-ae-route-"));
   tmpDirs.push(home);
   const dir = fs.realpathSync(home);
@@ -151,7 +151,7 @@ async function world(projects: Array<string | null>, opts: { config?: object | n
       continue;
     }
     const w: World = { dir, dataDir, base, svcs: made };
-    if (opts.config !== null) fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify(opts.config ?? { next_free_port: true, port: base }));
+    if (opts.config !== null) fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify(typeof opts.config === "function" ? opts.config(base) : (opts.config ?? { next_free_port: true, port: base })));
     made.forEach((s, i) => writeOwner(w, s, { startedAt: new Date(Date.now() - 600000 + i * 1000).toISOString() }));
     return w;
   }
@@ -306,6 +306,15 @@ describe("stdio relay routing between several After Effects", { timeout: 40000 }
     await s.call(tc("ae_status", { project: "a" }));
     expect(w.svcs[1].user().pop().params.arguments).toEqual({ project: "a" });
     expect(await s.end()).toBe(0);
+  });
+
+  it("routing on when config.json says nothing about the option (the default)", async () => {
+    const w = await world(["x"], { config: (base) => ({ port: base }) });
+    const s = await chat(w);
+    const list = await s.call({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const byName = Object.fromEntries(list.result.tools.map((t: any) => [t.name, t]));
+    expect(byName.ae_status.inputSchema.properties.project).toEqual({ type: "string", description: PROJECT_CHAT });
+    await s.end();
   });
 
   // ---------- single service ----------

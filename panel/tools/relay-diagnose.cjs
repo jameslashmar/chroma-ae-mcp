@@ -426,6 +426,35 @@ function readOwner(file, now) {
   };
 }
 
+// The next_free_port option. Mirrors readNextFreePort() in panel/client/common.js; keep the two in step:
+// on unless config.json holds exactly "next_free_port": false, and off when CHROMA_AE_MCP_PORT is set.
+function readNextFreePort(dir, env) {
+  const e = env || process.env;
+  if (String(e.CHROMA_AE_MCP_PORT || "").trim() !== "") return false;
+  try {
+    const file = path.join(dir, "config.json");
+    if (fs.existsSync(file)) {
+      const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+      return !(cfg && cfg.next_free_port === false);
+    }
+  } catch (err) {}
+  return true;
+}
+
+// The services of other After Effects: <dir>/ports/<port>/owner.json, one folder per port past the base.
+function readPortFolders(dir, now) {
+  const root = path.join(dir, "ports");
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  fs.readdirSync(root).forEach((name) => {
+    const port = /^\d{1,5}$/.test(name) ? Number(name) : NaN;
+    if (!(port > 0 && port <= 65535)) return;
+    const owner = readOwner(path.join(root, name, "owner.json"), now);
+    if (owner.present) out.push({ port, owner });
+  });
+  return out.sort((a, b) => a.port - b.port);
+}
+
 function summariseHealth(res) {
   if (!res || res.error) return { status: null, error: res ? res.error : "no answer", json: false, chroma: false, instance: null };
   let body = null;
@@ -483,6 +512,7 @@ async function gather(opts) {
 
   const jobs = {
     owner: safe(() => readOwner(path.join(dir, "owner.json"), now), failed, "owner"),
+    ports: safe(() => readPortFolders(dir, now), failed, "ports"),
     health: safe(async () => summariseHealth(await httpGet(port, token, HTTP_TIMEOUT_MS)), failed, "health"),
     panel: safe(() => readPanelInstall(env), failed, "panel"),
     installed: safe(() => installedVersions(adobeInstallRoot(env)), failed, "installed"),
@@ -517,6 +547,8 @@ async function gather(opts) {
     token: tokenFact,
     packaged_copies: copies,
     owner: r.owner,
+    next_free_port: readNextFreePort(dir, env),
+    ports: r.ports || [],
     health: r.health,
     processes: procs
       ? { interactive: procs.filter((p) => !p.engine), engines: procs.filter((p) => p.engine) }
@@ -565,6 +597,11 @@ function summaryLines(f) {
     const i = f.owner.instance;
     lines.push("owner.json: " + (i ? "After Effects " + (i.ae_label || "?") + ", service pid " + i.pid + (f.owner.pid_alive === false ? " (gone)" : "") : "unreadable"));
   }
+  if (f.next_free_port !== undefined) lines.push("next_free_port: " + (f.next_free_port ? "on (a second After Effects takes the next free port)" : "off (one After Effects serves)"));
+  (f.ports || []).forEach((p) => {
+    const i = p.owner && p.owner.instance;
+    lines.push("ports/" + p.port + "/owner.json: " + (i ? "After Effects " + (i.ae_label || "?") + ", service pid " + i.pid + (p.owner.pid_alive === false ? " (gone)" : "") : "unreadable"));
+  });
   if (f.port_holder) lines.push("port held by: " + (f.port_holder.name || "unknown program") + " (pid " + f.port_holder.pid + ")");
   if (f.token) lines.push("token file: " + (f.token.present ? "present" : "missing"));
   if (f.packaged_copies) {
@@ -610,7 +647,7 @@ function decide(facts) {
   if (health && health.status !== null && health.chroma) {
     const inst = health.instance || null;
     // Which AE owns it, by matching the instance's host path to a process.
-    if (interactive && interactive.length >= 2) {
+    if (interactive && interactive.length >= 2 && f.next_free_port === false) {
       let owner = null;
       if (inst && inst.host_path) owner = interactive.find((p) => sameInstall(p, inst.host_path)) || null;
       const since = inst && inst.started_at && clock(inst.started_at) ? "since " + clock(inst.started_at) : "";
@@ -634,7 +671,19 @@ function decide(facts) {
         ["Call ae_status: it answers at once and says why (popup, script or render)."]);
     }
     const who = inst ? "After Effects " + (inst.ae_label || "") + (inst.pid ? " (service pid " + inst.pid + ")" : "") : "After Effects " + (health.ae_version || "");
-    return result(f, "ok", true, prefix + "connected to " + who.trim() + ".", []);
+    let extra = "";
+    if (interactive && interactive.length >= 2 && f.next_free_port !== false) {
+      // Another After Effects is running and each one serves on its own port: say which, and which has none yet.
+      const live = (f.ports || []).filter((p) => p.owner && p.owner.pid_alive !== false && p.owner.instance);
+      const served = live.map((p) => ("After Effects " + (p.owner.instance.ae_label || "")).trim() + " on port " + p.port);
+      const missing = interactive.length - 1 - live.length;
+      if (served.length) extra += " Also serving: " + served.join(", ") + ".";
+      if (missing > 0) {
+        extra += " " + missing + " more After Effects " + (missing === 1 ? "has" : "have") +
+          " no service of its own yet; open Window > Extensions > Chroma AE MCP there and it takes the next free port.";
+      }
+    }
+    return result(f, "ok", true, prefix + "connected to " + who.trim() + "." + extra, []);
   }
   if (health && health.status !== null) {
     const holder = f.port_holder ? (f.port_holder.name || "another program") + " (pid " + f.port_holder.pid + ")" : "another program";
@@ -649,6 +698,20 @@ function decide(facts) {
     return result(f, "port_other_program", false,
       prefix + "127.0.0.1:" + port + " is used by " + name + ", and it did not answer like the Chroma AE MCP service.",
       ["Stop that program, or set CHROMA_AE_MCP_PORT to a free port for the service and for every client."]);
+  }
+
+  // Nothing answers on the port, but with next_free_port another After Effects serves on a port past it (the
+  // one that held this port has closed): say where instead of "service down". The relay reaches it; a client
+  // connected straight to this port does not.
+  if (f.next_free_port !== false) {
+    const elsewhere = (f.ports || []).filter((p) => p.port !== port && p.owner && p.owner.pid_alive === true && p.owner.instance);
+    if (elsewhere.length) {
+      const served = elsewhere.map((p) => ("After Effects " + (p.owner.instance.ae_label || "")).trim() + " on port " + p.port);
+      return result(f, "served_on_other_port", false,
+        prefix + "nothing is listening on 127.0.0.1:" + port + ", but the service runs for " + served.join(", ") +
+          ". A client connected straight to port " + port + " cannot reach it; a client that goes through the relay can.",
+        ["Restart the After Effects you want to use so it takes port " + port + " again, or register the client through the relay (the Chroma AE MCP panel does it for Claude Code)."]);
+    }
   }
 
   // Nothing answers on the port.

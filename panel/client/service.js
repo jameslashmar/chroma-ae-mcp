@@ -23,8 +23,9 @@
   // host/ext/*.jsx files that failed to load in the last boot: [{ file, line, message }].
   var extLoadFailures = [];
   var paths = common.getPaths();
-  // Opt-in (config.json "next_free_port": true): when another After Effects holds the port, take the next
-  // free one of 10 and keep this service's own files in <stateDir>/ports/<port>/. Off: nothing changes.
+  // On by default (config.json "next_free_port": false turns it off): when another After Effects holds the
+  // port, take the next free one of 10 and keep this service's own files in <stateDir>/ports/<port>/.
+  // Off: nothing changes.
   var nextFreeOn = common.readNextFreePort(paths.configPath);
   // Log lines written before the port is settled wait here, so they land in the log of the service that
   // ends up owning them and not in the log of the service that holds the configured port.
@@ -1264,7 +1265,7 @@
     });
   }
 
-  // ---------- Next free port (opt-in) ----------
+  // ---------- Next free port (on by default) ----------
   function candidateCount() {
     return Math.max(1, Math.min(common.PORT_CANDIDATES, 65536 - basePort));
   }
@@ -1498,11 +1499,48 @@
       }
       log("ok", "Listening on http://127.0.0.1:" + boundPort);
       writeOwnerFile();
+      // A second After Effects on this computer: Claude Code's direct entry can reach only the main port, so it
+      // is moved to the relay now. After the bind, in the background; never in a fleet instance or with the option off.
+      if (!common.instanceIdFrom(process.env)) upgradeClaudeCodeEntryOnce(Boolean(nextFreeOn && boundPort !== basePort));
       // Load the MCP bundle only once this instance owns the port. Creating it starts the asset
       // watcher, which polls evalScript every 5 s while asset_watch is on in the shared
       // settings.json; an instance that never got the port must not poll or import.
       if (!isShuttingDown) getPanelMcp();
     });
+  }
+
+  // ---------- Claude Code's entry, once a second After Effects is open ----------
+  // tools/register.cjs does the work (one `claude mcp remove` and one `claude mcp add`, each with its own
+  // timeout, the old entry put back when the add fails). Once per service, and silent when there is nothing to do.
+  var claudeCodeUpgradeStarted = false;
+  function upgradeClaudeCodeEntryOnce(secondAe) {
+    if (claudeCodeUpgradeStarted) return;
+    claudeCodeUpgradeStarted = true;
+    setTimeout(function () {
+      if (isShuttingDown) return;
+      var reg = null;
+      try {
+        reg = require(path.join(common.resolveExtensionDir(host), "tools", "register.cjs"));
+      } catch (e) {
+        return;
+      }
+      if (!reg) return;
+      // First put back an entry that a cut-off switch left missing (any start), then switch when this is a second After Effects.
+      var repaired = typeof reg.repairClaudeCodeEntry === "function" ? reg.repairClaudeCodeEntry() : Promise.resolve(null);
+      repaired.then(function (rr) {
+        if (rr && rr.message) log("warn", rr.message);
+        if (!secondAe || typeof reg.upgradeClaudeCodeEntry !== "function") return null;
+        return reg.upgradeClaudeCodeEntry({ basePort: basePort });
+      }).then(
+        function (r) {
+          if (!r || !r.message) return;
+          log(r.status === "upgraded" ? "ok" : "warn", r.message);
+        },
+        function (e) {
+          log("warn", "Claude Code's chroma-ae entry was not checked: " + (e && e.message ? e.message : String(e)));
+        }
+      );
+    }, 0);
   }
 
   // ---------- Load host/core.jsx into ExtendScript ----------

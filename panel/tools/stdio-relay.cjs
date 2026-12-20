@@ -48,8 +48,8 @@
 //     (resultType, serverInfo in _meta, ttlMs 0, cacheScope): server/discover is built in, the lists,
 //     prompts/get, resources/read, skills/list and skills/get come from the caches, and the
 //     validation errors (-32022, -32602, -32601) mirror the panel. Legacy requests are unchanged.
-// - Routing between several After Effects. Only when config.json has "next_free_port": true and
-//   CHROMA_AE_MCP_PORT is unset; otherwise none of it runs. Services then live in <stateDir> (the configured
+// - Routing between several After Effects. On unless config.json has "next_free_port": false or
+//   CHROMA_AE_MCP_PORT is set (the rule is common.readNextFreePort); then none of it runs. Services then live in <stateDir> (the configured
 //   port) and <stateDir>/ports/<port>, each folder with an owner.json (panel/client/common.js lists them).
 //   * Client "claude-code" (one relay per chat): the relay keeps one binding, found by the call's
 //     expect.project_path, the chat's folder, or ae_status's `project` argument; if it cannot tell, the call
@@ -174,13 +174,12 @@ let clientElicits = false;
 let toolsetDecided = false;
 const TOKEN_PATH = path.join(dataDir(), "token");
 
-// Routing between several After Effects (see the header). null = off: the one port, as always. Without
-// "next_free_port" in config.json nothing but that file is read.
+// Routing between several After Effects (see the header). null = off: the one port, as always. The rule is
+// common.readNextFreePort: on unless config.json says "next_free_port": false or CHROMA_AE_MCP_PORT is set.
 const ROUTING = (function initRouting() {
   if ((process.env.CHROMA_AE_MCP_PORT || "").trim() !== "") return null;
   try {
     const configPath = path.join(dataDir(), "config.json");
-    if (fs.readFileSync(configPath, "utf8").indexOf("next_free_port") < 0) return null;
     const common = require("../client/common.js");
     if (!common.readNextFreePort(configPath)) return null;
     return { common, stateDir: dataDir(), base: common.resolvePort(configPath) };

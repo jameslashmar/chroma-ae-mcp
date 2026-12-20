@@ -5,7 +5,7 @@ What to check when the MCP doesn't connect, gets stuck, or a render won't start.
 ## Connecting
 
 - **Tools fail with `unreachable`:** is AE running and the service up? The panel shows Connected, and `curl -H "Authorization: Bearer <token>" http://127.0.0.1:7790/health` answers. The service starts about 30 s after AE launches.
-- **'Not reachable':** run `node panel/tools/relay-diagnose.cjs` (exit 0 fine, 2 wrong, `--json` available). Codes: `no_token`, `panel_not_installed`, `ae_not_running`, `only_unsupported_ae`, `debug_mode_off` (development install only), `service_down`, `port_other_program`, `token_rejected`, `store_app_token_copy`, `other_ae_holds_port`, `service_busy`.
+- **'Not reachable':** run `node panel/tools/relay-diagnose.cjs` (exit 0 fine, 2 wrong, `--json` available). Codes: `no_token`, `panel_not_installed`, `ae_not_running`, `only_unsupported_ae`, `debug_mode_off` (development install only), `service_down`, `port_other_program`, `token_rejected`, `store_app_token_copy`, `other_ae_holds_port`, `served_on_other_port` (the After Effects on the base port closed; another serves past it, reachable only through the relay), `service_busy`.
 - **`CHROMA_AE_MCP_DIAGNOSE=off`** gives the old one-line relay text; `quick` skips the process probes.
 - **Port 7790 is busy:** the service retries every 5 s and never starts a second server. Check that an old AE instance isn't still running.
 
@@ -23,7 +23,8 @@ What to check when the MCP doesn't connect, gets stuck, or a render won't start.
 
 ## Several After Effects
 
-- **Two After Effects versions running:** the first to start keeps port 7790. The other panel shows 'Other AE has the connection (2025)', and `service.log` names the owner. The off-by-default `next_free_port` setting lets the second one take the next free port instead (0.11.0 notes: [releases/0.11.0.md](releases/0.11.0.md)).
+- **A second After Effects on the same computer** (two versions, for example 2026 beside 2027): the first to start keeps port 7790. The second takes the next free port (7791 to 7799) and keeps its files in `ports\<port>\` in the data folder. Its `service.log` says "Port 7790 is in use by ...; using 7791". Claude Code reaches the right one through the relay: its `chroma-ae` entry is switched to the relay the first time a second After Effects takes a port (it needs Node; without Node it stays as it was and reaches only port 7790). A Claude Code chat that is already open keeps its old connection, so start a new session. To turn this off, put `"next_free_port": false` in `config.json` in the data folder and restart After Effects: then the first to start keeps the port and the other panel shows 'Other AE has the connection (2025)', and `service.log` names the owner. It is also off when `CHROMA_AE_MCP_PORT` is set.
+- **A second After Effects with an older panel (0.10.x, or 0.11.0 with its default setting):** that panel does not take another port. If it starts second, its panel shows 'Other AE has the connection' and only the first After Effects is served. If it starts first and holds port 7790, the newer second one still takes the next port; against 0.10.x it first tries 7790 three times, 5 s apart, so it takes about 15 s longer. Update the older panel, or the second After Effects stays unserved.
 - **Premiere Pro or Media Encoder with linked comps:** their Dynamic Link starts a hidden After Effects (no window) to render the comps. The service doesn't start in it, so it can't take port 7790 from the After Effects on screen. `service.log` says "Dynamic Link copy of After Effects (...): Chroma AE MCP service not started". On Windows it is spotted by its parent process, `dynamiclinkmanager.exe`; the macOS check works the same way but hasn't been seen live yet.
 
 ## Rendering
