@@ -221,12 +221,13 @@ const codeOf = (r) => (r && typeof r === "object" ? String(r.code ?? r.error ?? 
 /**
  * Calls a tool whose corners the TEST chose, so it runs the same with Ask first on and off. `state.askFirst` is true, false or
  * null (unknown). When Ask first is on (known, or learnt from the first `ask_first_draft` refusal, which is then said once
- * through `say`), the call carries a user_instruction that stands in for the user, and the answer is marked `__stood_in`.
- * A call that already has its own user_instruction is made as it is. Never writes to `state` except to learn the setting.
+ * through `say`), the call carries accept_corners and a user_instruction that stands in for the user, and the answer is marked
+ * `__stood_in`. A call that already has its own user_instruction (for another flag) keeps it and only gets accept_corners: an
+ * instruction given for another flag does not pass the Ask first gate. Never writes to `state` except to learn the setting.
  */
 export async function callChosenCorners(callFn, name, args, state, say = () => {}) {
-  if (typeof args.user_instruction === "string" && args.user_instruction.trim() !== "") return callFn(name, args);
-  const standIn = { ...args, user_instruction: ASK_FIRST_STAND_IN };
+  const own = typeof args.user_instruction === "string" && args.user_instruction.trim() !== "";
+  const standIn = own ? { ...args, accept_corners: true } : { ...args, accept_corners: true, user_instruction: ASK_FIRST_STAND_IN };
   const mark = (r) => {
     if (r && typeof r === "object") r.__stood_in = true;
     return r;
@@ -243,7 +244,7 @@ export async function callChosenCorners(callFn, name, args, state, say = () => {
 
 /** The words a step adds to its line when the test stood in for the user, or "". */
 export function standInNote(r) {
-  return r && r.__stood_in === true ? "[Ask first is on: the test stood in for the user with a user_instruction] " : "";
+  return r && r.__stood_in === true ? "[Ask first is on: the test stood in for the user with accept_corners] " : "";
 }
 
 /**

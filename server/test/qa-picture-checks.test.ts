@@ -221,16 +221,16 @@ describe("Ask first stand-in", () => {
     const learn = fake([{ ...refusal }, { ok: true }]);
     const un = { askFirst: null as boolean | null };
     const r = await callChosenCorners(learn.fn, "t", { a: 1 }, un, (l: string) => said.push(l));
-    expect(learn.calls).toEqual([{ a: 1 }, { a: 1, user_instruction: ASK_FIRST_STAND_IN }]);
+    expect(learn.calls).toEqual([{ a: 1 }, { a: 1, accept_corners: true, user_instruction: ASK_FIRST_STAND_IN }]);
     expect(un.askFirst).toBe(true);
     expect(said).toHaveLength(1);
     expect(standInNote(r)).toMatch(/stood in for the user/);
   });
-  it("known on: the words go with the first call; an own user_instruction is never replaced", async () => {
+  it("known on: the words and accept_corners go with the first call; an own user_instruction is never replaced, only accept_corners is added", async () => {
     const on = fake([{ ok: true }, { ok: true }]);
     await callChosenCorners(on.fn, "t", { a: 1 }, { askFirst: true });
     await callChosenCorners(on.fn, "t", { a: 1, user_instruction: "mine" }, { askFirst: true });
-    expect(on.calls).toEqual([{ a: 1, user_instruction: ASK_FIRST_STAND_IN }, { a: 1, user_instruction: "mine" }]);
+    expect(on.calls).toEqual([{ a: 1, accept_corners: true, user_instruction: ASK_FIRST_STAND_IN }, { a: 1, user_instruction: "mine", accept_corners: true }]);
   });
   it("a corner refusal is not the Ask first gate, and the gate step wants ask_first_draft and ae_screen_draft", () => {
     expect(cornerRefusalProblems({ ok: false, error: "refused", outcome: "not_applied" }, 1, 1)).toEqual([]);

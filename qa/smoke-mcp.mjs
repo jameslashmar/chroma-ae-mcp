@@ -1244,7 +1244,7 @@ async function pictureChecksStep(expect) {
       r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Accepted", corners: trueCorners, allow_unverified_corners: true });
       check(step("allow_unverified_corners without user_instruction is refused (needs_user_instruction, nothing written)"), r.ok === false && r.code === "needs_user_instruction" && (await layerCount(A)) === beforeAcc, `code ${r.code}`);
       await setLayersEnabled(A, ["PC INSERT", "PC Draft INSERT"], false);
-      r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Accepted", corners: trueCorners, allow_unverified_corners: true, user_instruction: "smoke test: the corners are right as they are" });
+      r = await replaceChosen({ ...screenArgs(A, tid), name: "PC Accepted", corners: trueCorners, allow_unverified_corners: true, user_instruction: "smoke test: the corners are right as they are" });
       // The acceptance is echoed, and a correct replace on this plate also passes its picture check (a failed one says which check in the line).
       check(step("allow_unverified_corners with user_instruction is written and accepted is echoed"), r.applied === true && Array.isArray(r.accepted?.checks) && r.accepted.checks.includes("unverified_corners") && ["pass", "warn"].includes(r.picture?.verdict), `accepted ${js(r.accepted, 120)}; ${verdictLine(r)}; ${why(r).slice(0, 100)}${await coverNote(A, r)}`);
       await setLayersEnabled(A, ["PC INSERT", "PC Draft INSERT"], true);
@@ -1328,7 +1328,7 @@ async function pictureChecksStep(expect) {
     if (haveTrack) {
       const words = "qa smoke: the user said these corners may stay as they are";
       const before = await layerCount(B);
-      r = await call("ae_screen_replace", { ...screenArgs(B, tid), corners: off12, allow_corner_offset: true, user_instruction: words, picture_check: "quick" });
+      r = await replaceChosen({ ...screenArgs(B, tid), corners: off12, allow_corner_offset: true, user_instruction: words, picture_check: "quick" });
       const problems = [];
       if (r.applied !== true) problems.push(`not applied: ${r.code ?? r.error ?? "?"}`);
       if (!r.accepted || typeof r.accepted.user_instruction !== "string" || !r.accepted.user_instruction.includes(words)) problems.push(`accepted echo ${js(r.accepted, 80)}`);
@@ -1389,7 +1389,7 @@ async function pictureChecksStep(expect) {
         if ((await layerCount(S.lost)) !== before) problems.push("an insert layer was added");
         check(refusal, problems.length === 0, `${standInNote(r)}${where}; gate ${js(r.gate, 200)}; ${problems.join("; ")}`);
         const words = "qa smoke: the user said the insert may stop where the track stops";
-        r = await call("ae_screen_replace", { ...screenArgs(S.lost, lt.track_id), corners: trueCorners, allow_weak_track: true, user_instruction: words, picture_check: "quick" });
+        r = await replaceChosen({ ...screenArgs(S.lost, lt.track_id), corners: trueCorners, allow_weak_track: true, user_instruction: words, picture_check: "quick" });
         const accepted = acceptedShortTrackProblems(r, words);
         if ((await layerCount(S.lost)) !== (before ?? -9) + 1) accepted.push("no insert layer was added");
         check(acceptance, accepted.length === 0, `verdict ${verdictLine(r)}; ${js(pictureCheck(r, "coverage"), 200)}; ${accepted.join("; ")}`);
@@ -3012,7 +3012,7 @@ async function main() {
       if (r.code === "corners_not_verified") {
         // The corner check could not judge the snapped corners on this plate: the acceptance, said in the line.
         acceptedNote += `[corners_not_verified (${js(r.unjudged_reasons, 100)}), sent through the acceptance with a user_instruction] `;
-        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Screen" }, name: "SR", insert_aspect: 16 / 9, max_samples: 4, contact_sheet: true, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
+        r = await replaceChosen({ comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Screen" }, name: "SR", insert_aspect: 16 / 9, max_samples: 4, contact_sheet: true, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
       }
       const picLines = (x) => `picture ${x.picture?.verdict ?? "none"}: ${(x.picture?.checks ?? []).map((c) => `${c.check}=${c.verdict} (${String(c.summary).slice(0, 140)})`).join(" | ")}${slipNote(x)}`;
       check("ae_screen_replace (CC Power Pin)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && Boolean(r.insert?.comp) && /power_pin|corner_pin/.test(String(r.pin?.kind)) && Boolean(r.sheet_path), `${acceptedNote}${picLines(r)}; pin ${r.pin?.kind} (${r.pin?.values_used}); skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}${await coverNote(SR, r)}`);
@@ -3038,7 +3038,7 @@ async function main() {
       let acceptedNote2 = standInNote(r);
       if (r.code === "corners_not_verified") {
         acceptedNote2 += `[corners_not_verified (${js(r.unjudged_reasons, 100)}), sent through the acceptance with a user_instruction] `;
-        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Screen" }, name: "SR2", insert_aspect: 16 / 9, pin: "corner_pin", motion_blur: "transform_pin", reflections: true, match_look: true, contact_sheet: false, max_samples: 3, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
+        r = await replaceChosen({ comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Screen" }, name: "SR2", insert_aspect: 16 / 9, pin: "corner_pin", motion_blur: "transform_pin", reflections: true, match_look: true, contact_sheet: false, max_samples: 3, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
       }
       check("ae_screen_replace (corner pin, transform_pin blur, reflections)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && r.motion_blur?.mode === "transform_pin", `${acceptedNote2}${picLines(r)}; skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}${await coverNote(SR, r)}`);
       await setLayersEnabled(SR, ["SR INSERT"], true);
@@ -3064,7 +3064,7 @@ async function main() {
     // so the corner check, which follows the piece that holds the middle, reads the left side at the hand's edge (about 60 px in) and refuses.
     // The hand is the point of the step (what crosses the screen), so the corners are accepted here, in the user's words, as a user would.
     const GS_CORNER_ACCEPT = { allow_corner_offset: true, user_instruction: "qa smoke: the corners are the green screen's own; the hand across it splits the key region, which the corner check cannot follow" };
-    r = typeof trG.track_id === "string" ? await call("ae_screen_replace", { comp_id: GS, track: { track_id: trG.track_id }, corners: gsCorners, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "GS Plate" }, name: "GS", insert_aspect: 16 / 9, match_look: false, contact_sheet: false, ...GS_CORNER_ACCEPT, expect }) : { ok: false, message: "no track" };
+    r = typeof trG.track_id === "string" ? await replaceChosen({ comp_id: GS, track: { track_id: trG.track_id }, corners: gsCorners, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "GS Plate" }, name: "GS", insert_aspect: 16 / 9, match_look: false, contact_sheet: false, ...GS_CORNER_ACCEPT, expect }) : { ok: false, message: "no track" };
     check("ae_screen_replace (green screen, for the foreground)", r.applied === true && r.receipt?.matches === true, why(r));
     if (r.applied === true) {
       r = await call("ae_screen_foreground", { comp_id: GS, insert: { name: "GS INSERT" }, plate: { name: "GS Plate" }, max_samples: 3, expect });
