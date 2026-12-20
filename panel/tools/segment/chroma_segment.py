@@ -1,10 +1,11 @@
 """chroma_segment.py: the segmentation helper of chroma-ae-mcp (ae_segment).
 
-SAM 2.1 video segmentation through Hugging Face transformers (Sam2VideoModel), run on this machine (the GPU when
-there is one). The MCP server (server/src/segment/worker.ts) starts it as a resident worker and talks JSON lines to it.
+SAM 2.1 (Sam2VideoModel) and, beside it, SAM 3 (Sam3TrackerVideoModel for boxes and clicks, Sam3VideoModel for a text
+prompt) video segmentation through Hugging Face transformers, run on this machine (the GPU when there is one). The MCP server (server/src/segment/worker.ts) starts it as a resident worker and talks JSON lines to it.
 
     python -I chroma_segment.py probe                               one JSON line: python, torch, device, GPU, models
     python -I chroma_segment.py fetch --model large [--revision SHA]    a model's weights into HF_HOME (JSON lines)
+    python -I chroma_segment.py hf_access                           one JSON line: Hugging Face login and access to facebook/sam3
     python -I chroma_segment.py selftest [--model NAME]              a synthetic clip: {"ok", "iou", ...} (see cmd_selftest)
     python -I chroma_segment.py serve [--idle 600]                   the resident worker (JSON lines on stdin and stdout)
     python -I chroma_segment.py run --job JOB.json [--frames DIR]    one job, for debugging (the serve job format)
@@ -29,6 +30,11 @@ serve protocol, one JSON object per line each way (ids are the caller's strings)
     {"id":"r1","cmd":"ping"}  ->  {"id":"r1","ok":true, ...probe fields, "busy": <job id or null>, "queued": n}
     {"id":"r2","cmd":"segment", "frames_dir": DIR, "objects": [...], "model": "large", "outputs": [...],
      "review": {"path": PNG, "tiles": 6}, "stats_path": JSON}
+        An object is {"id", "name", "prompts": [{"frame", "box", "points", "labels"}]} (any model), or, with model "sam3",
+        {"id", "name", "text": "the hand", "region": {"box", "frame"}, "select": {"mode": all|best|nearest|inside|ids,
+        "n", "point", "box", "frame", "ids"}, "min_score"}: every instance of the phrase is found over the clip
+        (Sam3VideoModel), the ones the object's region and select keep become one matte each (files <name>_<instance id>),
+        and the result lists every candidate instance with its score and the frames it is on ("instances").
         -> {"id":"r2","event":"queued","position":k}
         -> {"id":"r2","event":"progress","phase":"load|prompt|forward|backward|write","done":k,"total":n}
         -> {"id":"r2","ok":true, "objects":[...], "stats_path", "review_path", "timing", "vram_peak_gb", ...}
@@ -68,7 +74,46 @@ MODEL_IDS = {
     "small": "facebook/sam2.1-hiera-small",
     "base-plus": "facebook/sam2.1-hiera-base-plus",
     "large": "facebook/sam2.1-hiera-large",
+    "sam3": "facebook/sam3",
 }
+# SAM 3 (facebook/sam3, transformers format) is a gated repository: a person asks for access on its model page, Meta
+# approves by hand, and the person is logged in to Hugging Face on this machine. fetch downloads SAM3_REVISION (the same
+# commit as SAM3_REVISION in server/src/segment/manifest.ts, which pins every file's size and hash) and only the files
+# in SAM3_FILES: never sam3.pt, Meta's own checkpoint format, which transformers does not load. Runs load whatever
+# snapshot is in the local cache.
+SAM3_NAME = "sam3"
+SAM3_REPO = "facebook/sam3"
+SAM3_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7"
+SAM3_PAGE = "https://huggingface.co/facebook/sam3"
+# A public, unmodified copy of Meta's files (the eight above, byte for byte, and Meta's LICENSE), not gated: fetched
+# first, with no token. facebook/sam3 only when the copy is gone. The same constants are in manifest.ts. Each source
+# keeps its own cache folder; sam3_snapshot finds whichever is there.
+SAM3_MIRROR_REPO = "Madbadx/sam3-mirror"
+SAM3_MIRROR_REVISION = "75a86d9aefe72dde06902f745ee90884ef5796ce"
+SAM3_LICENSE_FILE = "LICENSE"
+SAM3_FILES = ("config.json", "model.safetensors", "processor_config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.json", "merges.txt")
+# What a complete SAM 3 snapshot holds: these files, one tokenizer file and one processor configuration.
+SAM3_REQUIRED = ("config.json", "model.safetensors")
+SAM3_ONE_OF = (("tokenizer.json", "vocab.json"), ("processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json"))
+# The model sizes (860 M parameters for the text model, detector and tracker; 466 M for the box and click model) and the
+# memory a run takes. Measured with the real weights on an RTX 3080 Ti (12 GB), bf16, 1920 x 1080: the process took
+# about 1 GB beside the weights and the state; the state grew by about 1 MB per tracked object per frame for a box job
+# and 3.9 to 4.6 MB per instance per frame for a text job, while it lived on the GPU.
+SAM3_PARAMS = {"text": 859.9e6, "tracker": 465.8e6}
+SAM3_BASE_GB = 1.2
+SAM3_STATE_MB_PER_OBJ_FRAME = {"text": 4.7, "tracker": 1.0}
+SAM3_MASK_GRID = 288
+# A text job tracks at most this many instances at once (all prompts together); 8 unless the job says more.
+MAX_TEXT_INSTANCES = 16
+DEFAULT_TEXT_INSTANCES = 8
+# The tracked state stays on the GPU up to this many object-frames (instance-frames for a text job), then lives on the
+# CPU. Text: 600 (about 2.8 GB); with the state on the CPU a 72-frame, 3-instance text job took 0.51 s a frame instead
+# of 0.48 and 0.5 GB less GPU memory (measured, real weights). Box and clicks: 1500 (about 1.5 GB), not measured on the CPU.
+SAM3_STATE_ON_CPU_ABOVE = 1500
+SAM3_TEXT_STATE_ON_CPU_ABOVE = 600
+# Low-resolution masks kept for every instance on every frame while a text job runs (fp16, 288 x 288 each, on the CPU).
+MAX_TEXT_CELLS = 12000
+MAX_TEXT_LEN = 120
 # The model a job uses when it names none: large on every device. A smaller one (faster, rougher edges) only when
 # the job asks for it; on a CPU large takes about 8.9 s a frame, tiny 3.4 s.
 DEFAULT_MODEL = "large"
@@ -259,30 +304,80 @@ def resolve_repo(model):
 MODEL_FILES = ("config.json", "model.safetensors", "processor_config.json")
 
 
+def snapshot_complete(repo, files_present):
+    """True when the files a snapshot of repo needs are there; files_present(name) says whether one is."""
+    if repo in (SAM3_REPO, SAM3_MIRROR_REPO):
+        return all(files_present(f) for f in SAM3_REQUIRED) and all(any(files_present(f) for f in group) for group in SAM3_ONE_OF)
+    return all(files_present(f) for f in MODEL_FILES)
+
+
+def sam3_snapshot(revision=None, hub_cache=None):
+    """The folder of a complete SAM 3 snapshot in the local cache, from either source, or None. The public copy's pinned
+    commit first, then facebook/sam3's, then (with no revision asked for) any other complete one of facebook/sam3. The
+    two pinned commits hold the same files, so asking for either finds either."""
+    if hub_cache is None:
+        try:
+            from huggingface_hub import constants
+
+            hub_cache = constants.HF_HUB_CACHE
+        except Exception:
+            return None
+
+    def folder(repo, rev):
+        d = os.path.join(hub_cache, "models--" + repo.replace("/", "--"), "snapshots", rev)
+        return d if snapshot_complete(repo, lambda f: os.path.isfile(os.path.join(d, f))) else None
+
+    pinned = [(SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION), (SAM3_REPO, SAM3_REVISION)]
+    if revision and revision not in (SAM3_MIRROR_REVISION, SAM3_REVISION):
+        return folder(SAM3_REPO, revision) or folder(SAM3_MIRROR_REPO, revision)
+    for repo, rev in pinned:
+        found = folder(repo, rev)
+        if found:
+            return found
+    if revision:
+        return None
+    root = os.path.join(hub_cache, "models--" + SAM3_REPO.replace("/", "--"), "snapshots")
+    try:
+        others = [folder(SAM3_REPO, d) for d in os.listdir(root)]
+    except OSError:
+        return None
+    others = [d for d in others if d]
+    return max(others, key=os.path.getmtime) if others else None
+
+
 def model_cached(repo, revision=None):
     """True when the weights and configs are in the local cache (no network): at that revision, or with none at main
     or else any complete snapshot (weights fetched at a pinned revision leave no refs/main)."""
+    if repo == SAM3_REPO:
+        return sam3_snapshot(revision) is not None
     try:
         from huggingface_hub import try_to_load_from_cache
     except Exception:
         return False
-    for f in MODEL_FILES:
+
+    def there(f):
         try:
             r = try_to_load_from_cache(repo, f, revision=revision)
         except Exception:
             r = None
-        if not isinstance(r, str) or not os.path.isfile(r):
-            return revision is None and cached_snapshot(repo) is not None
-    return True
+        return isinstance(r, str) and os.path.isfile(r)
+
+    if snapshot_complete(repo, there):
+        return True
+    return revision is None and cached_snapshot(repo) is not None
 
 
 def cached_snapshot(repo):
-    """The commit of a complete snapshot of repo in the local cache, or None; the newest when there are several."""
+    """The commit of a complete snapshot of repo in the local cache, or None; the newest when there are several. For
+    SAM 3, the one sam3_snapshot picks, from either source."""
+    if repo == SAM3_REPO:
+        found = sam3_snapshot()
+        return os.path.basename(found) if found else None
     try:
         from huggingface_hub import constants
 
         root = os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--"), "snapshots")
-        found = [(os.path.getmtime(os.path.join(root, d)), d) for d in os.listdir(root) if all(os.path.isfile(os.path.join(root, d, f)) for f in MODEL_FILES)]
+        found = [(os.path.getmtime(os.path.join(root, d)), d) for d in os.listdir(root) if snapshot_complete(repo, lambda f, d=d: os.path.isfile(os.path.join(root, d, f)))]
     except Exception:
         return None
     return max(found)[1] if found else None
@@ -292,6 +387,8 @@ def load_revision(repo, revision):
     """The revision to load offline: the one asked for; else main when the cache has it, else a cached snapshot."""
     if revision:
         return revision
+    if repo == SAM3_REPO:
+        return cached_snapshot(repo)
     try:
         from huggingface_hub import try_to_load_from_cache
 
@@ -328,6 +425,67 @@ def pick_dtype(torch, device):
     if device == "cuda" and bf16_ok(torch):
         return torch.bfloat16
     return torch.float32
+
+
+def sam3_classes():
+    """Whether this transformers has the SAM 3 classes the helper uses, and which are missing."""
+    try:
+        import transformers
+    except Exception as e:
+        return False, "transformers could not be imported: %s" % e
+    missing = [n for n in ("Sam3TrackerVideoModel", "Sam3TrackerVideoProcessor", "Sam3VideoModel", "Sam3VideoProcessor") if not hasattr(transformers, n)]
+    if missing:
+        return False, "this transformers (%s) has no %s" % (getattr(transformers, "__version__", "?"), ", ".join(missing))
+    return True, None
+
+
+def sam3_need_gb(kind, dtype_bytes, obj_frames_on_gpu=0):
+    """GPU memory a SAM 3 run needs, in GB: the weights, the working memory, and the tracked state that stays on the
+    GPU (measured with the real weights). kind is "text" (Sam3VideoModel) or "tracker" (Sam3TrackerVideoModel)."""
+    return SAM3_PARAMS[kind] * dtype_bytes / 2.0**30 + SAM3_BASE_GB + obj_frames_on_gpu * SAM3_STATE_MB_PER_OBJ_FRAME[kind] / 1024.0
+
+
+def sam3_device_problem(torch, device, dtype, kind="text", obj_frames_on_gpu=0):
+    """None when SAM 3 may run on this device, else (code, message). What is known:
+    cuda: ran with the real weights (an RTX 3080 Ti, 12 GB); the model needs the weights plus about 1.2 GB plus the
+    tracked state.
+    cpu: ran with random weights only, at 5 to 9 s a frame (24 threads); allowed, slow.
+    mps: could not be tried (no Apple GPU where this was written); Meta lists a CUDA GPU as the requirement. Refused."""
+    ok, why = sam3_classes()
+    if not ok:
+        return "sam3_unavailable", "SAM 3 cannot run here: %s. ae_segment_setup install repairs the runtime." % why
+    if device == "mps":
+        return "sam3_device_unsupported", "SAM 3 is not run on Apple GPUs: it was never tried there (Meta's README lists a CUDA GPU as a prerequisite). Use a SAM 2.1 model, or device cpu (slow)."
+    if device == "cuda":
+        try:
+            total = torch.cuda.get_device_properties(0).total_memory / 2.0**30
+        except Exception:
+            return None
+        bytes_per = 2 if dtype in (torch.bfloat16, torch.float16) else 4
+        need = sam3_need_gb(kind, bytes_per, obj_frames_on_gpu)
+        if total < need * 1.1:
+            return "sam3_gpu_too_small", "SAM 3 needs about %.1f GB of GPU memory here (%s weights, %s) and the GPU has %.1f GB. Use a SAM 2.1 model, fewer objects or a shorter range." % (need * 1.1, "bf16" if bytes_per == 2 else "fp32", kind, total)
+    return None
+
+
+def sam3_info(torch, device, dtype):
+    """The probe's SAM 3 block: whether the weights are here and whether this machine can run them."""
+    present = model_cached(SAM3_REPO)
+    classes, why = sam3_classes()
+    problem = sam3_device_problem(torch, device, dtype) if classes else ("sam3_unavailable", why)
+    return {
+        "repo": SAM3_REPO,
+        "present": present,
+        "cached_revision": cached_snapshot(SAM3_REPO),
+        "pinned_revision": SAM3_REVISION,
+        "classes": classes,
+        "device_ok": problem is None,
+        "device_code": problem[0] if problem else None,
+        "reason": problem[1] if problem else None,
+        "usable": bool(present and problem is None),
+        "slow": bool(problem is None and device == "cpu"),
+        "page": SAM3_PAGE,
+    }
 
 
 def version_tuple(v):
@@ -399,6 +557,7 @@ def probe_info():
     info["bf16"] = bf16_ok(torch) if cuda else False
     info["default_model"] = DEFAULT_MODEL
     info["models"] = {name: model_cached(repo) for name, repo in MODEL_IDS.items()}
+    info["sam3"] = sam3_info(torch, device, pick_dtype(torch, device))
     return info
 
 
@@ -490,10 +649,10 @@ def frame_size(path):
         return im.size  # (w, h)
 
 
-def edge_carry_rows(h, cells=EDGE_CARRY_CELLS):
+def edge_carry_rows(h, cells=EDGE_CARRY_CELLS, grid=MASK_GRID):
     """The rows nearest the top and the bottom of an h-row frame that take p from the row past them: `cells` rows of
     the model's mask grid, rounded up (a third of the frame at most)."""
-    return min(h // 3, int(math.ceil(cells * h / float(MASK_GRID))))
+    return min(h // 3, int(math.ceil(cells * h / float(grid))))
 
 
 def carry_to_edges(prob, rows):
@@ -585,6 +744,100 @@ def _int(v, what):
     return v
 
 
+SELECT_MODES = ("all", "best", "nearest", "inside", "ids")
+
+
+def _box4(v, where):
+    if not isinstance(v, list) or len(v) != 4:
+        raise JobError("bad_request", "%s must be [x0, y0, x1, y1]" % where)
+    b = [_num(x, where) for x in v]
+    if not (b[2] > b[0] and b[3] > b[1]):
+        raise JobError("bad_request", "%s must have x1 > x0 and y1 > y0" % where)
+    return b
+
+
+def _frame_ref(v, where, n_frames):
+    f = _int(v, where)
+    if not (0 <= f < n_frames):
+        raise JobError("bad_request", "%s %d is outside the %d frames" % (where, f, n_frames))
+    return f
+
+
+def validate_text_object(o, oid, name, n_frames, seen_texts):
+    """A text object: {"id", "name", "text": "the hand", "region": {"box", "frame"}, "select": {...}, "min_score"}.
+
+    region limits where instances are accepted: an instance counts only when the centre of its mask is inside the box on
+    that frame (its first frame when none is given). select says which of the accepted instances to keep:
+    all (default), best (the n highest scores), nearest (the n whose mask is nearest the point on the frame), inside
+    (the n whose mask overlaps the box most on the frame; only those whose centre is inside) or ids (the ones with those
+    instance ids: ids come from an earlier run of the same job, which gives the same ids)."""
+    text = o.get("text")
+    if not isinstance(text, str) or not text.strip() or len(text.strip()) > MAX_TEXT_LEN or any(ord(c) < 32 for c in text):
+        raise JobError("bad_request", "object %r: text must be a short phrase (1 to %d characters, no control characters)" % (name, MAX_TEXT_LEN))
+    text = " ".join(text.split())
+    if text.lower() in seen_texts:
+        raise JobError("bad_request", "the text %r is given twice" % text)
+    seen_texts.add(text.lower())
+    if o.get("prompts"):
+        raise JobError("bad_request", "object %r has a text and prompts: a text object takes region and select, not boxes and clicks as prompts" % name)
+    region = o.get("region")
+    if region is not None:
+        if not isinstance(region, dict):
+            raise JobError("bad_request", "object %r: region must be {box, frame}" % name)
+        region = {"box": _box4(region.get("box"), "object %r region.box" % name), "frame": None if region.get("frame") is None else _frame_ref(region.get("frame"), "object %r region.frame" % name, n_frames)}
+    sel = o.get("select")
+    implicit = sel is None
+    if sel is None:
+        sel = {}
+    if not isinstance(sel, dict):
+        raise JobError("bad_request", "object %r: select must be {mode, n, point, box, frame, ids}" % name)
+    mode = sel.get("mode", "all")
+    if mode not in SELECT_MODES:
+        raise JobError("bad_request", "object %r: select.mode must be one of %s" % (name, ", ".join(SELECT_MODES)))
+    n = sel.get("n")
+    n = 1 if n is None else _int(n, "object %r select.n" % name)
+    if not (1 <= n <= MAX_TEXT_INSTANCES):
+        raise JobError("bad_request", "object %r: select.n must be 1 to %d" % (name, MAX_TEXT_INSTANCES))
+    point = sel.get("point")
+    if point is not None:
+        if not isinstance(point, list) or len(point) != 2:
+            raise JobError("bad_request", "object %r: select.point must be [x, y]" % name)
+        point = [_num(point[0], "select.point"), _num(point[1], "select.point")]
+    box = sel.get("box")
+    if box is not None:
+        box = _box4(box, "object %r select.box" % name)
+    ids = sel.get("ids")
+    if ids is not None:
+        if not isinstance(ids, list) or not ids or len(ids) > MAX_TEXT_INSTANCES:
+            raise JobError("bad_request", "object %r: select.ids must be a list of 1 to %d instance ids" % (name, MAX_TEXT_INSTANCES))
+        ids = sorted(set(_int(i, "select.ids") for i in ids))
+    if mode == "nearest" and point is None:
+        raise JobError("bad_request", "object %r: select mode nearest needs select.point" % name)
+    if mode == "inside" and box is None:
+        raise JobError("bad_request", "object %r: select mode inside needs select.box" % name)
+    if mode == "ids" and ids is None:
+        raise JobError("bad_request", "object %r: select mode ids needs select.ids" % name)
+    frame = sel.get("frame")
+    if frame is None:
+        frame = region["frame"] if region and region["frame"] is not None else 0
+    else:
+        frame = _frame_ref(frame, "object %r select.frame" % name, n_frames)
+    min_score = o.get("min_score")
+    if min_score is not None:
+        min_score = _num(min_score, "object %r min_score" % name)
+        if not (0.0 <= min_score <= 1.0):
+            raise JobError("bad_request", "object %r: min_score must be 0 to 1" % name)
+    return {
+        "id": oid,
+        "name": name,
+        "text": text,
+        "prompts": [],
+        "region": region,
+        "select": {"mode": mode, "n": n, "point": point, "box": box, "ids": ids, "frame": frame, "implicit": implicit},
+        "min_score": min_score,
+    }
+
+
 def validate_job(job, n_frames):
     """The segment request, checked and normalised.
 
@@ -603,6 +856,7 @@ def validate_job(job, n_frames):
     out_objs = []
     seen_ids = set()
     seen_names = set()
+    seen_texts = set()
     for k, o in enumerate(objs):
         if not isinstance(o, dict):
             raise JobError("bad_request", "objects[%d] is not an object" % k)
@@ -616,6 +870,9 @@ def validate_job(job, n_frames):
         if name.lower() in seen_names:
             raise JobError("bad_request", "object name %r is given twice" % name)
         seen_names.add(name.lower())
+        if o.get("text") is not None:
+            out_objs.append(validate_text_object(o, oid, name, n_frames, seen_texts))
+            continue
         prompts = o.get("prompts")
         if not isinstance(prompts, list) or not prompts:
             raise JobError("bad_request", "object %r has no prompts" % name)
@@ -669,6 +926,16 @@ def validate_job(job, n_frames):
                 by_frame[f] = {"frame": f, "box": box, "points": points, "labels": labs}
         entries = list(by_frame.values())
         out_objs.append({"id": oid, "name": name, "prompts": entries[:1] + sorted(entries[1:], key=lambda q: q["frame"])})
+    n_text = sum(1 for o in out_objs if o.get("text") is not None)
+    if n_text and n_text != len(out_objs):
+        raise JobError("bad_request", "a job is either text objects or box and click objects, not both: send them as two jobs")
+    max_instances = job.get("max_instances")
+    if max_instances is None:
+        max_instances = DEFAULT_TEXT_INSTANCES
+    else:
+        max_instances = _int(max_instances, "max_instances")
+        if not (1 <= max_instances <= MAX_TEXT_INSTANCES):
+            raise JobError("bad_request", "max_instances must be 1 to %d" % MAX_TEXT_INSTANCES)
     outputs = job.get("outputs") or []
     if not isinstance(outputs, list):
         raise JobError("bad_request", "outputs must be a list")
@@ -682,7 +949,7 @@ def validate_job(job, n_frames):
         base = o.get("base") or ("{obj}" if o["kind"] == "matte_rgba" else "{obj}_p")
         if not isinstance(base, str):
             raise JobError("bad_request", "outputs[%d].base is not a string" % k)
-        if len(out_objs) > 1 and not any(t in d + base for t in ("{obj}", "{id}")):
+        if (len(out_objs) > 1 or n_text) and not any(t in d + base for t in ("{obj}", "{id}")):
             raise JobError("bad_request", "outputs[%d] needs {obj} or {id} in dir or base: there are %d objects" % (k, len(out_objs)))
         spec = {"kind": o["kind"], "dir": d, "base": base}
         if o["kind"] == "matte_rgba":
@@ -728,7 +995,7 @@ def validate_job(job, n_frames):
         clean_spec = {"peak": peak, "lo": lo}
     else:
         raise JobError("bad_request", 'clean must be true, false or {"peak": p}')
-    edge_carry = job.get("edge_carry", True)
+    edge_carry = job.get("edge_carry")
     if not isinstance(edge_carry, bool) and edge_carry is not None:
         raise JobError("bad_request", "edge_carry must be true or false")
     return {
@@ -741,12 +1008,97 @@ def validate_job(job, n_frames):
         "revision": job.get("revision"),
         "device": device,
         "clean": clean_spec,
-        "edge_carry": edge_carry is not False,
+        # None: the model's own default (on for SAM 2.1, which was measured; off for SAM 3, which was not)
+        "edge_carry": edge_carry,
+        "text": bool(n_text),
+        "max_instances": max_instances,
     }
 
 
 def fill(pattern, obj):
     return pattern.replace("{obj}", obj["name"]).replace("{id}", str(obj["id"]))
+
+
+FAMILIES = {
+    "sam2": ("Sam2VideoModel", "Sam2VideoProcessor"),
+    "tracker": ("Sam3TrackerVideoModel", "Sam3TrackerVideoProcessor"),
+    "text": ("Sam3VideoModel", "Sam3VideoProcessor"),
+}
+
+
+def family_of(repo, text=False):
+    """Which transformers classes a repo's job uses: SAM 2.1; SAM 3 for boxes and clicks (its tracker); SAM 3 for text."""
+    if repo == SAM3_REPO:
+        return "text" if text else "tracker"
+    return "sam2"
+
+
+def greedy_nms(ious, probs, threshold):
+    """Indices kept by greedy non-maximum suppression: highest probability first, dropping what overlaps a kept one by
+    more than threshold. ious is a square list of lists (or anything indexable like one). Plain Python: the lists are
+    small (the detections above the score threshold)."""
+    order = sorted(range(len(probs)), key=lambda i: -float(probs[i]))
+    keep = []
+    gone = set()
+    for i in order:
+        if i in gone:
+            continue
+        keep.append(i)
+        for j in order:
+            if j != i and j not in gone and float(ious[i][j]) > threshold:
+                gone.add(j)
+    return sorted(keep)
+
+
+def component_counts(on):
+    """transformers' cc_2d on a bool or 0/1 N x 1 x H x W tensor: (labels, counts), int32 tensors of its shape. A pixel
+    on the mask has a label (1 + an index, the same on its whole 8-connected part, as cc_torch's 8-connectivity) and its
+    part's pixel count; off the mask both are 0. The N masks are labelled as one tall image with an empty row between
+    them (label_parts on a GPU, label_parts_np on the CPU)."""
+    import torch
+
+    n, c, h, w = on.shape
+    m = (on != 0).reshape(n * c, h, w)
+    tall = torch.cat([m, torch.zeros((n * c, 1, w), dtype=torch.bool, device=m.device)], 1).reshape(n * c * (h + 1), w)
+    total = tall.numel()
+    if tall.device.type == "cpu":
+        lab = torch.from_numpy(label_parts_np(tall.numpy())[0])
+    else:
+        lab = label_parts(tall)[0]
+    flat = lab.reshape(-1)
+    key = torch.where(flat >= 0, flat, torch.full_like(flat, total))
+    area = torch.zeros(total + 1, dtype=torch.int64, device=lab.device).scatter_add_(0, key, torch.ones_like(key))
+    area[total] = 0
+    counts = area[key].reshape(n * c, h + 1, w)[:, :h].reshape(n, c, h, w).to(torch.int32)
+    labels = (lab + 1).reshape(n * c, h + 1, w)[:, :h].reshape(n, c, h, w).to(torch.int32)
+    return labels, counts
+
+
+class CvUtilsShim(object):
+    """transformers' Sam3VideoModel gets its detection NMS and connected components from a kernel it fetches from the
+    Hugging Face hub (kernels-community/cv-utils) at the first use. The helper runs offline, so the fetch fails and
+    transformers then skips both: duplicate detections of one object stay, and the masks keep the small holes and
+    specks the model's own post-processing removes (up to fill_hole_area cells of its 288 x 288 mask grid: 16 for
+    facebook/sam3). This stands in for the kernel: generic_nms by greedy_nms, cc_2d by component_counts."""
+
+    def generic_nms(self, ious, probs, iou_threshold, use_iou_matrix=True):
+        import torch
+
+        keep = greedy_nms(ious.float().cpu().tolist(), probs.float().cpu().tolist(), float(iou_threshold))
+        return torch.tensor(keep, dtype=torch.long, device=probs.device)
+
+    def cc_2d(self, mask, get_counts=True):
+        return component_counts(mask)
+
+
+def install_cv_shim():
+    try:
+        from transformers.models.sam3_video import modeling_sam3_video as mv
+
+        if mv.cv_utils_kernel is None or mv.cv_utils_kernel is False:
+            mv.cv_utils_kernel = CvUtilsShim()
+    except Exception as e:  # without it transformers skips the NMS and the hole filling: a worse result, not a failure
+        log("cv-utils stand-in not installed: %s" % e)
 
 
 class Engine:
@@ -757,17 +1109,28 @@ class Engine:
         self.model = None
         self.proc = None
 
-    def ensure(self, torch, repo, revision, device, dtype):
-        key = (repo, revision, device, str(dtype))
+    def ensure(self, torch, repo, revision, device, dtype, family="sam2"):
+        key = (repo, revision, device, str(dtype), family)
         if self.key == key:
             return 0.0, True
         self.release(torch)
         t0 = time.perf_counter()
-        from transformers import Sam2VideoModel, Sam2VideoProcessor
+        import transformers
 
+        model_cls_name, proc_cls_name = FAMILIES[family]
         try:
-            proc = Sam2VideoProcessor.from_pretrained(repo, revision=revision)
-            model = Sam2VideoModel.from_pretrained(repo, revision=revision, dtype=dtype)
+            model_cls, proc_cls = getattr(transformers, model_cls_name), getattr(transformers, proc_cls_name)
+        except AttributeError:
+            raise JobError("sam3_unavailable", "this transformers (%s) has no %s" % (transformers.__version__, model_cls_name))
+        # SAM 3 loads from the snapshot's folder, whichever source it came from.
+        source, at = repo, revision
+        if repo == SAM3_REPO:
+            folder = sam3_snapshot(revision)
+            if folder:
+                source, at = folder, None
+        try:
+            proc = proc_cls.from_pretrained(source, revision=at)
+            model = model_cls.from_pretrained(source, revision=at, dtype=dtype)
         except (OSError, ValueError) as e:
             offline = os.environ.get("HF_HUB_OFFLINE") in ("1", "true", "True", "YES", "yes")
             raise JobError(
@@ -776,6 +1139,8 @@ class Engine:
                 % (repo, hf_home(), " (offline)" if offline else "", str(e).splitlines()[0][:300]),
             )
         model = model.to(device).eval()
+        if family == "text":
+            install_cv_shim()
         self.model, self.proc, self.key = model, proc, key
         return time.perf_counter() - t0, False
 
@@ -784,6 +1149,124 @@ class Engine:
         gc.collect()
         if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+
+# ---------- text prompts: instances ----------
+
+
+def _scaled_box(b, sx, sy):
+    return [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy]
+
+
+def _frame_of(inst, frame):
+    """The instance's record on frame, else on the nearest frame it is on (None when it is on none)."""
+    fr = inst["frames"]
+    if not fr:
+        return None
+    if frame in fr:
+        return frame
+    return min(fr, key=lambda f: (abs(f - frame), f))
+
+
+def _box_gap(box, x, y):
+    dx = max(box[0] - x, 0.0, x - box[2])
+    dy = max(box[1] - y, 0.0, y - box[3])
+    return math.hypot(dx, dy)
+
+
+def _overlap_share(box, other):
+    """The share of box that other covers."""
+    w = min(box[2], other[2]) - max(box[0], other[0])
+    h = min(box[3], other[3]) - max(box[1], other[1])
+    area = max(1e-9, (box[2] - box[0]) * (box[3] - box[1]))
+    return max(0.0, w) * max(0.0, h) / area
+
+
+def pick_instances(insts, obj, sx=1.0, sy=1.0):
+    """Which of a text object's instances are kept. insts: dicts {"iid", "score", "frames": {frame: {"box", "c", ...}}}
+    in the frames' pixels; obj: a validated text object (its prompts' pixels become the frames' by sx, sy).
+    The order: min_score, region (the centre of the instance's mask inside the box on that frame), then select.
+    Returns (kept, dropped): kept sorted by id; dropped is a list of (instance, reason)."""
+    dropped = []
+    live = []
+    for it in insts:
+        if obj["min_score"] is not None and it["score"] < obj["min_score"]:
+            dropped.append((it, "score %.2f is below min_score %.2f" % (it["score"], obj["min_score"])))
+        else:
+            live.append(it)
+    region = obj["region"]
+    if region is not None:
+        box = _scaled_box(region["box"], sx, sy)
+        inside = []
+        for it in live:
+            f = region["frame"] if region["frame"] is not None else min(it["frames"]) if it["frames"] else None
+            f = _frame_of(it, f) if f is not None else None
+            c = it["frames"][f]["c"] if f is not None else None
+            if c is not None and box[0] <= c[0] <= box[2] and box[1] <= c[1] <= box[3]:
+                inside.append(it)
+            else:
+                dropped.append((it, "outside the region"))
+        live = inside
+    sel = obj["select"]
+    mode = sel["mode"]
+    if mode == "all":
+        kept = list(live)
+    elif mode == "best":
+        ranked = sorted(live, key=lambda it: (-it["score"], it["iid"]))
+        kept = ranked[: sel["n"]]
+        dropped.extend((it, "not among the best %d by score" % sel["n"]) for it in ranked[sel["n"] :])
+    elif mode == "ids":
+        want = set(sel["ids"])
+        kept = [it for it in live if it["iid"] in want]
+        dropped.extend((it, "not in select.ids") for it in live if it["iid"] not in want)
+    elif mode == "nearest":
+        px, py = sel["point"][0] * sx, sel["point"][1] * sy
+        scored = []
+        for it in live:
+            f = _frame_of(it, sel["frame"])
+            r = it["frames"][f]
+            scored.append((_box_gap(r["box"], px, py), math.hypot(r["c"][0] - px, r["c"][1] - py), -it["score"], it["iid"], it))
+        scored.sort(key=lambda t: t[:4])
+        kept = [t[4] for t in scored[: sel["n"]]]
+        dropped.extend((t[4], "not among the %d nearest to the point" % sel["n"]) for t in scored[sel["n"] :])
+    else:  # inside
+        box = _scaled_box(sel["box"], sx, sy)
+        scored = []
+        for it in live:
+            f = _frame_of(it, sel["frame"])
+            r = it["frames"][f]
+            if box[0] <= r["c"][0] <= box[2] and box[1] <= r["c"][1] <= box[3]:
+                scored.append((-_overlap_share(r["box"], box), -it["score"], it["iid"], it))
+            else:
+                dropped.append((it, "outside select.box"))
+        scored.sort(key=lambda t: t[:3])
+        kept = [t[3] for t in scored[: sel["n"]]]
+        dropped.extend((t[3], "not among the %d most inside select.box" % sel["n"]) for t in scored[sel["n"] :])
+    return sorted(kept, key=lambda it: it["iid"]), dropped
+
+
+def text_choice_needed(obj, kept):
+    """True when the caller did not choose (no select) and more than one instance is left after min_score and region."""
+    return bool(obj["select"]["implicit"] and len(kept) > 1)
+
+
+def first_instance_oid(text_objs):
+    """The id of a text job's first kept instance; the rest count up from it. Above every id the caller gave, because a
+    combined run gives the caller's ids to its union layers and the server matches results to layers by id, and
+    unique among the instances: obj.id * 100 + iid was not, once SAM 3's instance ids passed 100 with several phrases."""
+    return max([int(o["id"]) for o in text_objs] or [0]) + 1
+
+
+def text_writes_mattes(kept_objs, needs_choice):
+    """Whether a text job writes mattes: only when it keeps instances and no object waits for the caller's choice (the
+    server then writes no layers and deletes the sequences, so writing them was wasted time and disk)."""
+    return bool(kept_objs) and not needs_choice
+
+
+def text_state_device(n_frames, max_instances, device):
+    """Where a text job keeps the tracked state: on the device up to SAM3_TEXT_STATE_ON_CPU_ABOVE instance-frames (the
+    most it may track, max_instances on every frame), else on the CPU."""
+    return "cpu" if n_frames * max_instances > SAM3_TEXT_STATE_ON_CPU_ABOVE else device
 
 
 class Progress:
@@ -1257,9 +1740,11 @@ def correct_on_track(model, proc, session, obj_id, p, kw, private):
     return how
 
 
-def run_job(engine, job, emit, cancel):
+def run_job(engine, job, emit, cancel, replay=None):
     """Runs one segment job. emit(event dict) reports progress; cancel is a threading.Event checked at every frame.
-    Returns the final result's fields; raises JobError (Cancelled included)."""
+    Returns the final result's fields; raises JobError (Cancelled included).
+    A text job (objects with a "text") first runs run_text_job, which finds the instances over the clip and then calls
+    this again with replay: the chosen instances' masks, written out the way a box job's are."""
     t_start = time.perf_counter()
     if not isinstance(job, dict):
         raise JobError("bad_request", "the job is not an object")
@@ -1272,16 +1757,29 @@ def run_job(engine, job, emit, cancel):
         import torch.nn.functional as F
     except Exception as e:
         raise JobError("import_failed", "torch could not be imported: %s" % e)
+    if spec["text"] and replay is None:
+        return run_text_job(engine, job, spec, paths, emit, cancel, t_start)
     progress = Progress(emit)
     device = spec["device"] or pick_device(torch)
-    model_name = spec["model"] or DEFAULT_MODEL
+    model_name = spec["model"] or (SAM3_NAME if replay is not None else DEFAULT_MODEL)
     repo = resolve_repo(model_name)
     dtype = pick_dtype(torch, device)
     objects = spec["objects"]
-    progress("load", 0, 1, force=True)
-    load_s, reused = engine.ensure(torch, repo, load_revision(repo, spec["revision"]), device, dtype)
-    progress("load", 1, 1, force=True)
-    model, proc = engine.model, engine.proc
+    sam3 = repo == SAM3_REPO
+    mask_grid = SAM3_MASK_GRID if sam3 else MASK_GRID
+    state_on_cpu_above = SAM3_STATE_ON_CPU_ABOVE if sam3 else STATE_ON_CPU_ABOVE
+    if replay is not None:
+        load_s, reused = replay.load_s, False
+        model = proc = None
+    else:
+        if sam3:
+            problem = sam3_device_problem(torch, device, dtype, "tracker", n * len(objects) if n * len(objects) <= state_on_cpu_above else 0)
+            if problem:
+                raise JobError(problem[0], problem[1])
+        progress("load", 0, 1, force=True)
+        load_s, reused = engine.ensure(torch, repo, load_revision(repo, spec["revision"]), device, dtype, family_of(repo))
+        progress("load", 1, 1, force=True)
+        model, proc = engine.model, engine.proc
     W, H = frame_size(paths[0])
     pw, ph = spec["size"] or [W, H]
     sx, sy = W / pw, H / ph
@@ -1299,23 +1797,32 @@ def run_job(engine, job, emit, cancel):
             os.makedirs(d, exist_ok=True)
             per[obj["id"]] = (d, fill(o["base"], obj))
         out_dirs.append(per)
-    state_dev = "cpu" if n * len(objects) > STATE_ON_CPU_ABOVE else device
-    session = proc.init_video_session(inference_device=dev, inference_state_device=state_dev, video_storage_device=dev, dtype=dtype)
-    lazy = LazyFrames(paths, proc.video_processor, dev, dtype)
-    session.processed_frames = lazy
-    session.video_height, session.video_width = H, W
-    carry = edge_carry_rows(H) if spec["edge_carry"] else 0
+    state_dev = "cpu" if n * len(objects) > state_on_cpu_above else device
+    if replay is None:
+        session = proc.init_video_session(inference_device=dev, inference_state_device=state_dev, video_storage_device=dev, dtype=dtype)
+        lazy = LazyFrames(paths, proc.video_processor, dev, dtype)
+        session.processed_frames = lazy
+        session.video_height, session.video_width = H, W
+    else:
+        session = lazy = None
+    # SAM 2.1's mask grid drops its outermost row at the top and the bottom (measured). SAM 3's does not: with the real
+    # weights its mask covered 100% of the last row of an arm running off the frame's bottom (320 x 320 and 1920 x 1080)
+    # without the carry, so for SAM 3 the carry is on only when the job asks.
+    carry_on = spec["edge_carry"] if spec["edge_carry"] is not None else not sam3
+    carry = edge_carry_rows(H, grid=mask_grid) if carry_on and replay is None else 0
     writer = ThreadPoolExecutor(max_workers=4, thread_name_prefix="write")
     pending = []
     rows = {o["id"]: {} for o in objects}
     t_prompt = t_refine = t_prop = t_write = t_model = t_post = t_clean = 0.0
     clean_spec = spec["clean"]
-    fixes = [(obj, p) for obj in objects for p in obj["prompts"][1:]]
+    fixes = [(obj, p) for obj in objects for p in obj["prompts"][1:]] if replay is None else []
     corrections = []
     pass1_frames = 0
     label_rounds = 0
 
     def drop_highres(f):
+        if session is None:
+            return
         for od in session.output_dict_per_obj.values():
             for key in ("cond_frame_outputs", "non_cond_frame_outputs"):
                 o = od[key].get(f)
@@ -1328,8 +1835,8 @@ def run_job(engine, job, emit, cancel):
             # is overwritten by every add_inputs call, so add -> run, one object at a time)
             t0 = time.perf_counter()
             progress("prompt", 0, len(objects), force=True)
-            prompt_frames = []
-            for k, obj in enumerate(objects):
+            prompt_frames = list(replay.prompt_frames) if replay is not None else []
+            for k, obj in enumerate([] if replay is not None else objects):
                 if cancel.is_set():
                     raise Cancelled()
                 p = obj["prompts"][0]
@@ -1399,7 +1906,10 @@ def run_job(engine, job, emit, cancel):
                 if f in seen:
                     return False
                 seen.add(f)
-                logits = proc.post_process_masks([out.pred_masks.float()], original_sizes=[[H, W]], binarize=False)[0]
+                if replay is not None:
+                    logits = replay.full_logits(out, H, W, dev)
+                else:
+                    logits = proc.post_process_masks([out.pred_masks.float()], original_sizes=[[H, W]], binarize=False)[0]
                 prob = torch.sigmoid(logits[:, 0])  # k x H x W
                 carry_to_edges(prob, carry)
                 ids = [int(i) for i in out.object_ids]
@@ -1520,7 +2030,7 @@ def run_job(engine, job, emit, cancel):
                 if step == -1:
                     # the backward pass continues from the start frame and the one after it
                     window[:] = list(reversed(junction))
-                it = model.propagate_in_video_iterator(session, start_frame_idx=start, reverse=step == -1)
+                it = replay.iterate() if replay is not None else model.propagate_in_video_iterator(session, start_frame_idx=start, reverse=step == -1)
                 while True:
                     ta = time.perf_counter()
                     out = next(it, None)
@@ -1554,7 +2064,8 @@ def run_job(engine, job, emit, cancel):
         for fut in pending:
             fut.cancel()
         writer.shutdown(wait=True)
-        lazy.close()
+        if lazy is not None:
+            lazy.close()
         try:
             session.processed_frames = None
         except Exception:
@@ -1565,6 +2076,8 @@ def run_job(engine, job, emit, cancel):
             torch.cuda.empty_cache()
 
     vram_peak = round(torch.cuda.max_memory_allocated() / 2.0**30, 2) if cuda else None
+    if replay is not None and vram_peak is not None and replay.vram_peak is not None:
+        vram_peak = max(vram_peak, replay.vram_peak)
     # ---- per-object summary, flags, stats, review
     t0 = time.perf_counter()
     summaries = []
@@ -1589,11 +2102,14 @@ def run_job(engine, job, emit, cancel):
         "model_s": round(t_model, 2),
         "post_s": round(t_post, 2),
         "clean_s": round(t_clean, 2),
-        "decode_wait_s": round(lazy.load_s, 2),
-        "preprocess_s": round(lazy.prep_s, 2),
+        "decode_wait_s": round(lazy.load_s, 2) if lazy is not None else 0.0,
+        "preprocess_s": round(lazy.prep_s, 2) if lazy is not None else 0.0,
         "s_per_frame": round((t_prompt + t_refine + t_prop + t_write) / n, 4),
         "model_reused": reused,
     }
+    if replay is not None:
+        timing.update(replay.timing)
+        timing["s_per_frame"] = round((replay.timing.get("detect_s", 0.0) + replay.timing.get("backward_s", 0.0) + t_prop + t_write) / n, 4)
     run = {
         "helper": HELPER_VERSION,
         "model": model_name,
@@ -1612,6 +2128,7 @@ def run_job(engine, job, emit, cancel):
         "pass1_frames": pass1_frames,
         "corrections": corrections,
         "clean": clean_spec if clean_spec is not None else False,
+        "text": replay.extra if replay is not None else None,
         "edge_carry_rows": carry,
         "label_rounds_max": label_rounds,
         "state_device": state_dev,
@@ -1624,7 +2141,10 @@ def run_job(engine, job, emit, cancel):
     review_note = None
     if spec["review"]:
         try:
-            review_path = make_review(spec["review"]["path"], int(spec["review"].get("tiles") or 6), paths, summaries, per_frame, spec["outputs"], out_dirs, objects, W, H)
+            if replay is not None:
+                review_path = replay.make_review(spec["review"]["path"], int(spec["review"].get("tiles") or 6), paths)
+            else:
+                review_path = make_review(spec["review"]["path"], int(spec["review"].get("tiles") or 6), paths, summaries, per_frame, spec["outputs"], out_dirs, objects, W, H)
         except Exception as e:  # the review is a picture for people: its failure must not fail the job
             log("review failed: %s\n%s" % (e, traceback.format_exc()))
             review_note = "the review sheet could not be made: %s" % e
@@ -1656,7 +2176,501 @@ def run_job(engine, job, emit, cancel):
     }
     if review_note:
         result["review_note"] = review_note
+    if replay is not None:
+        result.update(replay.result_fields())
+    elif sam3 and device == "cpu":
+        result["notes"] = ["SAM 3 ran on the CPU: slow (about %.1f s a frame this run)." % timing["s_per_frame"]]
     return result
+
+
+# ---------- text jobs ----------
+
+INSTANCE_COLORS = [(255, 64, 64), (64, 200, 255), (255, 210, 0), (80, 255, 120), (255, 120, 255), (255, 150, 40), (150, 120, 255), (0, 230, 190)]
+
+
+def _ranges_of(frames):
+    out = []
+    for f in sorted(frames):
+        if out and out[-1][1] == f - 1:
+            out[-1][1] = f
+        else:
+            out.append([f, f])
+    return out[:50]
+
+
+def instance_view(it, sx, sy, kept, name, reason=None):
+    """An instance as the result says it: coordinates in the prompts' pixels, the frames it is on."""
+    frames = sorted(it["frames"])
+    first = it["frames"][frames[0]] if frames else None
+    return {
+        "object": name,
+        "instance": it["iid"],
+        "layer_name": "%s_%d" % (name, it["iid"]) if kept else None,
+        "kept": kept,
+        "score": round(it["score"], 3),
+        "score_max": round(it["score_max"], 3),
+        "track_score_mean": round(it["track_mean"], 3) if it["track_mean"] is not None else None,
+        "first": frames[0] if frames else None,
+        "last": frames[-1] if frames else None,
+        "frames": len(frames),
+        "ranges": _ranges_of(frames),
+        "box_first": [round(first["box"][0] / sx), round(first["box"][1] / sy), round(first["box"][2] / sx), round(first["box"][3] / sy)] if first else None,
+        **({"dropped_because": reason} if reason else {}),
+    }
+
+
+class Replay(object):
+    """What run_job needs of a text job once its instances are found and chosen: the chosen instances' masks per frame
+    (fp16 logits at the model's mask size), in the order of out_ids, as the box path's outputs; the review sheet of all
+    candidates; the result's text fields."""
+
+    def __init__(self, n, pairs, store, mask_hw, dev_load_s, timing, vram_peak, extra, candidates, texts, W, H, sx, sy):
+        self.n, self.pairs, self.store, self.mask_hw = n, pairs, store, mask_hw
+        self.load_s = dev_load_s
+        self.timing = timing
+        self.vram_peak = vram_peak
+        self.extra = extra
+        self.candidates = candidates
+        self.texts = texts
+        self.W, self.H, self.sx, self.sy = W, H, sx, sy
+        self.prompt_frames = [0]
+        self.fields = {}
+
+    def iterate(self):
+        import types
+
+        import torch
+
+        h, w = self.mask_hw
+        for f in range(self.n):
+            per = self.store.get(f, {})
+            masks = torch.full((len(self.pairs), 1, h, w), -1024.0)
+            scores = torch.full((len(self.pairs),), -10.0)
+            for k, (oid, iid) in enumerate(self.pairs):
+                m = per.get(iid)
+                if m is not None:
+                    masks[k, 0] = m.float()
+                    scores[k] = 10.0
+            yield types.SimpleNamespace(frame_idx=f, object_ids=[oid for oid, _ in self.pairs], pred_masks=masks, object_score_logits=scores)
+
+    def full_logits(self, out, H, W, dev):
+        import torch.nn.functional as F
+
+        return F.interpolate(out.pred_masks.to(dev), size=(H, W), mode="bilinear", align_corners=False)
+
+    def make_review(self, path, n_tiles, paths):
+        return make_instance_review(path, n_tiles, paths, self.candidates, self.store, self.mask_hw, self.W, self.H)
+
+    def result_fields(self):
+        return dict(self.fields)
+
+
+def _label_font(size):
+    from PIL import ImageFont
+
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def make_instance_review(path, n_tiles, paths, candidates, store, mask_hw, W, H):
+    """Up to n_tiles whole frames, each instance the text found outlined in its own colour and labelled #id score: the
+    kept ones with a solid outline, the ones not kept dotted and marked (not kept). Frames are spread over the time the
+    instances are on, the busiest first. candidates: [(instance, kept, display name)]."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    n_tiles = max(1, min(12, n_tiles))
+    present = {}
+    for it, kept, name in candidates:
+        for f in it["frames"]:
+            present.setdefault(f, []).append((it, kept, name))
+    if not present:
+        return None
+    frames = sorted(present)
+    want = min(n_tiles, len(frames))
+    idx = sorted(set(int(round(i * (len(frames) - 1) / float(max(1, want - 1)))) for i in range(want))) if want > 1 else [len(frames) // 2]
+    h, w = mask_hw
+    scale = min(TILE_W / float(W), TILE_H / float(H), 1.0)
+    tw, th = max(1, int(round(W * scale))), max(1, int(round(H * scale)))
+    rs = getattr(Image, "Resampling", Image)
+    font = _label_font(13)
+    tiles = []
+    for i in idx:
+        f = frames[i]
+        with Image.open(paths[f]) as im:
+            img = im.convert("RGB").resize((tw, th), rs.LANCZOS)
+        rgb = np.asarray(img).astype(np.float32)
+        marks = []
+        caption = []
+        for it, kept, name in sorted(present[f], key=lambda t: t[0]["iid"]):
+            lg = store.get(f, {}).get(it["iid"])
+            if lg is None:
+                continue
+            col = INSTANCE_COLORS[it["iid"] % len(INSTANCE_COLORS)]
+            m = Image.fromarray(((lg.float().numpy() > 0) * 255).astype(np.uint8)).resize((tw, th), rs.BILINEAR)
+            inside = np.asarray(m) >= 128
+            pad = np.pad(inside, 1, mode="edge")
+            er = inside.copy()
+            for dy in (0, 1, 2):
+                for dx in (0, 1, 2):
+                    er &= pad[dy : dy + th, dx : dx + tw]
+            ring = inside & ~er
+            if not kept:
+                yy, xx = np.mgrid[0:th, 0:tw]
+                ring &= ((xx + yy) % 8) < 4
+            rgb[ring] = np.array(col, np.float32)
+            line = ring
+            if kept:
+                ring2 = np.pad(ring, 1)[2:, 1:-1] | np.pad(ring, 1)[:-2, 1:-1] | np.pad(ring, 1)[1:-1, 2:] | np.pad(ring, 1)[1:-1, :-2]
+                rgb[ring2 & ~inside] = np.array(col, np.float32)
+                line = ring | (ring2 & ~inside)
+            # a dark pixel outside the outline, so it reads on an object of its own colour (#0's red on a red ball)
+            p = np.pad(line, 1)
+            halo = (p[2:, 1:-1] | p[:-2, 1:-1] | p[1:-1, 2:] | p[1:-1, :-2]) & ~line & ~inside
+            rgb[halo] = rgb[halo] * 0.25
+            ys, xs = np.nonzero(inside)
+            if len(xs):
+                marks.append((int(xs.min()), int(ys.min()), "#%d %.2f%s" % (it["iid"], it["score"], "" if kept else " (not kept)"), col))
+            caption.append("#%d %.2f%s" % (it["iid"], it["score"], "" if kept else "-"))
+        tile = Image.fromarray(rgb.clip(0, 255).astype(np.uint8))
+        d = ImageDraw.Draw(tile)
+        for x, y, label, col in marks:
+            box = d.textbbox((0, 0), label, font=font)
+            lw, lh = box[2] - box[0] + 6, box[3] - box[1] + 4
+            lx, ly = min(max(0, x), max(0, tw - lw)), min(max(0, y - lh), max(0, th - lh))
+            d.rectangle([lx, ly, lx + lw, ly + lh], fill=(20, 20, 20))
+            d.text((lx + 3, ly + 1), label, fill=col, font=font)
+        tiles.append((tile, "f%d  %s" % (f, "  ".join(caption))))
+    cols = min(COLUMNS, len(tiles))
+    rows_n = int(math.ceil(len(tiles) / float(cols)))
+    cell_w, cell_h = tw, th + LABEL_H
+    sheet = Image.new("RGB", (cols * cell_w + (cols - 1) * GUTTER, rows_n * cell_h + (rows_n - 1) * GUTTER), (24, 24, 24))
+    draw = ImageDraw.Draw(sheet)
+    cap_font = _label_font(12)
+    for i, (t, label) in enumerate(tiles):
+        cx = (i % cols) * (cell_w + GUTTER)
+        cy = (i // cols) * (cell_h + GUTTER)
+        draw.text((cx + 4, cy + 3), label[:90], fill=(235, 235, 235), font=cap_font)
+        sheet.paste(t, (cx, cy + LABEL_H))
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = path + ".part"
+    sheet.save(tmp, "PNG", compress_level=PNG_LEVEL)
+    os.replace(tmp, path)
+    return path
+
+
+def backward_plan(seeds):
+    """Which kept text instances need tracking backward, grouped by the frame they are tracked from. seeds: [(object id,
+    instance id, first detected frame, box)]. The text pass runs forward, so an instance first detected on frame s > 0 has
+    no mask before s: it is followed backward from s with a box prompt, like a box job's object. Returns [(frame, [(object
+    id, instance id, box)])], the earliest seed frame first; instances detected on frame 0 need nothing."""
+    groups = {}
+    for oid, iid, frame, box in seeds:
+        if frame > 0:
+            groups.setdefault(int(frame), []).append((oid, iid, box))
+    return [(f, sorted(groups[f], key=lambda t: t[0])) for f in sorted(groups)]
+
+
+def track_backward(engine, torch, plan, paths, W, H, device, dtype, revision, store, mask_hw, cancel, progress):
+    """Follows each planned instance from its first detected frame back to frame 0 with the box tracker (the model a box
+    job uses), and puts the frames where the tracker still sees it into store like the text pass's own. One pass per
+    seed frame, over the frames before it; the frames from the seed on stay the text pass's. Returns (seconds, tracker
+    load seconds, frames written)."""
+    import torch.nn.functional as F
+
+    n = len(paths)
+    total = sum(f for f, _ in plan)
+    t0 = time.perf_counter()
+    load_s, _ = engine.ensure(torch, SAM3_REPO, revision, device, dtype, "tracker")
+    model, proc = engine.model, engine.proc
+    dev = torch.device(device)
+    written = 0
+    done = 0
+    progress("backward", 0, total, force=True)
+    for seed, group in plan:
+        problem = sam3_device_problem(torch, device, dtype, "tracker", n * len(group) if n * len(group) <= SAM3_STATE_ON_CPU_ABOVE else 0)
+        if problem:
+            raise JobError(problem[0], problem[1])
+        state_dev = "cpu" if n * len(group) > SAM3_STATE_ON_CPU_ABOVE else device
+        ids = {oid: iid for oid, iid, _ in group}
+        lazy = LazyFrames(paths, proc.video_processor, dev, dtype)
+        session = None
+        try:
+            with torch.inference_mode():
+                session = proc.init_video_session(inference_device=dev, inference_state_device=state_dev, video_storage_device=dev, dtype=dtype)
+                session.processed_frames = lazy
+                session.video_height, session.video_width = H, W
+                # one object at a time: add_inputs overwrites obj_with_new_inputs, so add -> run
+                for oid, iid, box in group:
+                    if cancel.is_set():
+                        raise Cancelled()
+                    proc.add_inputs_to_inference_session(inference_session=session, frame_idx=seed, obj_ids=oid, **prompt_kwargs({"points": [], "labels": [], "box": box}, 1.0, 1.0))
+                    model(inference_session=session, frame_idx=seed)
+                it = model.propagate_in_video_iterator(session, start_frame_idx=seed, reverse=True)
+                while True:
+                    out = next(it, None)
+                    if out is None:
+                        break
+                    if cancel.is_set():
+                        raise Cancelled()
+                    f = int(out.frame_idx)
+                    if f >= seed:
+                        continue  # the seed frame itself is the text pass's
+                    pm = out.pred_masks.float()
+                    pm = pm.reshape(pm.shape[0], pm.shape[-2], pm.shape[-1])
+                    if [int(pm.shape[-2]), int(pm.shape[-1])] != list(mask_hw):
+                        pm = F.interpolate(pm[:, None], size=tuple(mask_hw), mode="bilinear", align_corners=False)[:, 0]
+                    sc = out.object_score_logits.float().reshape(-1)
+                    for j, oid in enumerate(int(i) for i in out.object_ids):
+                        iid = ids.get(oid)
+                        # where the tracker says the object is not there, or its mask is empty, the frame stays empty
+                        if iid is None or float(sc[j]) < 0 or not bool((pm[j] > 0).any()):
+                            continue
+                        store.setdefault(f, {})[iid] = pm[j].clamp(-16.0, 16.0).half().cpu()
+                        written += 1
+                    done += 1
+                    progress("backward", done, total)
+        finally:
+            lazy.close()
+            try:
+                if session is not None:
+                    session.processed_frames = None
+            except Exception:
+                pass
+            del session
+            gc.collect()
+            if device == "cuda":
+                torch.cuda.empty_cache()
+    progress("backward", total, total, force=True)
+    return time.perf_counter() - t0, load_s, written
+
+
+def run_text_job(engine, job, spec, paths, emit, cancel, t_start):
+    """A text job: Sam3VideoModel finds every instance of each phrase over the whole clip (detector and tracker, frame by
+    frame, forward); the instances are kept as the objects' select and region say. The text pass only knows an instance
+    from the frame the detector first found it on (often not frame 0: the detector must be sure of it), so each kept
+    instance first found after frame 0 is then followed backward from that frame with the box tracker, as a box job's
+    object is, and where the tracker loses it the frames stay empty. The kept ones' masks are then written through
+    run_job like a box job's (one matte per instance, files <object>_<instance id>)."""
+    import numpy as np
+    import torch
+
+    n = len(paths)
+    progress = Progress(emit)
+    device = spec["device"] or pick_device(torch)
+    model_name = spec["model"] or SAM3_NAME
+    if model_name != SAM3_NAME:
+        raise JobError("bad_request", "a text prompt needs the model sam3, not %r (SAM 2.1 takes boxes and clicks)" % model_name)
+    dtype = pick_dtype(torch, device)
+    cap = spec["max_instances"]
+    text_objs = spec["objects"]
+    if n * cap > MAX_TEXT_CELLS:
+        raise JobError("bad_request", "%d frames with up to %d instances is more than the %d instance-frames a text job keeps: use fewer frames or a lower max_instances" % (n, cap, MAX_TEXT_CELLS))
+    state_dev = text_state_device(n, cap, device)
+    problem = sam3_device_problem(torch, device, dtype, "text", 0 if state_dev == "cpu" else n * cap)
+    if problem:
+        raise JobError(problem[0], problem[1])
+    progress("load", 0, 1, force=True)
+    load_s, reused = engine.ensure(torch, SAM3_REPO, load_revision(SAM3_REPO, spec["revision"]), device, dtype, "text")
+    progress("load", 1, 1, force=True)
+    model, proc = engine.model, engine.proc
+    W, H = frame_size(paths[0])
+    pw, ph = spec["size"] or [W, H]
+    sx, sy = W / pw, H / ph
+    cuda = device == "cuda"
+    dev = torch.device(device)
+    if cuda:
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+    lazy = LazyFrames(paths, proc.video_processor, dev, dtype)
+    store = {}
+    insts = {}
+    mask_hw = [SAM3_MASK_GRID, SAM3_MASK_GRID]
+    session = None
+    t0 = time.perf_counter()
+    try:
+        with torch.inference_mode():
+            session = proc.init_video_session(inference_device=dev, inference_state_device=state_dev, video_storage_device=dev, dtype=dtype)
+            session.processed_frames = lazy
+            session.video_height, session.video_width = H, W
+            proc.add_text_prompt(inference_session=session, text=[o["text"] for o in text_objs])
+            model.max_num_objects = cap
+            progress("detect", 0, n, force=True)
+            done = 0
+            it = model.propagate_in_video_iterator(session, start_frame_idx=0)
+            while True:
+                out = next(it, None)
+                if out is None:
+                    break
+                if cancel.is_set():
+                    raise Cancelled()
+                hide = set(int(i) for i in (out.suppressed_obj_ids or ())) | set(int(i) for i in session.hotstart_removed_obj_ids)
+                f = int(out.frame_idx)
+                per = {}
+                for iid, m in (out.obj_id_to_mask or {}).items():
+                    iid = int(iid)
+                    if iid in hide:
+                        continue
+                    lg = m.float().reshape(m.shape[-2], m.shape[-1])
+                    mask_hw = [int(lg.shape[0]), int(lg.shape[1])]
+                    on = lg > 0
+                    area = int(on.sum())
+                    if area == 0:
+                        continue
+                    rws = on.any(1).nonzero().flatten()
+                    cls = on.any(0).nonzero().flatten()
+                    ys = on.float().sum(1)
+                    xs = on.float().sum(0)
+                    cy = float((ys * torch.arange(lg.shape[0], device=lg.device)).sum() / area)
+                    cx = float((xs * torch.arange(lg.shape[1], device=lg.device)).sum() / area)
+                    kx, ky = W / float(lg.shape[1]), H / float(lg.shape[0])
+                    rec = insts.get(iid)
+                    if rec is None:
+                        pid = session.obj_id_to_prompt_id.get(iid)
+                        text = session.prompts.get(pid) if pid is not None else None
+                        rec = insts[iid] = {"iid": iid, "text": text, "scores": [], "tracks": [], "frames": {}}
+                    score = (out.obj_id_to_score or {}).get(iid)
+                    if score is not None:
+                        rec["scores"].append(float(score))
+                    trk = (out.obj_id_to_tracker_score or {}).get(iid)
+                    if trk is not None:
+                        rec["tracks"].append(float(trk))
+                    rec["frames"][f] = {
+                        "box": [float(cls[0]) * kx, float(rws[0]) * ky, (float(cls[-1]) + 1) * kx, (float(rws[-1]) + 1) * ky],
+                        "c": [(cx + 0.5) * kx, (cy + 0.5) * ky],
+                        "area": area * kx * ky,
+                    }
+                    per[iid] = lg.clamp(-16.0, 16.0).half().cpu()
+                if per:
+                    store[f] = per
+                done += 1
+                progress("detect", done, n)
+            if cuda:
+                torch.cuda.synchronize()
+    finally:
+        lazy.close()
+        try:
+            if session is not None:
+                session.processed_frames = None
+        except Exception:
+            pass
+        del session
+        gc.collect()
+        if cuda:
+            torch.cuda.empty_cache()
+    detect_s = time.perf_counter() - t0
+    vram_peak = round(torch.cuda.max_memory_allocated() / 2.0**30, 2) if cuda else None
+    for rec in insts.values():
+        sc = rec["scores"] or [0.0]
+        rec["score"] = sum(sc) / len(sc)
+        rec["score_max"] = max(sc)
+        rec["track_mean"] = (sum(rec["tracks"]) / len(rec["tracks"])) if rec["tracks"] else None
+    # ---- choosing
+    candidates = []
+    views = []
+    out_objs = []
+    kept_ids = []
+    needs_choice = []
+    found = {}
+    next_oid = first_instance_oid(text_objs)
+    for obj in text_objs:
+        mine = sorted((r for r in insts.values() if r["text"] == obj["text"]), key=lambda r: r["iid"])
+        kept, dropped = pick_instances(mine, obj, sx, sy)
+        found[obj["name"]] = len(mine)
+        if text_choice_needed(obj, kept):
+            needs_choice.append(obj["name"])
+        for r in kept:
+            first = r["frames"][min(r["frames"])]
+            b = first["box"]
+            box = [max(0.0, b[0]), max(0.0, b[1]), min(float(W), max(b[2], b[0] + 1.0)), min(float(H), max(b[3], b[1] + 1.0))]
+            oid = next_oid
+            next_oid += 1
+            out_objs.append({"id": oid, "name": "%s_%d" % (obj["name"], r["iid"]), "prompts": [{"frame": min(r["frames"]), "box": box}]})
+            kept_ids.append(r["iid"])
+            candidates.append((r, True, obj["name"]))
+            views.append(instance_view(r, sx, sy, True, obj["name"]))
+        for r, why in dropped:
+            candidates.append((r, False, obj["name"]))
+            views.append(instance_view(r, sx, sy, False, obj["name"], why))
+    views.sort(key=lambda v: (v["object"], v["instance"]))
+    extra = {
+        "model": SAM3_NAME,
+        "revision": load_revision(SAM3_REPO, spec["revision"]),
+        "texts": [o["text"] for o in text_objs],
+        "max_instances": cap,
+        "found": found,
+        "kept": len(out_objs),
+        "needs_choice": needs_choice,
+        "state_device": state_dev,
+        "detect_s_per_frame": round(detect_s / max(1, n), 4),
+    }
+    timing = {"detect_s": round(detect_s, 2)}
+    replay = Replay(n, [(o["id"], iid) for o, iid in zip(out_objs, kept_ids)], store, mask_hw, load_s, timing, vram_peak, extra, candidates, [o["text"] for o in text_objs], W, H, sx, sy)
+    replay.fields = {"instances": views, "needs_choice": needs_choice, "text": extra}
+    # Nothing kept, or the caller has to choose first (the server writes no layers then and deletes the sequences): no
+    # mattes are written, only the review sheet of every candidate.
+    if not text_writes_mattes(out_objs, needs_choice):
+        review_path = None
+        review_note = None
+        if spec["review"] and candidates:
+            try:
+                review_path = replay.make_review(spec["review"]["path"], int(spec["review"].get("tiles") or 6), paths)
+            except Exception as e:
+                log("review failed: %s\n%s" % (e, traceback.format_exc()))
+                review_note = "the review sheet could not be made: %s" % e
+        res = {
+            "model": SAM3_NAME,
+            "repo": SAM3_REPO,
+            "device": device,
+            "dtype": str(dtype).replace("torch.", ""),
+            "frames": n,
+            "size": [W, H],
+            "objects": [],
+            "stats_path": None,
+            "review_path": review_path,
+            "timing": {"load_s": round(load_s, 2), "detect_s": round(detect_s, 2), "total_s": round(time.perf_counter() - t_start, 2), "model_reused": reused, "s_per_frame": round(detect_s / max(1, n), 4)},
+            "vram_peak_gb": vram_peak,
+            "passes": 1,
+            "corrections": [],
+            "clean": False,
+        }
+        if review_note:
+            res["review_note"] = review_note
+        res.update(replay.result_fields())
+        return res
+    # The text pass ran forward: an instance first found on frame s > 0 has no mask before s. Follow it backward from s.
+    seeds = [(o["id"], iid, o["prompts"][0]["frame"], o["prompts"][0]["box"]) for o, iid in zip(out_objs, kept_ids)]
+    plan = backward_plan(seeds)
+    if plan:
+        model = proc = None
+        back_s, back_load_s, back_frames = track_backward(engine, torch, plan, paths, W, H, device, dtype, load_revision(SAM3_REPO, spec["revision"]), store, mask_hw, cancel, progress)
+        timing["backward_s"] = round(back_s, 2)
+        timing["backward_load_s"] = round(back_load_s, 2)
+        timing["backward_frames"] = back_frames
+        # the instances list says where each kept instance is now: its detected frames and the ones tracked back to it
+        # (box_first stays the box it was found with)
+        for v in views:
+            if v["kept"]:
+                fr = sorted(f for f, per in store.items() if v["instance"] in per)
+                if fr:
+                    v["first"], v["last"], v["frames"], v["ranges"] = fr[0], fr[-1], len(fr), _ranges_of(fr)
+        if cuda:
+            vram_peak = max(vram_peak or 0.0, round(torch.cuda.max_memory_allocated() / 2.0**30, 2))
+            replay.vram_peak = vram_peak
+    dj = dict(job)
+    dj["objects"] = out_objs
+    dj["model"] = SAM3_NAME
+    dj["size"] = None
+    dj.pop("max_instances", None)
+    res = run_job(engine, dj, emit, cancel, replay=replay)
+    res["timing"]["load_s"] = round(load_s, 2)
+    res["timing"]["model_reused"] = reused
+    res["timing"]["total_s"] = round(time.perf_counter() - t_start, 2)
+    return res
 
 
 def _transformers_version():
@@ -2065,17 +3079,155 @@ def fetch_progress_class(out, every_s=0.5):
     return FetchProgress
 
 
+HF_LOGIN_MESSAGE = "There is no Hugging Face login on this machine. Log in with `hf auth login` in a terminal (the token is kept by Hugging Face's own tools; this program never asks for it), then try again."
+HF_ACCESS_MESSAGE = "The Hugging Face account that is logged in has no access to %s yet. Request access on %s (it asks for contact details); Meta approves each request by hand, which can take time. Try again once the page shows access granted." % (SAM3_REPO, SAM3_PAGE)
+
+
+def _status_of(e):
+    return getattr(getattr(e, "response", None), "status_code", None)
+
+
+def hf_status(repo=SAM3_REPO):
+    """The Hugging Face login on this machine and whether it has access to repo. Uses only the login huggingface_hub
+    already holds (HF_TOKEN_PATH, or its default file); the token is never read here, printed or sent anywhere but to
+    Hugging Face by its own library. logged_in and access are True, False, or None when it could not be told (no network)."""
+    res = {"repo": repo, "page": SAM3_PAGE, "logged_in": False, "access": None}
+    try:
+        from huggingface_hub import HfApi, get_token
+    except Exception as e:
+        res.update(logged_in=None, error="import_failed", message="huggingface_hub could not be imported: %s" % e)
+        return res
+    if not get_token():
+        res["message"] = HF_LOGIN_MESSAGE
+        return res
+    api = HfApi()
+    try:
+        api.whoami()
+    except Exception as e:
+        if _status_of(e) in (401, 403):
+            res["message"] = "The Hugging Face login on this machine was refused (expired or revoked). " + HF_LOGIN_MESSAGE
+            return res
+        res.update(logged_in=None, error="hf_unreachable", message="Hugging Face could not be reached: %s" % (str(e).splitlines()[0][:200] if str(e) else type(e).__name__))
+        return res
+    res["logged_in"] = True
+    try:
+        api.auth_check(repo)
+        res["access"] = True
+    except Exception as e:
+        name = type(e).__name__
+        if name in ("GatedRepoError", "RepositoryNotFoundError") or _status_of(e) in (401, 403, 404):
+            res["access"] = False
+            res["message"] = HF_ACCESS_MESSAGE
+        else:
+            res.update(error="hf_unreachable", message="Hugging Face could not be reached: %s" % (str(e).splitlines()[0][:200] if str(e) else name))
+    return res
+
+
+def cmd_hf_access(args, out):
+    res = hf_status()
+    out.send(dict(res, ok=True))
+    return 0
+
+
+def _sha256_file(path):
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(4 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_snapshot(repo, revision, folder, token=None):
+    """Checks a downloaded snapshot against what the hub lists for that revision: every file's size, and for the large
+    files (Git LFS) the sha256 the hub holds. Returns (files, problems); files lists {path, bytes, sha256 or None}."""
+    from huggingface_hub import HfApi
+
+    info = HfApi().model_info(repo, revision=revision, files_metadata=True, token=token)
+    files, problems = [], []
+    for sib in info.siblings or []:
+        name = sib.rfilename
+        local = os.path.join(folder, *name.split("/"))
+        if not os.path.isfile(local):
+            continue  # not among the files fetch takes
+        size = os.path.getsize(local)
+        sha = None
+        if sib.size is not None and size != sib.size:
+            problems.append("%s is %d bytes, the hub lists %d" % (name, size, sib.size))
+        lfs = getattr(sib, "lfs", None)
+        want = getattr(lfs, "sha256", None) if lfs is not None else None
+        if want:
+            sha = _sha256_file(local)
+            if sha != want:
+                problems.append("%s sha256 %s, the hub lists %s" % (name, sha, want))
+        files.append({"path": name, "bytes": size, "sha256": sha})
+    if not any(f["path"] == "model.safetensors" for f in files):
+        problems.append("model.safetensors is not in the snapshot")
+    return files, problems
+
+
+def repo_gone(e):
+    """True when the hub answered that the repository, the commit or a file is not to be had (deleted, renamed, made
+    private or gated, taken down). False for anything that says nothing about that: no network, a timeout, a server
+    error, too many requests. LocalEntryNotFoundError is such a case: the library could not reach the hub."""
+    names = [c.__name__ for c in type(e).__mro__]
+    if "LocalEntryNotFoundError" in names:
+        return False
+    if any(n in names for n in ("RepositoryNotFoundError", "RevisionNotFoundError", "RemoteEntryNotFoundError", "GatedRepoError")):
+        return True
+    return _status_of(e) in (401, 403, 404, 410, 451)
+
+
+def _error_line(e):
+    return "%s: %s" % (type(e).__name__, str(e).splitlines()[0][:400] if str(e) else "")
+
+
 def cmd_fetch(args, out):
     try:
         repo = resolve_repo(args.model)
-        from huggingface_hub import snapshot_download
     except JobError as e:
         out.send({"ok": False, "error": e.code, "message": str(e)})
         return 1
+    is3 = repo == SAM3_REPO
+    mirror = is3 and args.source == "mirror"
+    revision = args.revision
+    patterns = ["*.json", "*.safetensors"]
+    token = None
+    if is3:
+        revision = revision or (SAM3_MIRROR_REVISION if mirror else SAM3_REVISION)
+        patterns = list(SAM3_FILES) + [SAM3_LICENSE_FILE]
+        if mirror:
+            repo, token = SAM3_MIRROR_REPO, False  # never send a login to the public copy
+        if not revision:
+            out.send({"ok": False, "error": "sam3_revision_unset", "message": "SAM 3 is not downloaded: this install does not pin the commit of %s to fetch (the pin needs someone with access to the repository to read it). Nothing was downloaded." % SAM3_REPO})
+            return 1
+    try:
+        from huggingface_hub import snapshot_download
     except Exception as e:
         out.send({"ok": False, "error": "import_failed", "message": "huggingface_hub could not be imported: %s" % e})
         return 1
-    out.send({"event": "start", "model": args.model, "repo": repo, "revision": args.revision, "hf_home": hf_home()})
+    if mirror:
+        # Asked first, by itself: snapshot_download would fall back to the local cache and blur "gone" with "offline".
+        try:
+            from huggingface_hub import HfApi
+
+            HfApi().model_info(repo, revision=revision, token=False)
+        except Exception as e:
+            out.send({"ok": False, "error": "mirror_gone" if repo_gone(e) else "fetch_failed", "message": _error_line(e)})
+            return 1
+    elif is3:
+        st = hf_status(SAM3_REPO)
+        if st["logged_in"] is False:
+            out.send({"ok": False, "error": "hf_login_missing", "message": st.get("message") or HF_LOGIN_MESSAGE, "page": SAM3_PAGE})
+            return 1
+        if st["access"] is False:
+            out.send({"ok": False, "error": "hf_access_missing", "message": st.get("message") or HF_ACCESS_MESSAGE, "page": SAM3_PAGE})
+            return 1
+    out.send({"event": "start", "model": args.model, "repo": repo, "revision": revision, "hf_home": hf_home()})
     t0 = time.perf_counter()
     try:
         try:
@@ -2084,9 +3236,19 @@ def cmd_fetch(args, out):
             log("no progress lines: %s" % e)
             progress_cls = None
         kw = {"tqdm_class": progress_cls} if progress_cls is not None else {}
-        path = snapshot_download(repo, revision=args.revision, allow_patterns=["*.json", "*.safetensors"], **kw)
+        if token is False:
+            kw["token"] = False
+        path = snapshot_download(repo, revision=revision, allow_patterns=patterns, **kw)
     except Exception as e:
-        out.send({"ok": False, "error": "fetch_failed", "message": "%s: %s" % (type(e).__name__, str(e).splitlines()[0][:400] if str(e) else "")})
+        code = "fetch_failed"
+        if mirror and repo_gone(e):
+            code = "mirror_gone"
+        elif is3 and not mirror and (type(e).__name__ == "GatedRepoError" or _status_of(e) in (401, 403)):
+            code = "hf_access_missing"
+        out.send({"ok": False, "error": code, "message": _error_line(e)})
+        return 1
+    if is3 and not os.path.isfile(os.path.join(path, SAM3_LICENSE_FILE)):
+        out.send({"ok": False, "error": "fetch_failed", "message": "Meta's %s file did not come with the weights from %s" % (SAM3_LICENSE_FILE, repo)})
         return 1
     size = 0
     for root, _, fs in os.walk(path):
@@ -2095,7 +3257,16 @@ def cmd_fetch(args, out):
                 size += os.path.getsize(os.path.join(root, f))
             except OSError:
                 pass
-    out.send({"ok": True, "event": "done", "model": args.model, "repo": repo, "path": path, "bytes": size, "seconds": round(time.perf_counter() - t0, 1), "cached": model_cached(repo, args.revision)})
+    done = {"ok": True, "event": "done", "model": args.model, "repo": repo, "path": path, "bytes": size, "seconds": round(time.perf_counter() - t0, 1), "cached": model_cached(repo, revision)}
+    if is3:
+        try:
+            files, problems = verify_snapshot(repo, revision, path, token)
+            done.update(verified=not problems, files=files, problems=problems, revision=revision)
+        except Exception as e:
+            # The hub could not be asked (no network, a rate limit, a server error): that says nothing against the
+            # files. verified is None, not False, and the installer checks them against its own pinned hashes instead.
+            done.update(verified=None, files=[], problems=[], hub_error=(str(e).splitlines()[0][:200] if str(e) else type(e).__name__), revision=revision)
+    out.send(done)
     return 0
 
 
@@ -2246,6 +3417,107 @@ def progress_selfcheck():
     return None
 
 
+def kernel_selfcheck(device):
+    """transformers' own post-processing of SAM 3's masks through the stand-in for its cv-utils kernel (CvUtilsShim): a
+    small hole is filled and a speck removed (fill_holes_in_mask_scores), and of two overlapping detections the weaker
+    goes (nms_masks). Returns None, what failed, or "skipped" without transformers' SAM 3 video module."""
+    import torch
+
+    try:
+        from transformers.models.sam3_video import modeling_sam3_video as mv
+    except Exception:
+        return "skipped"
+    install_cv_shim()
+    problems = []
+    m = torch.full((1, 1, 64, 64), -5.0, device=device)
+    m[..., 10:40, 10:40] = 5.0
+    m[..., 20:23, 20:23] = -5.0  # a hole of 9 cells
+    m[..., 50:52, 50:52] = 5.0  # a speck of 4
+    r = mv.fill_holes_in_mask_scores(m, max_area=16)
+    if not float(r[0, 0, 21, 21]) > 0:
+        problems.append("a small hole was not filled")
+    if not float(r[0, 0, 50, 50]) <= 0:
+        problems.append("a speck stayed")
+    if float(r[0, 0, 30, 30]) != 5.0 or float(r[0, 0, 5, 5]) != -5.0:
+        problems.append("the object or the background changed")
+    masks = torch.full((3, 64, 64), -5.0, device=device)
+    masks[0, 10:40, 10:40] = 5.0
+    masks[1, 12:42, 12:42] = 5.0
+    masks[2, 45:60, 45:60] = 5.0
+    keep = mv.nms_masks(torch.tensor([0.9, 0.8, 0.7], device=device), masks, 0.5, 0.5)
+    if [bool(v) for v in keep.tolist()] != [True, False, True]:
+        problems.append("NMS kept %s of two overlapping detections and one apart" % keep.tolist())
+    return "; ".join(problems) or None
+
+
+def selftest_sam3(args, out, info):
+    """SAM 3 on the synthetic clip: the red disc followed from a box through the tracker, and found by the phrase "red
+    circle" through the text model; the pass mark is iou >= 0.9 with the disc on every frame for both, and transformers'
+    mask post-processing working through the kernel stand-in. Measured with the real weights (RTX 3080 Ti, bf16): box
+    iou 0.988 at worst, text 0.993 (one instance, score 0.85). The checks SAM 2.1's self-test adds (corrections,
+    cleaning) were measured on SAM 2.1 and are not applied; SAM 3's mask reaches the frame's edge without help (100% of
+    the edge arm's last row, 1920 x 1080 and 320 x 320)."""
+    import numpy as np
+
+    sam3 = info.get("sam3") or {}
+    if not sam3.get("usable"):
+        out.send({"ok": False, "error": sam3.get("device_code") or "model_missing", "message": sam3.get("reason") or "SAM 3 weights are not in the model cache."})
+        return 1
+    root = tempfile.mkdtemp(prefix="chroma_seg_selftest_")
+    try:
+        frames = os.path.join(root, "frames")
+        os.makedirs(frames)
+        n = 8
+        truth = synthetic_clip(frames, n=n)
+        (cx, cy), _, _ = truth[3]["centres"]
+        r = 36
+        base = {
+            "frames_dir": frames,
+            "model": SAM3_NAME,
+            "outputs": [{"kind": "soft16", "dir": os.path.join(root, "out"), "base": "{obj}"}],
+        }
+        if args.device:
+            base["device"] = args.device
+        t0 = time.perf_counter()
+        engine = Engine()
+        job = dict(base, objects=[{"id": 1, "name": "disc", "prompts": [{"frame": 3, "box": [cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4]}]}])
+        res = run_job(engine, job, lambda ev: None, threading.Event())
+        from PIL import Image
+
+        def mask(name, i):
+            with Image.open(os.path.join(root, "out", "%s_%05d.png" % (name, i))) as im:
+                return np.asarray(im).astype(np.float32) / 65535.0 >= 0.5
+
+        def iou(a, b):
+            u = np.count_nonzero(a | b)
+            return np.count_nonzero(a & b) / float(u) if u else 1.0
+
+        ious = [iou(mask("disc", i), truth[i]["disc"]) for i in range(n)]
+        text = {"ran": False, "iou": None}
+        try:
+            tjob = dict(base, objects=[{"id": 1, "name": "said", "text": "red circle", "select": {"mode": "best", "n": 1}}])
+            tres = run_job(engine, tjob, lambda ev: None, threading.Event())
+            kept = [v for v in tres.get("instances") or [] if v.get("kept")]
+            t_ious = [iou(mask(kept[0]["layer_name"], i), truth[i]["disc"]) for i in range(n)] if kept else [0.0]
+            text = {"ran": True, "found": tres["text"]["found"].get("said"), "score": kept[0]["score"] if kept else None, "iou": round(min(t_ious), 4), "detect_s_per_frame": tres["text"]["detect_s_per_frame"]}
+        except Exception as e:
+            log(traceback.format_exc())
+            text = {"ran": False, "iou": None, "error": getattr(e, "code", type(e).__name__), "message": str(e)[:300]}
+        kernel = kernel_selfcheck(res["device"])
+        ok = min(ious) >= 0.9 and (text["iou"] or 0.0) >= 0.9 and kernel in (None, "skipped")
+        out.send({"ok": ok, "iou": round(min(ious), 4), "iou_mean": round(sum(ious) / len(ious), 4), "text": text, "kernel": kernel or "ok", "model": SAM3_NAME, "device": res["device"], "dtype": res["dtype"], "seconds": round(time.perf_counter() - t0, 1), "load_s": res["timing"]["load_s"], "vram_peak_gb": res.get("vram_peak_gb")})
+        return 0 if ok else 1
+    except JobError as e:
+        out.send({"ok": False, "error": e.code, "message": str(e)})
+        return 1
+    except Exception as e:
+        log(traceback.format_exc())
+        out.send({"ok": False, "error": "failed", "message": "%s: %s" % (type(e).__name__, e)})
+        return 1
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def cmd_selftest(args, out):
     """A synthetic clip through the whole helper: a disc followed from a box (iou >= 0.9 on every frame), a pair of
     discs boxed as one and then a background click alone on its bottom disc four frames on (that frame keeps the top
@@ -2259,6 +3531,8 @@ def cmd_selftest(args, out):
         out.send({"ok": False, "error": info.get("error"), "message": info.get("message")})
         return 1
     model = args.model or info["default_model"]
+    if model == SAM3_NAME:
+        return selftest_sam3(args, out, info)
     root = tempfile.mkdtemp(prefix="chroma_seg_selftest_")
     try:
         frames = os.path.join(root, "frames")
@@ -2356,7 +3630,7 @@ def _error_of(e):
     name = type(e).__name__
     text = str(e).splitlines()[0][:400] if str(e) else ""
     if "OutOfMemory" in name or "out of memory" in text.lower():
-        return "out_of_memory", "The GPU ran out of memory (%s). Use a smaller model (base-plus, small or tiny), fewer objects or a shorter range." % text
+        return "out_of_memory", "The GPU ran out of memory (%s). Use a smaller model (SAM 2.1 base-plus, small or tiny), fewer objects or instances, or a shorter range." % text
     return "failed", "%s: %s" % (name, text)
 
 
@@ -2513,6 +3787,10 @@ def cmd_serve(args, out):
             elif probe.get("ok"):
                 # weights fetched since the last ping count at once
                 probe["models"] = {name: model_cached(repo) for name, repo in MODEL_IDS.items()}
+                if isinstance(probe.get("sam3"), dict):
+                    probe["sam3"]["present"] = bool(probe["models"].get(SAM3_NAME))
+                    probe["sam3"]["cached_revision"] = cached_snapshot(SAM3_REPO)
+                    probe["sam3"]["usable"] = bool(probe["sam3"]["present"] and probe["sam3"].get("device_ok"))
             with cond:
                 running = state["running"]["id"] if state["running"] else None
                 waiting = len(jobs)
@@ -2584,9 +3862,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="chroma_segment.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="mode")
     sub.add_parser("probe")
+    sub.add_parser("hf_access")
     f = sub.add_parser("fetch")
     f.add_argument("--model", default="large")
     f.add_argument("--revision", default=None)
+    f.add_argument("--source", choices=("mirror", "meta"), default="mirror", help="sam3 only: the public copy, or facebook/sam3 (needs a login)")
     s = sub.add_parser("selftest")
     s.add_argument("--model", default=None)
     s.add_argument("--device", default=None, choices=["cuda", "mps", "cpu"])
@@ -2605,6 +3885,8 @@ def main(argv=None):
         return cmd_probe(args, out)
     if args.mode == "fetch":
         return cmd_fetch(args, out)
+    if args.mode == "hf_access":
+        return cmd_hf_access(args, out)
     if args.mode == "selftest":
         return cmd_selftest(args, out)
     if args.mode == "run":

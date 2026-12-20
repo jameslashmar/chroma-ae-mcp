@@ -49,6 +49,8 @@ export interface ProbeInfo extends WorkerMessage {
   vram_gb?: number | null;
   default_model?: string;
   models?: Record<string, boolean>;
+  /** SAM 3: the weights are in the cache, this machine can run them (usable), and why not (device_code, reason). slow: on the CPU. */
+  sam3?: { present?: boolean; usable?: boolean; slow?: boolean; device_ok?: boolean; device_code?: string | null; reason?: string | null; classes?: boolean; cached_revision?: string | null; page?: string };
   hf_home?: string;
   torch?: string;
   transformers?: string;
@@ -580,7 +582,8 @@ export class SegmentWorker {
     this.probe = null;
     const announced = this.announcedExit;
     const why = announced ? `exited (${announced})` : `exited with ${signal ?? `code ${code}`}`;
-    this.o.log?.(announced ? "info" : "warn", `segment helper ${why}`);
+    // A helper this side stopped (stop(), or halt() at the panel's shutdown or reload) is not a crash: info, not warn.
+    this.o.log?.(announced || this.stopping ? "info" : "warn", `segment helper ${this.stopping && !announced ? `stopped (${signal ?? `code ${code}`})` : why}`);
     const left = [...this.pending.values()];
     if (!left.length) return;
     // An announced exit (idle, end of input) raced a request: send it again without counting it. A crash sends
