@@ -823,6 +823,103 @@ describe("Claude Code's chroma-ae entry: relay or direct, and the upgrade", () =
     expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, { ...c.env, lockStaleMs: 1000 })).status).toBe("upgraded");
   });
 
+  it("a lock file with no owner in it yet (being written) is respected until the grace passes", async () => {
+    const m = claudeMachine({ entry: httpEntry(7790) });
+    fs.writeFileSync(m.file + ".chroma-lock", "");
+    expect(await register.upgradeClaudeCodeEntry({ basePort: 7790 }, m.env)).toMatchObject({ status: "skipped", reason: "busy" });
+    expect(m.calls).toEqual([]);
+    // Left empty by a crash: taken over once it is older than the grace (10 s, or the timeout if shorter).
+    const past = new Date(Date.now() - 11_000);
+    fs.utimesSync(m.file + ".chroma-lock", past, past);
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, m.env)).status).toBe("upgraded");
+    expect(fs.existsSync(m.file + ".chroma-lock")).toBe(false);
+  });
+
+  it("a switch whose lock was taken over meanwhile leaves the new holder's lock in place", async () => {
+    const m = claudeMachine({ entry: httpEntry(7790) });
+    const other = JSON.stringify({ pid: process.pid, at: Date.now(), id: "someone-else" });
+    const takenOver = {
+      ...m.env,
+      exec: async (f: string, a: string[]) => {
+        // Another process judged this switch's lock stale and now holds its own.
+        if (a[1] === "add") fs.writeFileSync(m.file + ".chroma-lock", other);
+        return m.env.exec(f, a);
+      },
+    };
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, takenOver)).status).toBe("upgraded");
+    expect(fs.readFileSync(m.file + ".chroma-lock", "utf8")).toBe(other);
+  });
+
+  it("a failed add whose restore also fails keeps the journal, does not claim the old port still works, and the next start repairs it", async () => {
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old });
+    let good = "";
+    const broken = {
+      ...m.env,
+      exec: async (f: string, a: string[]) => {
+        if (a[1] !== "add") return m.env.exec(f, a);
+        m.calls.push(a);
+        // The add fails and leaves .claude.json unreadable, so the restore cannot write it either.
+        good = fs.readFileSync(m.file, "utf8");
+        fs.writeFileSync(m.file, "{ half written");
+        return { status: 1, stdout: "", stderr: "could not add" };
+      },
+    };
+    const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, broken);
+    expect(r).toMatchObject({ status: "failed", reason: "add_failed" });
+    expect(r.message).toContain("could not be restored now; it is put back the next time After Effects starts the service");
+    expect(r.message).not.toContain("still reaches");
+    expect(r.message).not.toContain(OLD_TOKEN);
+    expect(JSON.parse(fs.readFileSync(m.file + ".chroma-switch", "utf8")).old).toEqual(old);
+    expect(fs.existsSync(m.file + ".chroma-lock")).toBe(false);
+    // Next service start, with the file readable again and no entry: the old one goes back.
+    fs.writeFileSync(m.file, good);
+    expect(register.claudeCodeState(m.env).kind).toBe("none");
+    const fixed = await register.repairClaudeCodeEntry(m.env);
+    expect(fixed.status).toBe("repaired");
+    expect(m.read().mcpServers["chroma-ae"]).toEqual(old);
+    expect(fs.existsSync(m.file + ".chroma-switch")).toBe(false);
+  });
+
+  it("a Register click with no claude CLI fails before writing a journal, so no later start restores a removed entry", async () => {
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old, withClaude: false });
+    await expect(register.setRegistered("claude-code", true, { port: 7790, token: "b".repeat(64) }, m.env)).rejects.toThrow(/Claude Code CLI was not found/);
+    expect(m.calls).toEqual([]);
+    expect(fs.existsSync(m.file + ".chroma-switch")).toBe(false);
+    expect(fs.existsSync(m.file + ".chroma-lock")).toBe(false);
+    // The user then removes the entry by hand; a service start must not bring it back.
+    const cfg = m.read();
+    delete cfg.mcpServers["chroma-ae"];
+    fs.writeFileSync(m.file, JSON.stringify(cfg));
+    expect((await register.repairClaudeCodeEntry(m.env)).status).toBe("skipped");
+    expect(register.claudeCodeState(m.env).kind).toBe("none");
+  });
+
+  it("a remove that throws leaves the journal only when the entry is gone", async () => {
+    const old = httpEntry(7790);
+    // The CLI dies before touching the file: the entry is still there, so no journal is left.
+    const kept = claudeMachine({ entry: old });
+    const dies = { ...kept.env, exec: async () => { throw new Error("spawn EPERM"); } };
+    await expect(register.setRegistered("claude-code", true, {}, dies)).rejects.toThrow(/spawn EPERM/);
+    expect(kept.read().mcpServers["chroma-ae"]).toEqual(old);
+    expect(fs.existsSync(kept.file + ".chroma-switch")).toBe(false);
+    // The CLI removed the entry and then died: the journal stays for the repair.
+    const gone = claudeMachine({ entry: old });
+    const diesAfter = {
+      ...gone.env,
+      exec: async (f: string, a: string[]) => {
+        await gone.env.exec(f, a);
+        throw new Error("killed");
+      },
+    };
+    await expect(register.setRegistered("claude-code", true, {}, diesAfter)).rejects.toThrow(/killed/);
+    expect(register.claudeCodeState(gone.env).kind).toBe("none");
+    expect(JSON.parse(fs.readFileSync(gone.file + ".chroma-switch", "utf8")).old).toEqual(old);
+    expect((await register.repairClaudeCodeEntry(gone.env)).status).toBe("repaired");
+    expect(gone.read().mcpServers["chroma-ae"]).toEqual(old);
+  });
+
   // ---- the panel's new-token handling (panel.js reregisterClaudeCode, run with stubs) ----
   const panelSource = fs.readFileSync(path.resolve(__dirname, "../../panel/client/panel.js"), "utf8");
   function reregisterWith(entryKind: string | undefined, registered = true, tokenOk = true) {
