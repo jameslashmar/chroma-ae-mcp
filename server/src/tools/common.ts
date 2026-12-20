@@ -121,6 +121,12 @@ export interface ToolDefinition<TSchema extends z.ZodTypeAny = z.ZodTypeAny> {
   schema: TSchema;
   /** The JSON schema to show when it is not simply `schema`'s (a tool family merges its members'). */
   inputJsonSchema?: Record<string, unknown>;
+  /**
+   * Whether THIS call writes to the project (a mutating evalScript, a temporary comp). Default: isWriteTool(name), which is
+   * per tool and so too coarse for a tool that takes an optional `expect` for some of its calls (call-writes.ts has the
+   * rule for each such tool). A read-only call never switches the screen draft off (draft-hide.ts).
+   */
+  writesFor?: (args: z.infer<TSchema>) => boolean;
   handler: (
     args: z.infer<TSchema>,
     ctx: ToolContext

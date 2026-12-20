@@ -347,6 +347,66 @@ describe("screendraftHide and screendraftShow", () => {
     expect(comp.stack.find((x: any) => x.name === "Screen draft UL")!.transform("ADBE Position").value.slice(0, 2)).toEqual(moved[0]);
   });
 
+  it("hide returns exactly the layers it switched off or took over, with their comp ids", () => {
+    const { project, comp, A, draftLayers } = scene();
+    const inner = project.addComp("Inner", 480, 270, 4);
+    A.screendraftCreate({ comp_id: inner.id, corners: CORNERS, time: 0, expect: GUARD });
+    comp.layers.add(inner);
+    A.screendraftCreate({ comp_id: comp.id, corners: CORNERS, time: 0, expect: GUARD });
+    // One of Main's own layers is switched off by the user: left alone, so not in the list.
+    const off = comp.stack.find((x: any) => x.name === "Screen draft LL")!;
+    off.enabled = false;
+    const r = hide(A, comp.id);
+    expect(r.hidden).toBe(9);
+    expect(r.layers).toHaveLength(9);
+    const ids = (c: any) => c.stack.filter(isDraft).map((l: any) => l.id).sort();
+    expect(r.layers.filter((l: any) => l.comp_id === inner.id).map((l: any) => l.id).sort()).toEqual(ids(inner));
+    expect(r.layers.filter((l: any) => l.comp_id === comp.id).map((l: any) => l.id).sort()).toEqual(ids(comp).filter((id: number) => id !== off.id));
+    // A second hide of the same draft switches nothing and lists nothing; a takeover of a stale hide lists the layers.
+    expect(hide(A, comp.id).layers).toEqual([]);
+    expect(plain(A.screendraftHide({ comp_id: comp.id, session: "s-2", active_sessions: ["s-2"], at: 5 })).layers).toHaveLength(9);
+    void draftLayers;
+  });
+
+  it("a draft in a precomp that a deleted temporary copy shared is switched on again by id", () => {
+    const { project, comp, A, undo } = scene();
+    const inner = project.addComp("Inner", 480, 270, 4);
+    A.screendraftCreate({ comp_id: inner.id, corners: CORNERS, time: 0, expect: GUARD });
+    comp.layers.add(inner);
+    // The temporary copy of Main holds the same precomp layer: the draft in Inner is shared with the original.
+    const copy = project.addComp("chroma-patchcheck-copy Main", 480, 270, 4);
+    copy.layers.add(inner);
+    const hidden = hide(A, copy.id);
+    expect(hidden).toMatchObject({ found: 5, hidden: 5 });
+    expect(inner.stack.filter(isDraft).every((l: any) => l.enabled === false)).toBe(true);
+    copy.remove();
+    // Without the list the show walks the copy, which is gone: nothing is shown (the old behaviour, kept for a stale repair).
+    expect(show(A, copy.id)).toMatchObject({ missing: true, shown: 0 });
+    expect(inner.stack.filter(isDraft).every((l: any) => l.enabled === false)).toBe(true);
+    const begun = undo.begun;
+    const r = show(A, copy.id, { layers: hidden.layers });
+    expect(r).toMatchObject({ shown: 5, failed: 0, gone: 0 });
+    expect(undo.begun - begun).toBe(1);
+    expect(inner.stack.filter(isDraft).every((l: any) => l.enabled === true && !String(l.comment).includes("hidden_by_tool"))).toBe(true);
+  });
+
+  it("show by list skips (and counts) a layer or comp that is gone, and layers marked by another session", () => {
+    const { project, comp, A, draftLayers } = drafted();
+    const inner = project.addComp("Inner", 480, 270, 4);
+    A.screendraftCreate({ comp_id: inner.id, corners: CORNERS, time: 0, expect: GUARD });
+    comp.layers.add(inner);
+    const hidden = hide(A, comp.id);
+    expect(hidden.layers).toHaveLength(10);
+    // One layer of Main is deleted by hand, and the whole of Inner is another session's after a takeover.
+    comp.stack.find((x: any) => x.name === "Screen draft UL")!.remove();
+    plain(A.screendraftHide({ comp_id: inner.id, session: "s-2", active_sessions: ["s-2"], at: 9 }));
+    const ghost = { comp_id: 987654, id: 1 };
+    const r = show(A, comp.id, { layers: [...hidden.layers, ghost] });
+    expect(r).toMatchObject({ shown: 4, gone: 2, failed: 0 });
+    expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
+    expect(inner.stack.filter(isDraft).every((l: any) => l.enabled === false)).toBe(true);
+  });
+
   it("a layer that is on but still carries an old mark is marked anew and hidden", () => {
     const { comp, A, draftLayers } = drafted();
     hide(A, comp.id);

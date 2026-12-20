@@ -97,8 +97,10 @@ afterEach(() => {
 });
 
 /** A tool call as the server runs it: inside the screen draft's per-call scope, its notes merged into the result. */
-async function inCall(ctx: ToolContext, name: string, fn: () => Promise<unknown>): Promise<any> {
-  const r = await runDraftScope(ctx, name, fn);
+async function inCall(ctx: ToolContext, name: string, fn: () => Promise<unknown>, writes = true): Promise<any> {
+  const r = await runDraftScope(ctx, name, fn, { writes });
+  const w = r.warnings;
+  if (w.length && r.value && typeof r.value === "object") (r.value as { warnings?: unknown[] }).warnings = [...(((r.value as { warnings?: unknown[] }).warnings) ?? []), ...w];
   const o = r.value as { notes?: string[] } | null;
   if (r.notes.length && o && typeof o === "object") o.notes = [...(o.notes ?? []), ...r.notes];
   return r.value;
@@ -1727,7 +1729,8 @@ class DraftSim {
         id: n.id,
         index: 1,
         name: `Screen draft ${r}`,
-        comment: `Chroma AE MCP: ae_screen_draft ${r} ${JSON.stringify({ at: n.at, time: n.time, ...(n.track ? { track: n.track } : {}) })}`,
+        comment: `Chroma AE MCP: ae_screen_draft ${r} ${JSON.stringify({ at: n.at, time: n.time, ...(n.track ? { track: n.track } : {}), ...(this.hiddenBy ? { hidden_by_tool: { at: 5, by: this.hiddenBy, was_locked: false } } : {}) })}`,
+        enabled: this.visible,
         guide: true,
         locked: false,
         chain: [{ name: `Screen draft ${r}`, is_3d: false, anchor: [0, 0], position: n.pos, scale: [100, 100], rotation: 0, animated: false }],
@@ -1756,6 +1759,7 @@ class DraftSim {
     const out = { found: 0, hidden: 0, stale: 0, already: 0, user_off: 0, failed: 0 };
     if (!this.present) return out;
     out.found = 5;
+    (out as Record<string, unknown>).layers = [1, 2, 3, 4, 5].map((id) => ({ comp_id: 1, id }));
     if (this.visible) {
       out.hidden = 5;
       this.visible = false;
@@ -1866,6 +1870,7 @@ function fakeAeBase(opts: AeOpts = {}) {
       }
       if (fn === "screendraftHide") return ok((opts.draft ?? new DraftSim()).hide(args, undo));
       if (fn === "screendraftShow") return ok((opts.draft ?? new DraftSim()).show(args, undo));
+      if (fn === "screendraftScan") return ok({ hits: (opts.draft ?? new DraftSim()).present ? [{ comp_id: 1, comp_name: "Main", root_comp_id: 1, layers: [] }] : [] });
       if (opts.extra) {
         const got = opts.extra(fn, args);
         if (got !== undefined) return ok(got);
@@ -3487,7 +3492,7 @@ describe("ae_screen_draft", () => {
   const draftArgs = (extra: Record<string, unknown>) => ({ comp_id: 1, expect: expectArg, ...extra });
   const run = (args: Record<string, unknown>, opts: AeOpts = {}) => {
     const ae = fakeAeBase({ follow: false, ...opts });
-    return inCall(ae.ctx, "ae_screen_draft", () => tool("ae_screen_draft").handler(tool("ae_screen_draft").schema.parse(args), ae.ctx)).then((out) => ({ out: out as Out, ae }));
+    return inCall(ae.ctx, "ae_screen_draft", () => tool("ae_screen_draft").handler(tool("ae_screen_draft").schema.parse(args), ae.ctx), args.action !== "read").then((out) => ({ out: out as Out, ae }));
   };
   const lit = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
 
@@ -3646,9 +3651,11 @@ describe("ae_screen_draft", () => {
     };
     const d1 = stale();
     const read = await run({ action: "read", comp_id: 1, time: 0 }, { draft: d1, picture: lit });
-    expect(d1.visible).toBe(true);
-    expect(read.out.notes.join(" ")).toMatch(/left switched off by an earlier call that did not finish/);
-    expect(read.ae.undo).toEqual([REPAIR]);
+    // read writes nothing: it reports the left-off layers and leaves them off.
+    expect(d1.visible).toBe(false);
+    expect(read.out.notes.join(" ")).toMatch(/switched off and marked hidden_by_tool by an earlier call that did not finish/);
+    expect(read.ae.undo).toEqual([]);
+    expect(read.ae.calls.every((c) => c.fn !== "screendraftShow")).toBe(true);
     const d2 = stale();
     const created = await run(draftArgs({ action: "create", corners: SCREEN, time: 0.3 }), { draft: d2, picture: lit });
     expect(d2.visible).toBe(true);
@@ -3822,20 +3829,23 @@ describe("ae_screen_replace and ae_screen_corners with corners_from_draft", () =
         const args = AeScreenCornersSchema.parse({ comp_id: 1, corners_from_draft: true, ref_time: 0, preview: false });
         await tool("ae_screen_corners").handler(args, ae.ctx);
         throw new Error("the tool failed after its render");
-      })
+      }, true)
     ).rejects.toThrow(/the tool failed after its render/);
     expect(ae.undo).toEqual([HIDE, SHOW]);
     expect(draft.visible).toBe(true);
   });
 
-  it("ae_screen_corners from the draft: one hide, one show, whatever it renders", async () => {
+  it("ae_screen_corners from the draft (no isolate_layers) only reads: the draft is not switched off, no undo entry, and the result warns", async () => {
     const draft = new DraftSim({ corners: SCREEN });
     draft.seat(SCREEN);
     const ae = fakeAeBase({ follow: false, draft, picture: lit });
-    const out = await inCall(ae.ctx, "ae_screen_corners", () => tool("ae_screen_corners").handler(AeScreenCornersSchema.parse({ comp_id: 1, corners_from_draft: true, ref_time: 0, preview: false }), ae.ctx));
+    const out = await inCall(ae.ctx, "ae_screen_corners", () => tool("ae_screen_corners").handler(AeScreenCornersSchema.parse({ comp_id: 1, corners_from_draft: true, ref_time: 0, preview: false }), ae.ctx), false);
     expect(out.ok).toBe(true);
-    expect(ae.undo).toEqual([HIDE, SHOW]);
+    expect(ae.undo).toEqual([]);
+    expect(draft.hides).toBe(0);
     expect(draft.visible).toBe(true);
+    expect(ae.fns().filter((f) => f === "screendraftScan")).toHaveLength(1);
+    expect(out.warnings).toEqual([expect.objectContaining({ code: "screen_draft_visible" })]);
   });
 
   it("a draft left off by a call that never finished is taken over by the next measuring call, which says so; the write still leaves three entries", async () => {

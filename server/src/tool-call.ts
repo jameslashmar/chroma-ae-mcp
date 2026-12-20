@@ -1,4 +1,4 @@
-import { familyTools } from "./tool-families.js";
+import { familyMemberCall, familyTools, type FamilyTool } from "./tool-families.js";
 import { formatArgIssues } from "./arg-issues.js";
 import {
   formatToolError,
@@ -6,12 +6,14 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from "./tools/common.js";
+import { zodToJsonSchema } from "./schema.js";
 import { HEADLESS_NOTE, isHeadless } from "./instance.js";
 import { badIdempotencyKey, recordRecentOp, summariseWrite, withIdempotency } from "./idempotency.js";
 import { ALL_TOOLS } from "./tools/registry.js";
 import { isWriteTool } from "./write-tools.js";
 import { takeImages } from "./proof-image.js";
 import { PICTURE_CHECK_FAILED } from "./picture-verdict.js";
+import { callWrites } from "./call-writes.js";
 import { runDraftScope } from "./draft-hide.js";
 import { errorKindOf, errorTextOf, pictureVerdictOf, recordUsage, resultCharsOf, resultFailureOf, runJsxFields, type UsageEntry } from "./usage-log.js";
 
@@ -246,6 +248,17 @@ export function envelope(response: ToolCallResult, toolName: string): ToolCallRe
   return next;
 }
 
+/** The tool takes isolate_layers (its own, or one of a family's members): rendering only the plate leaves a screen draft out. */
+function hasIsolateLayers(tool: ToolDefinition<any>, args: Record<string, unknown>): boolean {
+  const family = tool as FamilyTool;
+  if (Array.isArray(family.members)) {
+    const picked = familyMemberCall(family, args);
+    return picked ? hasIsolateLayers(picked.member.tool, picked.args) : false;
+  }
+  const props = ((tool.inputJsonSchema ?? zodToJsonSchema(tool.schema)) as { properties?: Record<string, unknown> }).properties ?? {};
+  return Object.prototype.hasOwnProperty.call(props, "isolate_layers");
+}
+
 async function callToolOnce(
   toolName: string,
   rawArgs: Record<string, unknown> | undefined,
@@ -283,11 +296,17 @@ async function callToolOnce(
   const started = Date.now();
   try {
     // One hide and one show of the screen draft for the whole call, whatever the number of renders (draft-hide.ts).
-    const scoped = await runDraftScope(ctx, toolName, () => tool.handler(parsed.data, ctx));
+    // Only a call that writes hides it; a read-only call leaves it and warns when it is in the frames measured.
+    const scoped = await runDraftScope(ctx, toolName, () => tool.handler(parsed.data, ctx), { writes: callWrites(tool, parsed.data as Record<string, unknown>), isolate: hasIsolateLayers(tool, parsed.data as Record<string, unknown>) });
     const output = scoped.value;
-    if (scoped.notes.length > 0 && output && typeof output === "object" && !Array.isArray(output)) {
-      const o = output as { notes?: unknown };
-      o.notes = Array.isArray(o.notes) ? [...o.notes, ...scoped.notes] : scoped.notes;
+    if (output && typeof output === "object" && !Array.isArray(output)) {
+      const o = output as { notes?: unknown; warnings?: unknown };
+      if (scoped.notes.length > 0) o.notes = Array.isArray(o.notes) ? [...o.notes, ...scoped.notes] : scoped.notes;
+      // The warning goes in `warnings` when the result has none or has a list; a result whose `warnings` is something else gets it as a note.
+      for (const w of scoped.warnings) {
+        if (o.warnings === undefined || Array.isArray(o.warnings)) o.warnings = [...(Array.isArray(o.warnings) ? o.warnings : []), w];
+        else o.notes = [...(Array.isArray(o.notes) ? o.notes : []), w.message];
+      }
     }
     // A write that was kept but whose picture check failed is logged as failed, so the panel counts it
     // (its TOOL_LINE regex reads "failed"); it is still not an MCP error (the usage line keeps ok:true).

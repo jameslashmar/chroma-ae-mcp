@@ -12,8 +12,12 @@
 // - screendraftRead (read): the draft's layers (found by the comment each carries, not by name) with their transform
 //   chain at a time, so the server can work out where each null sits in the comp. Changes nothing.
 // - screendraftRemove (guarded write): takes the draft's five layers out again and nothing else.
-// - screendraftHide / screendraftShow: switch the draft's layers off for the renders a tool call makes to measure the picture,
-//   and back on when the call ends: one undo entry each, per call, not per render (see the block below).
+// - screendraftScan (read): where a draft is in a comp tree and the render queue's Guide Layers settings. Changes nothing.
+// - screendraftHide / screendraftShow: a tool call that WRITES switches the draft's layers off for the renders it makes to
+//   measure the picture, and back on when the call ends: one undo entry each, per call, not per render (see the block below).
+//   A call that only reads never calls them. The hide returns exactly the layers it switched off or took over ({comp_id, id}),
+//   and the show finds them by that list, so a precomp's draft is switched on again even when the temporary copy comp the
+//   call measured (which shared the precomp) is already deleted.
 //
 // How the tool finds its own layers: every layer it makes carries the comment
 // "Chroma AE MCP: ae_screen_draft <UL|UR|LR|LL|outline>" and, after it, a JSON object with where the null was put
@@ -538,22 +542,25 @@
   // render. A layer the hide switches off is marked in its own comment (the JSON the draft already carries) with
   // "hidden_by_tool": {"at": time in ms, "by": the call's session, "was_locked": whether it had to be unlocked}. The mark is
   // what makes a hide recoverable: if After Effects or the service dies between the two calls, the layers stay off, but they
-  // are marked, and the next read / create / remove / measuring call finds the mark of a session that is no longer running
+  // are marked, and the next create / remove / writing measuring call finds the mark of a session that is no longer running
   // (it is not in active_sessions) and switches the layers back on. A layer the USER switched off has no mark and is left alone.
   // With no draft in the comp's tree nothing is touched and no undo group is made.
-  function draftLayersIn(root, out, seen, depth) {
+  function draftLayersIn(root, out, seen, depth, owners) {
     if (seen[root.id] || depth > 12 || out.length > 500) return;
     seen[root.id] = true;
     for (var i = 1; i <= root.numLayers; i++) {
       var l = root.layer(i);
-      if (roleOf(l) !== null) out.push(l);
+      if (roleOf(l) !== null) {
+        out.push(l);
+        if (owners) owners.push(root.id);
+      }
       var src = null;
       try {
         src = l.source;
       } catch (e0) {
         src = null;
       }
-      if (src && src instanceof CompItem) draftLayersIn(src, out, seen, depth + 1);
+      if (src && src instanceof CompItem) draftLayersIn(src, out, seen, depth + 1, owners);
     }
   }
 
@@ -619,19 +626,23 @@
   // args: comp_id, session (this call's id), active_sessions (the ids of calls running now), at (time in ms), label (the undo entry's name).
   // Switches off every enabled draft layer in the comp and in the comps nested in it, and marks each. Marked layers that are
   // already off: kept off and taken over by this session when their session is not running any more (a stale hide), left to
-  // their call when it is still running. Returns the counts: found, hidden, stale (taken over), already, user_off, failed.
+  // their call when it is still running. Returns the counts: found, hidden, stale (taken over), already, user_off, failed, and
+  // `layers`: exactly the layers it switched off or took over, each {comp_id, id} (the comp the layer is in, which is not always
+  // the comp asked about: a precomp's draft), so the show can find them again without walking a comp that may be gone.
   A.screendraftHide = function (args) {
-    var out = { comp_id: args.comp_id, session: args.session, found: 0, hidden: 0, stale: 0, already: 0, user_off: 0, failed: 0 };
+    var out = { comp_id: args.comp_id, session: args.session, found: 0, hidden: 0, stale: 0, already: 0, user_off: 0, failed: 0, layers: [] };
     var comp = compOrNull(args.comp_id);
     if (!comp) {
       out.missing = true;
       return out;
     }
     var found = [];
+    var owners = [];
     try {
-      draftLayersIn(comp, found, {}, 0);
+      draftLayersIn(comp, found, {}, 0, owners);
     } catch (eScan) {
       found = [];
+      owners = [];
     }
     out.found = found.length;
     var active = isArr(args.active_sessions) ? args.active_sessions : [];
@@ -653,10 +664,10 @@
           out.already++;
         } else {
           out.stale++;
-          work.push({ layer: l, adopt: flag });
+          work.push({ layer: l, adopt: flag, comp_id: owners[k] });
         }
       } else {
-        work.push({ layer: l, adopt: null });
+        work.push({ layer: l, adopt: null, comp_id: owners[k] });
       }
     }
     if (work.length === 0) return out;
@@ -669,6 +680,7 @@
         try {
           if (w.adopt) {
             layer.comment = addFlag(layer.comment, at, by, w.adopt.was_locked);
+            out.layers.push({ comp_id: w.comp_id, id: layer.id });
             continue;
           }
           wasLocked = layer.locked === true;
@@ -680,6 +692,7 @@
           layer.comment = addFlag(layer.comment, at, by, wasLocked);
           layer.enabled = false;
           out.hidden++;
+          out.layers.push({ comp_id: w.comp_id, id: layer.id });
         } catch (e2) {
           out.failed++;
           try {
@@ -696,18 +709,38 @@
   // in it: those marked by `session` when it is given (the end of a call), else those whose session is not in active_sessions
   // (a stale hide). Each goes back to its own state: enabled, locked again where the hide had unlocked it, mark removed.
   // Nothing is touched, and no undo group is made, when no layer qualifies or the comp is gone (a temporary copy).
+  // With `session` AND `layers` (the list the hide returned: [{comp_id, id}]) the layers are found by comp id and layer id and the
+  // comp asked about is not looked at: a temporary copy of a comp shares its nested precomps with the original, the copy is
+  // deleted before the call ends, and the draft inside the shared precomp must still be switched on. A layer or comp that is
+  // gone is skipped and counted in `gone`; a layer now marked by another session is left to it.
   A.screendraftShow = function (args) {
     var out = { comp_id: args.comp_id, shown: 0, failed: 0 };
-    var comp = compOrNull(args.comp_id);
-    if (!comp) {
-      out.missing = true;
-      return out;
-    }
     var found = [];
-    try {
-      draftLayersIn(comp, found, {}, 0);
-    } catch (eScan) {
-      found = [];
+    var byList = typeof args.session === "string" && args.session !== "" && isArr(args.layers);
+    var comp = null;
+    if (byList) {
+      out.gone = 0;
+      for (var q = 0; q < args.layers.length; q++) {
+        var ref = args.layers[q];
+        var owner = ref ? compOrNull(ref.comp_id) : null;
+        var one = owner ? layerById(owner, ref.id) : null;
+        if (one && roleOf(one) !== null) {
+          found.push(one);
+        } else {
+          out.gone++;
+        }
+      }
+    } else {
+      comp = compOrNull(args.comp_id);
+      if (!comp) {
+        out.missing = true;
+        return out;
+      }
+      try {
+        draftLayersIn(comp, found, {}, 0, null);
+      } catch (eScan) {
+        found = [];
+      }
     }
     var active = isArr(args.active_sessions) ? args.active_sessions : [];
     var todo = [];

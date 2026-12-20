@@ -62,6 +62,8 @@ export const FAMILIES: FamilySpec[] = [
 export interface FamilyTool extends ToolDefinition<any> {
   /** The family's actions and their member tools. */
   members: Array<{ action: string; tool: ToolDefinition<any> }>;
+  /** The action used when none is given (only a family that shares its name with a member). */
+  defaultAction?: string;
   inputJsonSchema: Record<string, unknown>;
 }
 
@@ -131,6 +133,7 @@ function buildFamily(spec: FamilySpec, byName: Map<string, ToolDefinition<any>>)
     description,
     schema,
     members,
+    ...(spec.default ? { defaultAction: spec.default } : {}),
     inputJsonSchema: mergeSchemas(spec, members),
     handler: async (args: Record<string, unknown>, ctx) => {
       const { action: chosen, ...rest } = args;
@@ -153,6 +156,24 @@ function buildFamily(spec: FamilySpec, byName: Map<string, ToolDefinition<any>>)
     },
   };
   return tool;
+}
+
+/**
+ * The member a family call goes to and the arguments that member takes (its own `action` field restored, parsed with its schema
+ * when they parse). Null when the action names no member. Never throws: callers that only need to look (does this call write?).
+ */
+export function familyMemberCall(family: FamilyTool, args: Record<string, unknown>): { member: { action: string; tool: ToolDefinition<any> }; args: Record<string, unknown> } | null {
+  const { action: chosen, ...rest } = args;
+  const action = (chosen as string | undefined) ?? family.defaultAction;
+  const member = family.members.find((m) => m.action === action);
+  if (!member) return null;
+  const own = ownActionField(member.action);
+  if (Object.prototype.hasOwnProperty.call(rest, own)) {
+    rest.action = rest[own];
+    delete rest[own];
+  }
+  const parsed = member.tool.schema.safeParse(rest);
+  return { member, args: parsed.success ? (parsed.data as Record<string, unknown>) : rest };
 }
 
 let built: { key: string; families: FamilyTool[]; members: Set<string>; byName: Map<string, FamilyTool>; memberOf: Map<string, FamilyTool> } | null = null;

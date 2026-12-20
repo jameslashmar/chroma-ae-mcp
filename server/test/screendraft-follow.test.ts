@@ -46,4 +46,12 @@ describe("followKeys", () => {
     expect(k.times.filter((x) => Math.abs(x - 0.52) < 1e-6)).toHaveLength(1);
     expect(k.corners[k.times.findIndex((x) => Math.abs(x - 0.52) < 1e-6)]).toEqual(CORNERS);
   });
+  it("stays within the host's 3000 keys when 3000 frames are solved and the time falls between them", () => {
+    const frames: PlanarFrame[] = [];
+    for (let i = 0; i < 3000; i++) frames.push(frame(i * 0.04, i));
+    const t: PlanarTrack = { ...track(1), frames };
+    const k = followKeys(t, CORNERS, 0.05, 200)!;
+    expect(k.times.length).toBeLessThanOrEqual(3000);
+    expect(k.times.some((x) => Math.abs(x - 0.05) < 1e-6)).toBe(true);
+  });
 });
