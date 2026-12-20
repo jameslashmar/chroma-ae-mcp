@@ -8,8 +8,10 @@
  *   pass, warn          ok:true, the write result as it was, plus `picture` and `report_to_user`
  *   fail, not_verified  ok:false, code "picture_check_failed", outcome "applied", applied:true
  *
- * A failed picture check is NOT an MCP error (no isError, no quarantine). The write is kept as one
- * undo group and never reverted by the server; `outcome:"applied"` means an idempotent resend
+ * A failed picture check is NOT an MCP error (no isError, no quarantine). The write is kept and
+ * never reverted by the server (its own undo group is named in `undo.entry` when the tool says it;
+ * the checks made after it can add undo entries of their own, so the way back is the checkpoint,
+ * never a count of Ctrl+Z presses); `outcome:"applied"` means an idempotent resend
  * returns this same answer instead of writing twice. The agent must tell the user (report_to_user)
  * and either fix the picture or stop; it must not retry the write.
  *
@@ -68,9 +70,28 @@ export interface PictureBlock {
 /** The code of a write that was kept but whose picture check is `fail` or `not_verified`. */
 export const PICTURE_CHECK_FAILED = "picture_check_failed";
 
-/** The message every picture_check_failed result carries. */
-export const PICTURE_FAILED_MESSAGE =
-  "The write was made and is kept (one undo step, checkpoint in `undo`), but the picture check did not pass. Do not retry the write. Tell the user what `report_to_user` says, then fix the picture or stop.";
+/** What every picture_check_failed message says after the write's own undo entry (if any) is named. */
+const PICTURE_FAILED_TAIL =
+  "The checks made after the write can add undo entries of their own above it, so the way back is the automatic checkpoint in `undo` (ae_checkpoint_revert), not a count of Ctrl+Z presses. The picture check did not pass. Do not retry the write. Tell the user what `report_to_user` says, then fix the picture or stop.";
+
+/**
+ * The message every picture_check_failed result carries. `undoLabel` is the text the write's own undo
+ * group shows in Edit > Undo (the label the tool's JSX passes to A.withUndo); a tool with no After
+ * Effects write of its own (a still on disk) passes none.
+ */
+export function pictureFailedMessage(undoLabel?: string): string {
+  const entry = undoLabel ? ` Its own entry in Edit > Undo is "${undoLabel}".` : "";
+  return `The write was made and is kept.${entry} ${PICTURE_FAILED_TAIL}`;
+}
+
+/** The message of a picture_check_failed result whose write has no undo label to name. */
+export const PICTURE_FAILED_MESSAGE = pictureFailedMessage();
+
+/** Options of withPicture. */
+export interface WithPictureOptions {
+  /** The text the write's own undo group shows in Edit > Undo: named in the message and as `undo.entry`. */
+  undoLabel?: string;
+}
 
 /** The order the first keys of a picture-checked result come in, so a cut-off view still shows them. */
 const FIRST_KEYS = ["ok", "code", "outcome", "applied", "picture", "report_to_user", "undo", "message"] as const;
@@ -87,14 +108,18 @@ export function pictureFirst(result: Record<string, unknown>): Record<string, un
  * Puts the picture verdict on a SUCCESSFUL write result (one with ok !== false) and returns the
  * answer to send: pass and warn stay ok:true; fail and not_verified become ok:false with code
  * "picture_check_failed", outcome "applied", applied:true. `reportToUser` is one sentence for the
- * user: what failed, where, and that the write is in the project (undo through the checkpoint).
+ * user: what failed, where, and that the write is in the project (the way back is the checkpoint, never a count of undo steps).
  * A result that already failed (ok === false) is only reordered, never turned into a success.
- * `undo: { checkpoint }` is taken from the result's `checkpoint` when it has one.
+ * `undo: { checkpoint }` is taken from the result's `checkpoint` when it has one; `opts.undoLabel` adds `undo.entry`.
  */
-export function withPicture(result: Record<string, unknown>, picture: PictureBlock, reportToUser: string): Record<string, unknown> {
+export function withPicture(result: Record<string, unknown>, picture: PictureBlock, reportToUser: string, opts: WithPictureOptions = {}): Record<string, unknown> {
   if (result.ok === false) return pictureFirst(result);
   const checkpoint = result.checkpoint;
-  const undo = result.undo !== undefined ? result.undo : checkpoint !== undefined ? { checkpoint } : undefined;
+  let undo: unknown = result.undo !== undefined ? result.undo : checkpoint !== undefined ? { checkpoint } : undefined;
+  if (opts.undoLabel) {
+    const own = undo && typeof undo === "object" && !Array.isArray(undo) ? (undo as Record<string, unknown>) : {};
+    undo = { ...own, ...(own.checkpoint === undefined && checkpoint !== undefined ? { checkpoint } : {}), entry: opts.undoLabel };
+  }
   const base: Record<string, unknown> = { ...result, picture, report_to_user: reportToUser };
   if (undo !== undefined) base.undo = undo;
   if (picture.verdict === "pass" || picture.verdict === "warn") {
@@ -106,7 +131,7 @@ export function withPicture(result: Record<string, unknown>, picture: PictureBlo
     code: PICTURE_CHECK_FAILED,
     outcome: "applied",
     applied: true,
-    message: PICTURE_FAILED_MESSAGE,
+    message: pictureFailedMessage(opts.undoLabel),
   };
   if (typeof result.message === "string" && result.message) failed.write_message = result.message;
   return pictureFirst(failed);

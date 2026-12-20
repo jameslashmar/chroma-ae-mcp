@@ -625,5 +625,5 @@ function reportFor(req: ProofRequest, verdict: PictureBlock["verdict"], checks: 
   }
   const worst = checks.find((c) => c.verdict === "fail") ?? checks.find((c) => c.verdict === "not_verified" && c.not_measurable !== true) ?? checks.find((c) => c.verdict === "warn") ?? checks[0];
   if (verdict === "warn") return `The mask is written (${where}), with a note: ${worst.summary}`;
-  return `The mask is written and kept (one undo step), but the picture check ${verdict === "fail" ? "failed" : "could not verify it"}: ${worst.summary}`;
+  return `The mask is written and kept, but the picture check ${verdict === "fail" ? "failed" : "could not verify it"}: ${worst.summary}`;
 }

@@ -814,7 +814,7 @@ export function withInpaintPicture(result: Record<string, unknown>, built: { rep
     picture.verdict === "pass"
       ? `The clean plate was made in Node (not Generative Fill) and imported; ${fillPassedPhrase(picture.checks)}. That does not show it looks right: look at the preview before calling the removal done.`
       : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.check}: ${c.summary}${others.map((x) => ` Also ${x.check}: ${x.summary}`).join("")} For the rest, ${fillPassedPhrase(picture.checks)}. Do not report the removal as done without looking at the preview.`;
-  const out = withPicture(result, picture, report);
+  const out = withPicture(result, picture, report, { undoLabel: "Chroma AE MCP: inpaint plate" });
   const part = proofImagePart(picture.proof_path);
   return attachImages(out, part ? [part] : []);
 }

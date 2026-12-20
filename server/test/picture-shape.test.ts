@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { acceptedEcho, pictureFirst, PICTURE_CHECK_FAILED, withPicture, type PictureBlock } from "../src/picture-verdict.js";
 import { pictureVerdictOf } from "../src/usage-log.js";
@@ -74,6 +76,18 @@ describe("the tools describe the picture check in the same words", () => {
       const shape = parsed ?? {};
       expect(Object.keys(shape), name).toContain("picture_check");
       expect(Object.keys(shape), name).toContain("user_instruction");
+    }
+  });
+});
+
+describe("no picture-checked text promises a single undo step", () => {
+  it("tool descriptions, report texts and the live-session skill do not say a kept write is one undo step", () => {
+    for (const name of PICTURE_TOOLS) expect(desc(name), name).not.toMatch(/kept[^.]{0,80}one undo step/i);
+    const root = path.resolve(__dirname, "..");
+    for (const f of ["src/tools/ext/comp-space.ts", "src/tools/ext/screenrep.ts", "src/tools/ext/masks.ts", "src/tools/ext/cleanplate.ts", "src/picture-verdict.ts", "guidance/ae-live-session/SKILL.md"]) {
+      const text = fs.readFileSync(path.join(root, f), "utf8");
+      expect(text, f).not.toMatch(/kept[^.\n]{0,40}\(one undo step/i);
+      expect(text, f).not.toMatch(/One undo step per call/);
     }
   });
 });

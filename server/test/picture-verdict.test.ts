@@ -50,6 +50,22 @@ describe("withPicture", () => {
     }
   });
 
+  it("a failed message names the write's own undo entry and the checkpoint, and never promises a count of undo steps", () => {
+    for (const v of ["fail", "not_verified"] as const) {
+      const r = withPicture(written(), block(v), "bad", { undoLabel: "Edit masks" });
+      const m = String(r.message);
+      expect(m).toContain("Edit masks");
+      expect(m).toContain("checkpoint");
+      expect(m).toContain("ae_checkpoint_revert");
+      expect(m).not.toMatch(/one undo step|one undo group|single undo/i);
+      expect(r.undo).toEqual({ checkpoint: "cp1", entry: "Edit masks" });
+    }
+    // Without a label (no After Effects write of its own) the message still has no count.
+    const plain = String(withPicture(written(), block("fail"), "bad").message);
+    expect(plain).toContain("checkpoint");
+    expect(plain).not.toMatch(/one undo step|one undo group/i);
+  });
+
   it("fail and not_verified become ok:false picture_check_failed, outcome applied", () => {
     for (const v of ["fail", "not_verified"] as const) {
       const r = withPicture({ ...written(), message: "wrote it" }, block(v), "bad");

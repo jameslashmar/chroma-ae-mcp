@@ -1249,7 +1249,7 @@ async function rejudgeInsert(
     block.verdict === "pass" || block.verdict === "warn"
       ? `The holdout is in and I judged the insert again: ${occ ? occ.summary : "the picture check passed"} (picture ${block.verdict}).`
       : `The holdout is in, but the insert still does not pass when judged again (picture ${block.verdict}): ${(block.checks.filter((c) => c.verdict === "fail" || c.verdict === "not_verified")[0] ?? occ)?.summary ?? "see picture"}`;
-  return withPicture({ ...final, rejudge: { done: true, expansion_pct: args.expansion_pct } }, block, sentence);
+  return withPicture({ ...final, rejudge: { done: true, expansion_pct: args.expansion_pct } }, block, sentence, { undoLabel: "Chroma AE MCP: occluder matte" });
 }
 
 interface OccluderRead {

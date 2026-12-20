@@ -68,8 +68,11 @@ listed; some appear there as one tool with an `action` field (`ae_checkpoint { a
 - **Receipts.** Each write returns a `receipt` read back in a separate call: what differs before and
   after. A mismatch in it means the write did not do what you meant. `ae_comp_fingerprint { comp_id }`
   (returns an `id`) then `ae_comp_diff { before_id }` show every changed property for a stretch of work.
-- **One undo step per call.** The user's Ctrl+Z (Cmd+Z on macOS) takes back a whole tool call. Saves,
-  project open and close, renders and font replacement have no undo step.
+- **One undo group per write.** The user's Ctrl+Z (Cmd+Z on macOS) takes back a whole write as one entry in
+  Edit > Undo. A tool that renders to check its picture after the write (`ae_screen_replace`,
+  `ae_cleanplate_setup`, the occluder rejudge, any tool that hides a screen draft while it measures) can add
+  undo entries of its own above the write, so one Ctrl+Z may undo a check and not the write: do not promise
+  a count, use the checkpoint. Saves, project open and close, renders and font replacement have no undo step.
 - **Prefer the checkpoint to asking the user to press Ctrl+Z.** AE exposes no undo history, so
   `ae_session_changes` can only say an undo step is "not_reachable" (provably gone) or "possibly_reachable".
 - `ae_checkpoint_revert { expect, checkpoint_path, discard_changes? }` opens the checkpoint file itself.
@@ -88,7 +91,7 @@ Every write result has `ok` and, for writes, `outcome`:
 | `not_applied` | Refused before anything changed: invalid arguments, a failed guard, quarantine, a busy or queued refusal. | Fix the cause (the message names it), then call again. |
 | `unknown` | The call timed out or failed after sending. Part of it may be in the project. | Never resend. Read state, then decide. |
 
-**A write whose picture check failed.** Tools that look at the picture after they write (`ae_screen_replace`, `ae_cleanplate_setup`, `ae_inpaint_plate`, `ae_photoshop_fill`, `ae_mask`, `ae_path_write` in comp pixels) can answer `ok: false`, `code: "picture_check_failed"` with `outcome: "applied"`. The write is in the project and is kept (one undo step, the checkpoint is under `undo`); it is not an error and nothing is quarantined. The result starts with `picture` (`verdict` `fail` or `not_verified`, and the checks) and `report_to_user`. Tell the user what `report_to_user` says. Do not retry the write, and do not paper over it with `ae_run_jsx`: fix the cause and write again, or undo, or stop. Only the user can accept a weaker picture (`allow_corner_offset`, `allow_weak_track`, `picture_check: "off"`, each with a `user_instruction` quoting them). A `warn` stays `ok: true` with the same fields first, and `needs_fix` on a clean plate means the patch is not done.
+**A write whose picture check failed.** Tools that look at the picture after they write (`ae_screen_replace`, `ae_cleanplate_setup`, `ae_inpaint_plate`, `ae_photoshop_fill`, `ae_mask`, `ae_path_write` in comp pixels) can answer `ok: false`, `code: "picture_check_failed"` with `outcome: "applied"`. The write is in the project and is kept (its own entry in Edit > Undo is named in `undo.entry`, and the checkpoint is under `undo`; the checks made after the write can add undo entries of their own above it, so never promise the user one Ctrl+Z, send them back through the checkpoint with `ae_checkpoint_revert`); it is not an error and nothing is quarantined. The result starts with `picture` (`verdict` `fail` or `not_verified`, and the checks) and `report_to_user`. Tell the user what `report_to_user` says. Do not retry the write, and do not paper over it with `ae_run_jsx`: fix the cause and write again, or undo, or stop. Only the user can accept a weaker picture (`allow_corner_offset`, `allow_weak_track`, `picture_check: "off"`, each with a `user_instruction` quoting them). A `warn` stays `ok: true` with the same fields first, and `needs_fix` on a clean plate means the patch is not done.
 
 `next_steps` in a result is a list of what to do next (for `unknown`: read the state with `ae_comp_diff`
 or the read tools, one Ctrl+Z removes the call's undo group, the checkpoint holds the project as it

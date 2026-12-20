@@ -941,7 +941,7 @@ async function pathProof(ctx: ToolContext, args: WriteArgs, result: Record<strin
     outline_comp: proof.outline_comp,
     ...(proof.proof_path ? { proof_path: proof.proof_path } : {}),
   };
-  const final = withPicture({ ...result, ...extras }, proof.picture, proof.reportToUser);
+  const final = withPicture({ ...result, ...extras }, proof.picture, proof.reportToUser, { undoLabel: `Path ${args.operation}` });
   return attachImages(final, proof.image ? [proof.image] : []);
 }
 

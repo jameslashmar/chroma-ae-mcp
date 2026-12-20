@@ -1570,7 +1570,7 @@ function finishPicture(base: Record<string, unknown>, picture: PictureBlock, o: 
         fixes_in_order: ["Look at picture.proof_path and the failing checks.", "Fix the cause (a leak or slip: the mask, expansion or track; a gap in the range: the patch layer's in/out or the track), then run ae_patch_check on the patch layer again.", "Or undo the patch through the checkpoint in `undo`."],
       }
     : {};
-  const out = withPicture({ ...base, ...extra, needs_fix: nf.needs_fix, ...(nf.reason ? { needs_fix_reason: nf.reason } : {}) }, picture, cleanplateReport(picture, { action: o.action, argsFix: o.argsReason !== null }));
+  const out = withPicture({ ...base, ...extra, needs_fix: nf.needs_fix, ...(nf.reason ? { needs_fix_reason: nf.reason } : {}) }, picture, cleanplateReport(picture, { action: o.action, argsFix: o.argsReason !== null }), o.action === "build" ? { undoLabel: "Clean plate patch" } : {});
   // A reload re-reads the painted file; it is not an undo step, so the failed message must not promise one.
   if (o.action === "reload" && out.ok === false) {
     out.message = "The painted still was reloaded and stays in the project (a reload is not an undo step), but the picture check did not pass. Do not retry the reload as it is. Tell the user what report_to_user says, then repaint the still and reload again, or stop.";
