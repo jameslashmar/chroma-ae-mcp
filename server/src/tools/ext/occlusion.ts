@@ -12,7 +12,16 @@
  *      the quad's own coordinates, so a surface that moves as the track says gives the same picture on every frame.
  *   2. The surface's clean look is the per-cell median of the rectified plates over all judged frames, after a robust
  *      brightness and colour fit of every frame to it (gain and offset per channel, Tukey weights). Something that
- *      passes in front is on fewer than half of the frames, so the median does not show it.
+ *      passes in front is on fewer than half of the frames, so the median does not show it. When it stands over a part
+ *      of the surface on half of the frames or more, the median there IS that thing (and the frames named would be the
+ *      empty ones). The surface is on the track's plane, so in the rectified grid it looks the same on every frame, while
+ *      something in front is not on that plane and changes from frame to frame: where a cell has a second look that is
+ *      steady like the rest of the footage (at least 3 frames and a quarter of them) while the median's look is
+ *      much looser, the clean look there is taken over the frames of that steady look. Cells are joined into regions
+ *      (the ring too), a region is accepted on the evidence summed over it, and the frames its cells chose are filled
+ *      in over the gaps, so neighbouring cells choose the same way (see chooseModes). The composite's clean look
+ *      and the ring's follow the plate's choice per cell. The cells' frames that are not the surface are left out of
+ *      the brightness fit.
  *   3. The grid reaches a few cells beyond the quad, on the surface's own plane. A cell differs when the plate falls
  *      outside the clean look's 3x3 envelope by more than a few levels (so a track that is a fraction of a cell off does
  *      not read as a difference). The result is opened (thin lines go) and cut into blobs.
@@ -30,7 +39,8 @@
  *   6. A frame whose cells are nearly all different is a picture that changes everywhere (a screen showing video, a
  *      cut): it is not judged. Too few judged frames, or such frames on half of them, is not measured.
  *
- * Limits (said in the docs): something that stays where it is on every judged frame is the clean look; lettering fixed
+ * Limits (said in the docs): something that stays where it is, unchanged, on more than half of the judged frames is as steady as the
+ * surface and is the clean look (then nothing names it, and the empty frames are not flagged either); something that stays where it is on every judged frame is the clean look; lettering fixed
  * on glass moves with the surface and cannot be told from the picture; something that floats inside the quad without
  * touching its edge is not counted; a shadow that darkens the surface more than the threshold and reaches the edge reads
  * as in front.
@@ -67,6 +77,12 @@ export const OCCLUSION_RING_DEPTH = 3;
 export const OCCLUSION_CONTINUE_LEVELS = 30;
 /** A blob needs this many edge cells whose walk goes on past the edge. */
 export const OCCLUSION_MIN_CROSSINGS = 8;
+/** Levels (8-bit, largest channel step) within which frames count as the same look at a cell when the surface's own look is looked for: half the "differs" threshold. */
+export const OCCLUSION_MODE_RADIUS = 14;
+/** A second look at a cell (a mode) must hold at least this share of the frames that see the cell, and 3 frames, to replace the median. */
+export const OCCLUSION_MODE_MIN_SHARE = 0.25;
+/** Over a connected region of such cells the evidence (the median's look being looser than the surface's, in levels) must average at least this. */
+export const OCCLUSION_MODE_MIN_GAIN = 2;
 /** A covered share of the quad from which a frame counts as occluded (warn). */
 export const OCCLUSION_WARN_SHARE = 0.02;
 /** A covered share of the quad from which a frame counts as clearly occluded (fail, with OCCLUSION_FAIL_FRAMES of them). */
@@ -334,12 +350,15 @@ export class OcclusionCollector {
     // The clean look: per-cell median over the usable frames, the brightness and colour of every frame fitted to it, twice.
     // Built for the plate and, the same way, for the composite.
     const bgValid = new Uint8Array(n);
-    const cleanLook = (pick: (g: FrameGrid) => Float32Array) => {
-      const gains = usable.map(() => [
-        { a: 1, b: 0 },
-        { a: 1, b: 0 },
-        { a: 1, b: 0 },
-      ]);
+    // `sel` (from chooseModes) names, for the cells of a region where something stands over the surface on most frames, the frames the median is taken over.
+    const cleanLook = (pick: (g: FrameGrid) => Float32Array, sel?: Array<Uint8Array | undefined> | null, start?: Array<Array<{ a: number; b: number }>>) => {
+      const gains = start
+        ? start.map((r) => r.map((q) => ({ a: q.a, b: q.b })))
+        : usable.map(() => [
+            { a: 1, b: 0 },
+            { a: 1, b: 0 },
+            { a: 1, b: 0 },
+          ]);
       const bg = new Float32Array(n * 3);
       const buildBackground = () => {
         const col: number[] = [];
@@ -354,6 +373,7 @@ export class OcclusionCollector {
             for (let f = 0; f < usable.length; f++) {
               const g = usable[f];
               if (!g.valid[k]) continue;
+              if (sel && sel[k] && !sel[k]![f]) continue;
               const gn = gains[f][c];
               col.push((pick(g)[k * 3 + c] - gn.b) / gn.a);
             }
@@ -372,7 +392,8 @@ export class OcclusionCollector {
             for (let k = 0; k < n; k++) {
               x[k] = bg[k * 3 + c];
               y[k] = pick(g)[k * 3 + c];
-              v[k] = inside[k] && g.valid[k] && bgValid[k] ? 1 : 0;
+              // Cells where this frame is known not to show the surface (something stands over it) do not take part in the fit.
+              v[k] = inside[k] && g.valid[k] && bgValid[k] && !(sel && sel[k] && !sel[k]![f]) ? 1 : 0;
             }
             gains[f][c] = robustGainOffset(x, y, v);
           }
@@ -381,13 +402,13 @@ export class OcclusionCollector {
       }
       return { bg, gains };
     };
-    const { bg, gains } = cleanLook((g) => g.plate);
-    const { bg: cbg, gains: cgains } = cleanLook((g) => g.comp);
+    let { bg, gains } = cleanLook((g) => g.plate);
+    let { bg: cbg, gains: cgains } = cleanLook((g) => g.comp);
     // The ring outside the quad gets a clean look of its own (same fits, median of the frames), so that a change that runs on past the edge
     // can be told from one that stops at it: a reflection on glass does not change the rim round it.
     const ringBg = new Float32Array(n * 3);
     const ringValid = new Uint8Array(n);
-    {
+    const buildRing = (sel?: Array<Uint8Array | undefined> | null) => {
       const col: number[] = [];
       for (let k = 0; k < n; k++) {
         if (inside[k]) continue;
@@ -399,11 +420,22 @@ export class OcclusionCollector {
           col.length = 0;
           for (let f = 0; f < usable.length; f++) {
             const g = usable[f];
-            if (g.valid[k]) col.push((g.plate[k * 3 + c] - gains[f][c].b) / gains[f][c].a);
+            if (!g.valid[k]) continue;
+            if (sel && sel[k] && !sel[k]![f]) continue;
+            col.push((g.plate[k * 3 + c] - gains[f][c].b) / gains[f][c].a);
           }
           ringBg[k * 3 + c] = median(col);
         }
       }
+    };
+    buildRing();
+    // Something that stands over part of the surface on half of the frames or more makes the median that thing. Where a cell has a second, denser look
+    // that the median does not show, the clean look there is taken over the frames of that look (the plate's choice, for the composite and the ring too).
+    const modes = chooseModes(usable, gains, inside, bgValid, bg, ringValid, ringBg, NX, NY, insideCount);
+    if (modes) {
+      ({ bg, gains } = cleanLook((g) => g.plate, modes, gains));
+      ({ bg: cbg, gains: cgains } = cleanLook((g) => g.comp, modes));
+      buildRing(modes);
     }
     // Pass 1: per frame, the cells that differ from the plate's clean look, and the blobs of them that stand in front.
     const stash: Array<{ pred: Float32Array; predC: Float32Array; mask: Uint8Array; front: Uint8Array; usableCells: number; rawInside: number } | undefined> = [];
@@ -555,6 +587,193 @@ export class OcclusionCollector {
     }
     return { measured: true, frames, grid: [nx, ny] };
   }
+}
+
+/**
+ * Where the median is the thing in front, not the surface. The surface moves with the track, so in the rectified grid it is the same on every
+ * frame (after the gain fit) and a cell sees it with the noise of the footage; something standing in front is not on the surface's plane, so
+ * its look at a cell scatters from frame to frame. At each cell the frames' looks (the plate after the gain fit, the largest channel step as the
+ * distance) are split in two: the frames within OCCLUSION_DIFF_LEVELS of the median (the median's look, M) and the rest. The steadiness of M is
+ * its mean distance from the median; the typical steadiness of the footage is the median of that over all the cells (the noise). A cell is a
+ * candidate when M is much looser than that noise (3 times) while the densest ball of radius OCCLUSION_MODE_RADIUS among the rest (S) is
+ * as steady as the noise (at most 2 times), M and S each hold 3 frames and OCCLUSION_MODE_MIN_SHARE of the frames that see the cell. The
+ * candidates are joined into 4-connected regions (the cells of the quad and of the ring together), and a region counts only when it is
+ * not just a few cells and the evidence, summed over it, is clear (OCCLUSION_MODE_MIN_GAIN levels on average), so neighbouring cells choose
+ * the same way and a cell does not flip on its own. Returns, per cell of such a region, the frames of S, over which the clean look is then
+ * taken; the other cells keep the median. A thing that holds still on more than half of the frames is as steady as the surface: nothing
+ * separates them, the median stays (a limit).
+ */
+function chooseModes(
+  usable: FrameGrid[],
+  gains: Array<Array<{ a: number; b: number }>>,
+  inside: Uint8Array,
+  bgValid: Uint8Array,
+  bg: Float32Array,
+  ringValid: Uint8Array,
+  ringBg: Float32Array,
+  NX: number,
+  NY: number,
+  insideCount: number,
+): Array<Uint8Array | undefined> | null {
+  const F = usable.length;
+  const n = NX * NY;
+  const rb = OCCLUSION_MODE_RADIUS;
+  const v = new Float64Array(F * 3);
+  const fr: number[] = [];
+  const load = (k: number): number => {
+    fr.length = 0;
+    for (let f = 0; f < F; f++) {
+      if (!usable[f].valid[k]) continue;
+      for (let c = 0; c < 3; c++) v[fr.length * 3 + c] = (usable[f].plate[k * 3 + c] - gains[f][c].b) / gains[f][c].a;
+      fr.push(f);
+    }
+    return fr.length;
+  };
+  const away = (a: number, x: ArrayLike<number>, xo: number) => Math.max(Math.abs(v[a * 3] - x[xo]), Math.abs(v[a * 3 + 1] - x[xo + 1]), Math.abs(v[a * 3 + 2] - x[xo + 2]));
+  // The steadiness of the median's look at every cell, and the noise: its median over the cells.
+  const looseM = new Float32Array(n);
+  const usableCell = new Uint8Array(n);
+  const tAll: number[] = [];
+  for (let k = 0; k < n; k++) {
+    if (!(inside[k] ? bgValid[k] : ringValid[k])) continue;
+    const m = load(k);
+    if (m < OCCLUSION_MIN_FRAMES) continue;
+    const mu = inside[k] ? bg : ringBg;
+    let cnt = 0;
+    let sum = 0;
+    for (let a = 0; a < m; a++) {
+      const d = away(a, mu, k * 3);
+      if (d <= OCCLUSION_DIFF_LEVELS) {
+        cnt++;
+        sum += d;
+      }
+    }
+    looseM[k] = cnt > 0 ? sum / cnt : 0;
+    usableCell[k] = 1;
+    tAll.push(looseM[k]);
+  }
+  if (tAll.length === 0) return null;
+  const noise = Math.max(2, median(tAll));
+  const cand = new Uint8Array(n);
+  const sel: Array<Uint8Array | undefined> = new Array(n);
+  const evid = new Float32Array(n);
+  const inR: number[] = [];
+  for (let k = 0; k < n; k++) {
+    if (!usableCell[k] || looseM[k] < 1.25 * noise) continue;
+    const m = load(k);
+    const mu = inside[k] ? bg : ringBg;
+    const need = Math.max(3, Math.ceil(OCCLUSION_MODE_MIN_SHARE * m));
+    inR.length = 0;
+    let nM = 0;
+    for (let a = 0; a < m; a++) {
+      if (away(a, mu, k * 3) <= OCCLUSION_DIFF_LEVELS) nM++;
+      else inR.push(a);
+    }
+    if (nM < need || inR.length < need) continue;
+    // S: the densest ball among the frames the median's look does not hold.
+    let best = -1;
+    let bestN = 0;
+    for (const a of inR) {
+      let c = 0;
+      for (const b of inR) {
+        if (Math.max(Math.abs(v[a * 3] - v[b * 3]), Math.abs(v[a * 3 + 1] - v[b * 3 + 1]), Math.abs(v[a * 3 + 2] - v[b * 3 + 2])) <= rb) c++;
+      }
+      if (c > bestN) {
+        bestN = c;
+        best = a;
+      }
+    }
+    if (best < 0 || bestN < need) continue;
+    const near: number[] = [];
+    for (const b of inR) if (Math.max(Math.abs(v[best * 3] - v[b * 3]), Math.abs(v[best * 3 + 1] - v[b * 3 + 1]), Math.abs(v[best * 3 + 2] - v[b * 3 + 2])) <= rb) near.push(b);
+    const centre = [0, 1, 2].map((c) => median(near.map((a) => v[a * 3 + c])));
+    const members: number[] = [];
+    let sum = 0;
+    for (let a = 0; a < m; a++) {
+      const d = away(a, centre, 0);
+      if (d <= rb) {
+        members.push(a);
+        sum += d;
+      }
+    }
+    if (members.length < need) continue;
+    const looseS = sum / members.length;
+    if (looseS > 2 * noise) continue;
+    const ev = looseM[k] / Math.max(looseS, noise);
+    if (ev < 1.25) continue;
+    const s = new Uint8Array(F);
+    for (const a of members) s[fr[a]] = 1;
+    sel[k] = s;
+    cand[k] = 1;
+    evid[k] = ev;
+  }
+  const minCells = Math.max(4, Math.round(OCCLUSION_MIN_BLOB_SHARE * insideCount));
+  const seen = new Uint8Array(n);
+  const keep: Array<Uint8Array | undefined> = new Array(n);
+  let any = false;
+  const stack: number[] = [];
+  for (let s0 = 0; s0 < n; s0++) {
+    if (!cand[s0] || seen[s0]) continue;
+    const cells: number[] = [];
+    let total = 0;
+    stack.push(s0);
+    seen[s0] = 1;
+    while (stack.length) {
+      const k = stack.pop() as number;
+      cells.push(k);
+      total += evid[k];
+      const i = k % NX;
+      const j = (k - i) / NX;
+      const nb = [i > 0 ? k - 1 : -1, i < NX - 1 ? k + 1 : -1, j > 0 ? k - NX : -1, j < NY - 1 ? k + NX : -1];
+      for (const q of nb) {
+        if (q >= 0 && cand[q] && !seen[q]) {
+          seen[q] = 1;
+          stack.push(q);
+        }
+      }
+    }
+    if (cells.length >= minCells && total / cells.length >= OCCLUSION_MODE_MIN_GAIN) {
+      for (const k of cells) keep[k] = sel[k];
+      any = true;
+    }
+  }
+  if (!any) return null;
+  // The cells of an accepted region that had no look of their own (the thing is as dark as the surface there, or the surface's ball is
+  // thin) and that lie among cells that do take the frames those cells chose: the region chooses as one, and a gap does not leave the
+  // median (the thing) in the middle of the clean look, where its edge would hide the thing from its neighbours' 3x3 envelope.
+  for (let pass = 0; pass < 2; pass++) {
+    const add: Array<[number, Uint8Array]> = [];
+    for (let k = 0; k < n; k++) {
+      if (keep[k] || !usableCell[k]) continue;
+      const i = k % NX;
+      const j = (k - i) / NX;
+      const votes = new Int32Array(F);
+      let nb = 0;
+      for (let dj = -2; dj <= 2; dj++) {
+        for (let di = -2; di <= 2; di++) {
+          const ii = i + di;
+          const jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue;
+          const sk = keep[jj * NX + ii];
+          if (!sk) continue;
+          nb++;
+          for (let f = 0; f < F; f++) votes[f] += sk[f];
+        }
+      }
+      if (nb < 8) continue;
+      const s = new Uint8Array(F);
+      let c = 0;
+      for (let f = 0; f < F; f++) {
+        if (usable[f].valid[k] && votes[f] * 2 >= nb) {
+          s[f] = 1;
+          c++;
+        }
+      }
+      if (c >= 3) add.push([k, s]);
+    }
+    for (const [k, s] of add) keep[k] = s;
+  }
+  return keep;
 }
 
 /** Erosion then dilation with the 4-neighbour cross: single cells and one-cell lines go. */
