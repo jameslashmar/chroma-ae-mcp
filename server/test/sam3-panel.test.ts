@@ -124,6 +124,19 @@ describe("the panel's SAM 3 section", () => {
     expect(fs.existsSync(path.join(root, "state.json"))).toBe(true);
   });
 
+  it("the licence record survives the service starting again and a later save of another setting", () => {
+    const file = path.join(dataDir, "settings.json");
+    const rec = { license: SAM3_LICENSE.name, url: SAM3_LICENSE.url, accepted_at: "2026-12-20T12:00:00.000Z" };
+    new SettingsStore(file).recordSam3LicenseAcceptance(rec);
+    const again = new SettingsStore(file);
+    expect(again.get().segment.sam3_license_accepted).toEqual(rec);
+    again.setSegmentAllowInstall(true);
+    expect(settingsFile().segment.sam3_license_accepted).toEqual(rec);
+    // A record without the shape the panel writes is not taken.
+    fs.writeFileSync(file, JSON.stringify({ segment: { sam3_license_accepted: { license: "x", accepted_at: "not a date" } } }));
+    expect(new SettingsStore(file).get().segment.sam3_license_accepted).toBeUndefined();
+  });
+
   it("when the public copy is gone and there is no Hugging Face login, the job fails with the login message", async () => {
     const { sam3, m } = panel({}, true, { hfAccess: async () => ({ checked: true, logged_in: false, access: null }) });
     view(await sam3.download({ accept_license: true }));

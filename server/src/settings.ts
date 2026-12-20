@@ -420,6 +420,12 @@ export class SettingsStore {
       if (absolutePath(sg.root)) next.segment.root = sg.root;
       if (isSegmentModel(sg.model)) next.segment.model = sg.model;
       if (typeof sg.allow_install === "boolean") next.segment.allow_install = sg.allow_install;
+      // The panel's record of the person accepting Meta's licence: kept across restarts and later saves, and only
+      // when it has the shape the panel writes.
+      const lic = sg.sam3_license_accepted;
+      if (lic && typeof lic === "object" && typeof lic.license === "string" && typeof lic.url === "string" && typeof lic.accepted_at === "string" && !Number.isNaN(Date.parse(lic.accepted_at))) {
+        next.segment.sam3_license_accepted = { license: lic.license, url: lic.url, accepted_at: lic.accepted_at };
+      }
     }
     if (memoryAssetWatch) next.asset_watch = memoryAssetWatch;
     this.settings = next;
