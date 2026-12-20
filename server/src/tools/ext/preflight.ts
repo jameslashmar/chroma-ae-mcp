@@ -29,7 +29,7 @@ import { buildJsxCall } from "../../jsx.js";
 import { QueueWaitError } from "../../queue.js";
 import { checkSequences, FS_PAUSED_NOTE, seqscanDeps, type SeqInput, type SeqReport, type SeqRow } from "../../seqscan.js";
 import type { ToolContext, ToolDefinition } from "../common.js";
-import { draftRenderVerdict, guideLayersShow, scanDraftsHost, type DraftScan } from "./screendraft-render.js";
+import { draftRenderVerdict, draftSettingCase, scanDraftsHost, type DraftScan } from "./screendraft-render.js";
 
 // ---------- host shapes ----------
 
@@ -966,13 +966,13 @@ export function draftFindings(s: ScanState): Finding[] {
   if (!scan || scan.hits.length === 0) return [];
   const out: Finding[] = [];
   for (const h of scan.hits) {
-    const settings = scan.queue.filter((q) => q.comp_id === h.root_comp_id).map((q) => guideLayersShow(q.guide_layers));
-    const shows = settings.some((v) => v === true);
+    const settingCase = draftSettingCase(scan, h);
+    const shows = settingCase === "shows";
     const layers = h.layers.map((l) => `"${l.name}"`).join(", ");
     out.push({
       severity: shows ? "blocker" : "warning",
       code: "screen_draft_left",
-      message: `Comp "${h.comp_name}"${h.comp_id === h.root_comp_id ? "" : " (nested in a comp that is to be delivered)"} still holds a screen draft (${layers}). ${shows ? "Its render settings include guide layers, so the draft outline would show in the output." : "Its outline is a guide layer, which the render settings leave out, but it is no part of the picture."}`,
+      message: `Comp "${h.comp_name}"${h.comp_id === h.root_comp_id ? "" : " (nested in a comp that is to be delivered)"} still holds a screen draft (${layers}). ${shows ? "Its render settings include guide layers, so the draft outline would show in the output." : settingCase === "off" ? "Its outline is a guide layer, which the render settings leave out, but it is no part of the picture." : "Its outline is a guide layer; the Guide Layers setting that will be used could not be read here, so whether it shows depends on the render settings. Remove it or make sure Guide Layers is All Off."}`,
       where: { comp_id: h.comp_id, comp: h.comp_name },
       fix: { tool: "ae_screen_draft", hint: "Remove the draft with ae_screen_draft action remove.", args: { action: "remove", comp_id: h.comp_id } },
     });

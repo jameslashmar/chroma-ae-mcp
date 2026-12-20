@@ -53,27 +53,50 @@ export interface DraftRenderVerdict {
 
 const layerNames = (h: DraftHit): string => h.layers.map((l) => `"${l.name}"`).join(", ");
 
-/** What a scan means for a render: refuse (settings that render guide layers), or just a note. */
-export function draftRenderVerdict(scan: DraftScan | null): DraftRenderVerdict {
+/** What the render settings say about one draft hit: "off" (every queue item rendering its root comp is All Off), "shows" (one is not), "unread" (an item's setting could not be read), "none" (no queue item renders it: aerender by name, a batch spec). */
+export function draftSettingCase(scan: DraftScan, h: DraftHit): "off" | "shows" | "unread" | "none" {
+  const settings = scan.queue.filter((q) => q.comp_id === h.root_comp_id).map((q) => guideLayersShow(q.guide_layers));
+  if (settings.length === 0) return "none";
+  if (settings.some((s) => s === true)) return "shows";
+  if (settings.some((s) => s === null)) return "unread";
+  return "off";
+}
+
+/** What a scan means for a render: refuse (settings that render guide layers), or just a note worded by what could be read. `templates` are a batch's render-settings template names, which cannot be read without a write to the project. */
+export function draftRenderVerdict(scan: DraftScan | null, opts: { templates?: string[] } = {}): DraftRenderVerdict {
   if (!scan || scan.hits.length === 0) return { hits: [], refuse: null, note: null };
   const showing: string[] = [];
+  const cases = new Set<string>();
   for (const h of scan.hits) {
-    const settings = scan.queue.filter((q) => q.comp_id === h.root_comp_id).map((q) => guideLayersShow(q.guide_layers));
-    if (settings.some((s) => s === true)) {
+    const c = draftSettingCase(scan, h);
+    cases.add(c);
+    if (c === "shows") {
       showing.push(`Comp "${h.comp_name}"${h.comp_id === h.root_comp_id ? "" : ` (nested in the rendered comp ${h.root_comp_id})`} holds a screen draft (${layerNames(h)}); its render settings include guide layers, so the outline would show in the output. Remove it with ae_screen_draft remove (comp_id ${h.comp_id}).`);
     }
   }
   const first = scan.hits[0];
-  const note = `A screen draft is still in comp "${first.comp_name}" (${layerNames(first)}${scan.hits.length > 1 ? `, and ${scan.hits.length - 1} more comp(s)` : ""}). The render settings leave guide layers out, so it does not show, but remove it with ae_screen_draft remove (comp_id ${first.comp_id}) when it is no longer needed.`;
+  const where = `A screen draft is still in comp "${first.comp_name}" (${layerNames(first)}${scan.hits.length > 1 ? `, and ${scan.hits.length - 1} more comp(s)` : ""}).`;
+  const remove = `remove it with ae_screen_draft remove (comp_id ${first.comp_id})`;
+  const removeCap = `${remove.charAt(0).toUpperCase()}${remove.slice(1)}`;
+  const tpl = opts.templates && opts.templates.length ? ` (${opts.templates.length === 1 ? "render settings template" : "render settings templates"} ${opts.templates.map((t) => `"${t}"`).join(", ")})` : "";
+  let how: string;
+  if (cases.has("none")) {
+    how = `No render queue item renders this comp, so the Guide Layers setting that will be used could not be read here; whether the outline shows depends on the render settings template${tpl}. ${removeCap}, or make sure the template's Guide Layers is All Off.`;
+  } else if (cases.has("unread")) {
+    how = `The Guide Layers setting of the render queue item could not be read, so whether the outline shows is not known. ${removeCap}, or make sure the template's Guide Layers is All Off.`;
+  } else {
+    how = `The render settings leave guide layers out, so it does not show, but ${remove} when it is no longer needed.`;
+  }
+  const note = `${where} ${how}`;
   return { hits: scan.hits, refuse: showing.length ? `${showing.join(" ")} Nothing was started.` : null, note };
 }
 
 /** For a render tool: looks for a draft in the comps it will render (inside its own short queue lease) and says what to do. Never throws. */
-export async function draftRenderCheck(ctx: ToolContext, toolName: string, target: { comp_ids?: number[]; comp_names?: string[]; queue?: boolean; queue_indexes?: number[] }): Promise<DraftRenderVerdict> {
+export async function draftRenderCheck(ctx: ToolContext, toolName: string, target: { comp_ids?: number[]; comp_names?: string[]; queue?: boolean; queue_indexes?: number[] }, opts: { templates?: string[] } = {}): Promise<DraftRenderVerdict> {
   try {
     const opId = ctx.bridge.newOpId();
     const scan = await ctx.queue.run(`${toolName} (look for a screen draft)`, () => scanDraftsHost(ctx, opId, target, toolName));
-    return draftRenderVerdict(scan);
+    return draftRenderVerdict(scan, opts);
   } catch {
     return { hits: [], refuse: null, note: null };
   }

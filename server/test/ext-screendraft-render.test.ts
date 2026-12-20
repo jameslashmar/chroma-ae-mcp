@@ -70,13 +70,32 @@ describe("what the render settings mean", () => {
     expect(v.refuse).toMatch(/Nothing was started/);
   });
 
-  it("only notes it when the settings leave guide layers out or are not known", () => {
-    for (const g of ["All Off", null]) {
-      const v = draftRenderVerdict(scan(g));
-      expect(v.refuse).toBeNull();
-      expect(v.note).toMatch(/still in comp "Inner"/);
-    }
+  it("notes it, and says guide layers are left out, only when the queue items that render it are All Off", () => {
+    const v = draftRenderVerdict(scan("All Off"));
+    expect(v.refuse).toBeNull();
+    expect(v.note).toMatch(/still in comp "Inner"/);
+    expect(v.note).toMatch(/The render settings leave guide layers out, so it does not show/);
     expect(draftRenderVerdict(null)).toMatchObject({ refuse: null, note: null });
+  });
+
+  it("says the setting could not be read when it is null, and does not claim guide layers are left out", () => {
+    const v = draftRenderVerdict(scan(null));
+    expect(v.refuse).toBeNull();
+    expect(v.note).toMatch(/Guide Layers setting of the render queue item could not be read/);
+    expect(v.note).toMatch(/ae_screen_draft remove \(comp_id 5\)/);
+    expect(v.note).toMatch(/Guide Layers is All Off/);
+    expect(v.note).not.toMatch(/leave guide layers out/);
+  });
+
+  it("says the setting is not known when no queue item renders the comp (aerender by name, a batch spec), naming spec templates", () => {
+    const noItem: DraftScan = { ...scan("All Off"), queue: [] };
+    const v = draftRenderVerdict(noItem);
+    expect(v.refuse).toBeNull();
+    expect(v.note).toMatch(/No render queue item renders this comp, so the Guide Layers setting that will be used could not be read here/);
+    expect(v.note).toMatch(/depends on the render settings template/);
+    expect(v.note).toMatch(/Guide Layers is All Off/);
+    expect(v.note).not.toMatch(/leave guide layers out/);
+    expect(draftRenderVerdict(noItem, { templates: ["Guides On"] }).note).toMatch(/render settings template "Guides On"/);
   });
 });
 

@@ -1789,8 +1789,8 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
         let ready: Ready;
         // Before the lease: the probe takes about a second and must not hold the queue.
         const resourceWarnings = await resourceWarningsForRender();
-        // A screen draft (ae_screen_draft) in a comp of the batch or nested in one: refused when a queue item's render settings include guide layers.
-        const draftCheck = await draftRenderCheck(ctx, "ae_render_batch", { ...(job.comps.length ? { comp_names: job.comps } : {}), ...(job.queue_items.length ? { queue: true, queue_indexes: job.queue_items.map((q: { rq_index: number }) => q.rq_index) } : {}) });
+        // A screen draft (ae_screen_draft) in a comp of the batch or nested in one: refused when a queue item's render settings include guide layers. A spec's render-settings template is applied by aerender, not read here (reading it would need a queue item, a write), so the note names it instead.
+        const draftCheck = await draftRenderCheck(ctx, "ae_render_batch", { ...(job.comps.length ? { comp_names: job.comps } : {}), ...(job.queue_items.length ? { queue: true, queue_indexes: job.queue_items.map((q: { rq_index: number }) => q.rq_index) } : {}) }, { templates: [...new Set(job.specs.map((sp: { render_settings_template?: string }) => sp.render_settings_template).filter((t: string | undefined): t is string => !!t))] });
         if (draftCheck.refuse) return { ok: false, error: "screen_draft_in_render", message: draftCheck.refuse };
         if (draftCheck.note) resourceWarnings.push(draftCheck.note);
         try {
