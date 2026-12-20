@@ -131,6 +131,35 @@ describe("screendraftCreate", () => {
   });
 });
 
+describe("screendraftCreate keys", () => {
+  const times = [0, 0.5, 1];
+  const goodKeys = () => ({ times: [...times], corners: times.map((t) => CORNERS.map((c) => [c[0] + 10 * t, c[1]])) });
+  const bad: Array<[string, (k: any) => void]> = [
+    ["a missing corner list", (k) => (k.corners[1] = undefined)],
+    ["a short corner list", (k) => (k.corners[1] = k.corners[1].slice(0, 3))],
+    ["a point without y", (k) => (k.corners[2][1] = [5])],
+    ["a non-finite coordinate", (k) => (k.corners[0][2][0] = "x")],
+    ["a NaN time", (k) => (k.times[1] = null)],
+  ];
+  for (const [what, spoil] of bad) {
+    it(`refuses ${what} as bad_args before any layer or undo group`, () => {
+      const { comp, A, undo } = scene();
+      const keys = goodKeys();
+      spoil(keys);
+      const begun = undo.begun;
+      let err: any;
+      try {
+        A.screendraftCreate({ comp_id: comp.id, corners: CORNERS, time: 0, keys, expect: GUARD });
+      } catch (e) {
+        err = e;
+      }
+      expect(err?.__kind).toBe("bad_args");
+      expect(comp.stack).toHaveLength(1);
+      expect(undo.begun).toBe(begun);
+    });
+  }
+});
+
 describe("screendraftRead", () => {
   it("finds the layers by their comment, not their name, with the chain to read the corners from", () => {
     const { comp, A, undo } = scene();

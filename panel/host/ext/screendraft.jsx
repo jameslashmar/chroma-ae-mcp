@@ -301,6 +301,19 @@
     }
   }
 
+  // Every key is checked before the undo group opens: a malformed one would throw in the middle of the group, after some
+  // nulls already exist.
+  function checkKeys(keys) {
+    for (var i = 0; i < keys.times.length; i++) {
+      if (!isNum(keys.times[i])) fail("bad_args", "keys.times[" + i + "] is not a finite number");
+      try {
+        checkCorners(keys.corners[i]);
+      } catch (e) {
+        fail("bad_args", "keys.corners[" + i + "] is not four finite [x, y] points (UL, UR, LR, LL)");
+      }
+    }
+  }
+
   A.screendraftCreate = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
@@ -311,6 +324,7 @@
     if (keys) {
       if (!isArr(keys.times) || !isArr(keys.corners) || keys.times.length !== keys.corners.length) fail("bad_args", "keys.times and keys.corners must be lists of the same length");
       if (keys.times.length > MAX_KEYS) fail("bad_args", "keys over the limit of " + MAX_KEYS + " keyframes a null");
+      checkKeys(keys);
     }
     var existing = findDraft(comp);
     if (existing.any && args.replace === false) {
