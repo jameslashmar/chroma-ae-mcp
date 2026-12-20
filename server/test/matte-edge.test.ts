@@ -169,7 +169,7 @@ function writePicturePng(file: string, pic: { luma: Float32Array }) {
   fs.writeFileSync(file, PNG.sync.write(p));
 }
 
-function scripted(matte: Float32Array, pic: { luma: Float32Array }) {
+function scripted(matte: Float32Array, pic: { luma: Float32Array }, opts: { comp?: unknown; solidIds?: number[] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-matteedge-q-"));
   tmpDirs.push(dir);
   const calls: Array<{ fn: string; args: any }> = [];
@@ -186,7 +186,9 @@ function scripted(matte: Float32Array, pic: { luma: Float32Array }) {
         case "checkGuard":
           return ok({ ok: true, project_path: "<unsaved>", comp_id: 1, comp_is_valid: true, dirty: false });
         case "getComp":
-          return ok(COMP);
+          return ok(opts.comp ?? COMP);
+        case "getProject":
+          return ok({ items: (opts.solidIds ?? []).map((id) => ({ id, kind: "solid" })), next_offset: null, truncated: false });
         case "planarComp":
           return ok({ layers: args.layers.map((l: any, i: number) => ({ index: l.index ?? (l.name === "Plate" ? 2 : 1), id: l.id ?? (l.name === "Plate" ? 12 : 11), name: l.name ?? `L${i}` })) });
         case "planarIsolateBegin":
@@ -299,6 +301,29 @@ describe("ae_matte_check edge check", () => {
     expect(withPlate.picture.verdict).toBe("pass");
     expect(withPlate.range_checked.default_from).toBe("work area");
     expect(b.calls.filter((c) => c.fn === "planarIsolateBegin")).toHaveLength(1);
+  });
+
+  it("a layer longer than the comp is limited to the comp: every frame of every sample is inside it, spread over its range", async () => {
+    const fd = 1 / 25;
+    const comp = { ...COMP, workAreaDuration: 10, duration: 10, layers: [{ index: 1, id: 11, name: "Roto", type: "ShapeLayer", inPoint: 0, outPoint: 60, enabled: true }, COMP.layers[1]] };
+    const { ctx, calls } = scripted(disc(40), picture(40), { comp });
+    const out = (await tool.handler(parse({ edge: "off" }), ctx)) as any;
+    const times = calls.filter((c) => c.fn === "snapshotFrame").map((c) => c.args.time as number);
+    expect(times).toHaveLength(DEFAULT_SAMPLES * 3);
+    expect(Math.min(...times)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...times)).toBeLessThanOrEqual(10 - fd + 1e-9);
+    // spread over the comp, not bunched at its end
+    const firsts = times.filter((_, i) => i % 3 === 0);
+    expect(new Set(firsts.map((t) => t.toFixed(4))).size).toBe(DEFAULT_SAMPLES);
+    expect(firsts[1] - firsts[0]).toBeGreaterThan(1);
+    expect(out.range_checked.start).toBe(0);
+    expect(out.range_checked.end).toBeCloseTo(10 - fd, 3);
+    // the caller's own start and end are kept inside the comp too
+    const b = scripted(disc(40), picture(40), { comp });
+    await tool.handler(parse({ edge: "off", start: 2, end: 30 }), b.ctx);
+    const given = b.calls.filter((c) => c.fn === "snapshotFrame").map((c) => c.args.time as number);
+    expect(Math.min(...given)).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...given)).toBeLessThanOrEqual(10 - fd + 1e-9);
   });
 
   it("asks for expect when a plate or layer needs a temporary copy", async () => {
