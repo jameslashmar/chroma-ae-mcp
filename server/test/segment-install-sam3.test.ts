@@ -333,6 +333,31 @@ describe("install with sam3 (fake programs): the public copy first", () => {
     expect(fs.existsSync(repoDir(hfHome(), repoOf(from)))).toBe(false);
   });
 
+  it("keeps a download the hub could not be asked about when the pinned hashes match it, and logs why", async () => {
+    const unasked: Fetch = (source, rev, env) => ({ ...answer({ ok: true, event: "done", verified: null, problems: [], hub_error: "ConnectError: timed out" }), effect: () => writeSnapshot(env.HF_HOME, rev, undefined, repoOf(source)) });
+    const { m } = machine(unasked);
+    const out = await run(m.deps, { sam3Files: filesOf() });
+    expect(out.error).toBeUndefined();
+    expect(out).toMatchObject({ ok: true, status: "complete" });
+    expect(stateOf().sam3).toMatchObject({ source: "mirror", repo: SAM3_MIRROR_REPO });
+    expect(fs.readFileSync(rootLayout(root, CUDA_PLATFORM).log, "utf8")).toMatch(/could not be asked .*ConnectError: timed out.*checking against the manifest/);
+    // and a pinned hash that does not match still deletes it
+    fs.rmSync(root, { recursive: true, force: true });
+    const again = machine(unasked);
+    const bad = await run(again.m.deps, { sam3Files: filesOf().map((f) => (f.path === "model.safetensors" ? { ...f, sha256: "0".repeat(64) } : f)) });
+    expect(bad.error).toMatchObject({ code: "weights_mismatch", step: "weights" });
+    expect(fs.existsSync(repoDir(hfHome(), SAM3_MIRROR_REPO))).toBe(false);
+  });
+
+  it("deletes a download the hub could not be asked about when this build pins no hashes to check it with", async () => {
+    const unasked: Fetch = (source, rev, env) => ({ ...answer({ ok: true, event: "done", verified: null, problems: [], hub_error: "ConnectError" }), effect: () => writeSnapshot(env.HF_HOME, rev, undefined, repoOf(source)) });
+    const { m } = machine(unasked);
+    const out = await run(m.deps, { sam3Files: null });
+    expect(out.error).toMatchObject({ code: "weights_mismatch", step: "weights" });
+    expect(out.error?.message).toMatch(/could not be asked \(ConnectError\) and this build pins no hashes/);
+    expect(fs.existsSync(repoDir(hfHome(), SAM3_MIRROR_REPO))).toBe(false);
+  });
+
   it("keeps a snapshot already here, from either source, that matches the manifest: no fetch", async () => {
     for (const [repo, rev] of [[META, REV], [SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION]]) {
       fs.rmSync(root, { recursive: true, force: true });

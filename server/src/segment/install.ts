@@ -2116,9 +2116,15 @@ async function stepSam3Weights(ctx: Ctx, helperScript: string, before: number, t
       throw new InstallError("fetch_failed", `The download of SAM 3 from ${repo} failed: ${code} ${String(final.message ?? "")}`.trim(), "weights");
     }
     const problems = Array.isArray(final?.problems) ? (final!.problems as unknown[]).map(String) : [];
-    if (!final || final.verified !== true || problems.length > 0) {
+    // verified null: the helper could not ask the hub at all (network, rate limit). That says nothing against the
+    // files, so with this build's pinned hashes they are checked against those below instead of being thrown away.
+    const hubUnasked = !!final && final.verified === null && problems.length === 0;
+    if (hubUnasked && files) {
+      ctx.log(`weights sam3: Hugging Face could not be asked for its sizes and hashes (${String(final!.hub_error ?? "no reason given")}); checking against the manifest's instead\n`);
+    } else if (!final || final.verified !== true || problems.length > 0) {
       await discardWeights(ctx, { repo } as ModelSpec);
-      throw new InstallError("weights_mismatch", `SAM 3 from ${repo} at ${revision} could not be checked against Hugging Face's sizes and hashes: ${problems.join("; ") || "no verification came back"}`, "weights");
+      const why = hubUnasked ? `Hugging Face could not be asked (${String(final!.hub_error ?? "no reason given")}) and this build pins no hashes to check against` : problems.join("; ") || "no verification came back";
+      throw new InstallError("weights_mismatch", `SAM 3 from ${repo} at ${revision} could not be checked against Hugging Face's sizes and hashes: ${why}`, "weights");
     }
     const got = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision, files, true, repo);
     if (!got.ok) {

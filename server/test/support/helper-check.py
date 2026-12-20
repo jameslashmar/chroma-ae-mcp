@@ -285,6 +285,17 @@ try:
     sent[:] = []
     rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="mirror"), types.SimpleNamespace(send=lambda o: sent.append(o)))
     check(rc == 1 and sent[-1]["error"] == "fetch_failed", "no network is a failed download, not a missing copy")
+
+    # the hub answering before the download but not the check afterwards: the files are not judged either way
+    def flaky(repo, revision=None, files_metadata=False, **kw):
+        if files_metadata:
+            raise hub_error("ConnectError")
+        return types.SimpleNamespace(siblings=[])
+
+    hub.HfApi = lambda: types.SimpleNamespace(model_info=flaky)
+    sent[:] = []
+    rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="mirror"), types.SimpleNamespace(send=lambda o: sent.append(o)))
+    check(rc == 0 and sent[-1].get("verified") is None and sent[-1].get("problems") == [] and sent[-1].get("hub_error") == "x", "a hub that cannot be asked after the download leaves verified None with the reason, not a mismatch")
 finally:
     sys.modules.pop("huggingface_hub", None)
     sys.modules.pop("tqdm", None)

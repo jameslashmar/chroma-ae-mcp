@@ -3254,7 +3254,9 @@ def cmd_fetch(args, out):
             files, problems = verify_snapshot(repo, revision, path, token)
             done.update(verified=not problems, files=files, problems=problems, revision=revision)
         except Exception as e:
-            done.update(verified=False, files=[], problems=["the files could not be checked against the hub: %s" % (str(e).splitlines()[0][:200] if str(e) else type(e).__name__)], revision=revision)
+            # The hub could not be asked (no network, a rate limit, a server error): that says nothing against the
+            # files. verified is None, not False, and the installer checks them against its own pinned hashes instead.
+            done.update(verified=None, files=[], problems=[], hub_error=(str(e).splitlines()[0][:200] if str(e) else type(e).__name__), revision=revision)
     out.send(done)
     return 0
 
