@@ -98,7 +98,7 @@ These can only launch a command, so they use the relay that ships with the panel
 
 ## Toolsets
 
-The full list (200 tools as 143 entries, see [tool families](TOOLS.md#tool-families)) is about 903,000 characters, over 200,000 tokens. So every client gets the `core` toolset by default, Claude Code included: Claude Code 2.1.332 sent every full-list schema with each request (measured). Core is 34 everyday tools plus `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool`, about 73,000 characters, with shortened descriptions that keep every parameter. The other tools are reached through those three.
+The full list (201 tools as 144 entries, see [tool families](TOOLS.md#tool-families)) is about 903,000 characters, over 200,000 tokens. So every client gets the `core` toolset by default, Claude Code included: Claude Code 2.1.332 sent every full-list schema with each request (measured). Core is 34 everyday tools plus `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool`, about 73,000 characters, with shortened descriptions that keep every parameter. The other tools are reached through those three.
 
 - **Relay clients** (Desktop, Cursor, Codex): the relay decides when the client connects. With `CHROMA_AE_MCP_TOOLSET` set in the entry's `env`, that value wins (`core` or `full`). With it unset, every client gets `core`, so an existing entry with no `CHROMA_AE_MCP_TOOLSET` line gets `core` after a restart, with no change to the config.
 - **The full list in Desktop, Cursor or Codex:** set `CHROMA_AE_MCP_TOOLSET` to `full` in the entry's `env` and restart. The panel never overwrites a value you set. Its **Use the core toolset in Claude Desktop** button pins `core` in the config (backing it up first).
