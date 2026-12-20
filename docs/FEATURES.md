@@ -33,7 +33,7 @@ Everything else stays in `ae_run_jsx`.
 | Panel health, AE version, active comp, selection | ✅ `ae_status` | (done) | |
 | Status in detail: the selection and selected properties (as paths `ae_set_property` takes), viewer, tool, environment, and warnings such as rendering being off | ✅ (0.4) `ae_status` with `detail: true` | (done) | |
 | Target guard (project path + comp id) | ✅ | (done) | |
-| One undo step per write | ✅ | (done) | 0.4 tools go through one shared runner (`tools/ext/write-runner.ts`): guard, checkpoint, before read, write, separate after read, receipt. |
+| One undo group per write (tools that render to check their picture can add entries of their own; the checkpoint is the way back) | ✅ | (done) | 0.4 tools go through one shared runner (`tools/ext/write-runner.ts`): guard, checkpoint, before read, write, separate after read, receipt. |
 | Before/after receipts, read back separately | ✅ | (done) | |
 | Quarantine for writes with unknown outcomes | ✅ | (done) | |
 | `.aep` checkpoint and revert | ✅ `ae_checkpoint_*`, automatic before every write | (done) | JUNKDOGE `checkpoint-ops.js` was the model. |
