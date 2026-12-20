@@ -28,6 +28,8 @@ import { createSam2Panel, type Sam2Panel } from "./segment/sam2-panel.js";
 import { createSam3Panel, type Sam3Panel } from "./segment/sam3-panel.js";
 import { createSegFolderPanel, type SegFolderPanel } from "./segment/seg-folder-panel.js";
 import { recoverMove, samMoveEnv } from "./segment/move.js";
+import { ckMoveEnv } from "./segment/ck-move-env.js";
+import { createCkPanel, type CkPanel } from "./segment/ck-panel.js";
 import { shutdownSegment } from "./segment/worker.js";
 import { configureAerenderStore, getDefaultAerenderRegistry, peerJobsReader, removeIdleAerenderMirror, teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
 import { otherFolders } from "./instances.js";
@@ -165,6 +167,8 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   sam3: Sam3Panel;
   /** The folder line under the AI models (GET / POST /admin/segfolder): Change, Move, Use the default, and a running move's progress. */
   segFolder: SegFolderPanel;
+  /** The settings menu's AI models section, CorridorKey's row (GET / POST /admin/corridorkey): install and remove are the person's alone. */
+  ck: CkPanel;
 } {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
   // Files about this one running After Effects (quarantine, session state, job records): its own folder.
@@ -469,7 +473,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   // A move of the AI models folder that a crash or a quit cut short is undone or finished now, in the background; the
   // folder line's status waits for it and says what it did.
   void recoverMove({ dataDir: resolvedDataDir, settings: ctx.settings as SettingsStore, log });
-  const segFolder = createSegFolderPanel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, envs: [samMoveEnv()], log });
+  const segFolder = createSegFolderPanel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, envs: [samMoveEnv(), ckMoveEnv()], log });
 
   return {
     handleHttp,
@@ -496,5 +500,6 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     sam2: createSam2Panel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, log }),
     sam3: createSam3Panel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, log }),
     segFolder,
+    ck: createCkPanel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, log }),
   };
 }
