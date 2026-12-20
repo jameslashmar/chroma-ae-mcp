@@ -939,37 +939,6 @@
       return;
     }
 
-    // The settings menu's "Allow segmentation install": whether ae_segment_setup may download the runtime (off by
-    // default). Only a person's click gets here; no MCP tool can write it. GET answers { ok, allow_install };
-    // POST takes { allow_install: true | false } and answers the state after it.
-    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/segment") {
-      var mcpSeg = getPanelMcp();
-      if (!mcpSeg || typeof mcpSeg.segmentSettings !== "function" || typeof mcpSeg.setAllowSegmentInstall !== "function") {
-        sendJson(res, 503, { ok: false, error: { kind: "unavailable", message: "The MCP bundle is not loaded" } });
-        return;
-      }
-      if (req.method === "GET") {
-        sendJson(res, 200, { ok: true, allow_install: mcpSeg.segmentSettings().allow_install });
-        return;
-      }
-      readRequestBody(req, res, function (rawBody) {
-        var wantedSeg = null;
-        try {
-          wantedSeg = JSON.parse(rawBody);
-        } catch (e) {
-          wantedSeg = null;
-        }
-        if (!wantedSeg || typeof wantedSeg !== "object" || typeof wantedSeg.allow_install !== "boolean") {
-          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/segment requires JSON {allow_install: true|false}" } });
-          return;
-        }
-        var afterSeg = mcpSeg.setAllowSegmentInstall(wantedSeg.allow_install);
-        log("ok", "Segmentation install " + (afterSeg.allow_install ? "allowed: ae_segment_setup may download the runtime once the user confirms in the chat" : "not allowed"));
-        sendJson(res, 200, { ok: true, allow_install: afterSeg.allow_install });
-      });
-      return;
-    }
-
     // The settings menu's SAM section, SAM 3: state, and the person's download (Install or Add SAM 3, with the
     // licence accepted), Cancel and Remove SAM 3. GET answers the state; POST takes { action: "download" | "cancel" | "remove", accept_license }.
     // No MCP tool reaches these: ae_segment_setup refuses to install or remove SAM 3.

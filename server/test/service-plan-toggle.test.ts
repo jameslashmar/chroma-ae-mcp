@@ -42,7 +42,7 @@ describe("service: the panel's Ask first button", () => {
     fs.writeFileSync(path.join(extDir, "host", "core.jsx"), "// fake");
     fs.writeFileSync(
       path.join(extDir, "client", "mcp-bundle.cjs"),
-      process.env.CHROMA_TEST_OLD_BUNDLE === "1" ? "module.exports = { createPanelMcp: function () { return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; } }; } };" : "module.exports = { createPanelMcp: function (opts) { var ask = false; var seg = false; return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; }, planSettings: function () { return { ask_first: ask }; }, setAskFirst: function (on) { ask = on; return { ask_first: ask }; }, segmentSettings: function () { return { allow_install: seg }; }, setAllowSegmentInstall: function (on) { seg = on; return { allow_install: seg }; }, sam3: { status: function () { return Promise.resolve({ ok: true, installed: false }); }, download: function (r) { return Promise.resolve(r.accept_license === true ? { ok: true, installed: false } : { ok: false, error: { kind: \'license_not_accepted\', message: \'tick the box\' } }); }, cancel: function () { return Promise.resolve({ ok: true }); }, remove: function () { return Promise.resolve({ ok: true }); } } }; } };"
+      process.env.CHROMA_TEST_OLD_BUNDLE === "1" ? "module.exports = { createPanelMcp: function () { return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; } }; } };" : "module.exports = { createPanelMcp: function (opts) { var ask = false; var seg = false; return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; }, planSettings: function () { return { ask_first: ask }; }, setAskFirst: function (on) { ask = on; return { ask_first: ask }; }, segmentSettings: function () { return { allow_install: seg }; }, setAllowSegmentInstall: function (on) { seg = on; return { allow_install: seg }; }, sam2: { status: function () { return Promise.resolve({ ok: true, installed: false, folder: 'D' }); }, install: function () { return Promise.resolve({ ok: true, installed: false, job: { state: 'running' } }); }, cancel: function () { return Promise.resolve({ ok: true }); }, remove: function () { return Promise.resolve({ ok: true }); }, setFolder: function (r) { return Promise.resolve(r.folder === 'x' ? { ok: false, error: { kind: 'invalid_request', message: 'full path' } } : { ok: true, folder: r.folder }); } }, sam3: { status: function () { return Promise.resolve({ ok: true, installed: false }); }, download: function (r) { return Promise.resolve(r.accept_license === true ? { ok: true, installed: false } : { ok: false, error: { kind: \'license_not_accepted\', message: \'tick the box\' } }); }, cancel: function () { return Promise.resolve({ ok: true }); }, remove: function () { return Promise.resolve({ ok: true }); } } }; } };"
     );
     for (const k of envKeys) savedEnv[k] = process.env[k];
     process.env.LOCALAPPDATA = root;
@@ -158,18 +158,24 @@ describe("service: the panel's Ask first button", () => {
     expect(bad.body.error.message).toContain("ask_first");
   });
 
-  it("the segmentation install switch (GET / POST /admin/segment) is off by default and refuses a bad body", async () => {
+  it("the old install switch's route (GET / POST /admin/segment) is gone: a request finds nothing and changes nothing", async () => {
     const port = 47953;
     await startService(port);
-    expect((await request(port, "GET", "/admin/segment")).body).toEqual({ ok: true, allow_install: false });
-    const on = await request(port, "POST", "/admin/segment", { allow_install: true });
-    expect(on).toEqual({ status: 200, body: { ok: true, allow_install: true } });
-    expect((await request(port, "GET", "/admin/segment")).body.allow_install).toBe(true);
-    expect(readLog()).toContain("Segmentation install allowed");
-    expect((await request(port, "POST", "/admin/segment", { allow_install: false })).body.allow_install).toBe(false);
-    const bad = await request(port, "POST", "/admin/segment", { allow_install: "yes" });
+    expect((await request(port, "GET", "/admin/segment")).status).toBe(404);
+    expect((await request(port, "POST", "/admin/segment", { allow_install: true })).status).toBe(404);
+    expect(readLog()).not.toContain("Segmentation install allowed");
+  });
+
+  it("GET / POST /admin/sam2: the SAM section's Install, Cancel, Remove and folder pass, anything else is refused", async () => {
+    const port = 47955;
+    await startService(port);
+    expect((await request(port, "GET", "/admin/sam2")).body).toEqual({ ok: true, installed: false, folder: "D" });
+    expect((await request(port, "POST", "/admin/sam2", { action: "install" })).body).toMatchObject({ ok: true, job: { state: "running" } });
+    expect((await request(port, "POST", "/admin/sam2", { action: "folder", folder: "E" })).body).toEqual({ ok: true, folder: "E" });
+    expect((await request(port, "POST", "/admin/sam2", { action: "folder", folder: "x" })).status).toBe(409);
+    const bad = await request(port, "POST", "/admin/sam2", { action: "allow_install" });
     expect(bad.status).toBe(400);
-    expect(bad.body.error.message).toContain("allow_install");
+    expect(bad.body.error.message).toContain('"folder"');
   });
 
   it("GET / POST /admin/sam3: a download without the licence accepted is refused, and only known actions pass", async () => {

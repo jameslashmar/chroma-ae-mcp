@@ -116,8 +116,9 @@ export interface PlanSettings {
 /**
  * The segmentation helper (ae_segment, server/src/segment/): which Python runs it, where its files live, which model.
  * Null is the default for each. Set by hand in settings.json: ae_segment_setup installs into `root` and only reads
- * the others. `allow_install` is the person's consent to the download and no tool changes it: they set it in the
- * panel's settings menu ("Allow segmentation install") or by hand. ae_segment and ae_segment_setup read the file again when it changed.
+ * the others. `allow_install` is the person's consent to ae_segment_setup's download, for a machine nobody opens the
+ * panel on (there the panel's SAM section installs with the person's own button): set by hand only, never by a tool or
+ * the panel. ae_segment and ae_segment_setup read the file again when it changed.
  */
 export interface SegmentSettings {
   /** Absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow. Null: the managed one. */
@@ -271,8 +272,8 @@ export class SettingsStore {
   }
 
   /**
-   * The panel's "Allow segmentation install" menu item. Only the panel (panel-entry.ts setAllowSegmentInstall) calls
-   * this; no tool does, so an agent cannot give itself the consent.
+   * segment.allow_install, for tests and code that stands in for a person's hand edit. No tool and no panel route calls
+   * this, so an agent cannot give itself the consent.
    */
   setSegmentAllowInstall(on: boolean): Settings {
     this.refreshIfChanged();

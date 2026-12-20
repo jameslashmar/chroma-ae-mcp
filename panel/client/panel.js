@@ -225,7 +225,6 @@
     if (!$settingsMenu || !$settingsBtn) return;
     setSettingsStatus("");
     refreshCodeMode();
-    refreshSegmentInstall();
     samRefused = "";
     $settingsMenu.hidden = false;
     $settingsBtn.setAttribute("aria-expanded", "true");
@@ -1229,65 +1228,13 @@
     });
   }
 
-  // ---------- Allow segmentation install (gear menu, off by default) ----------
-  // Whether ae_segment_setup may download the segmentation runtime. The service keeps it (GET / POST /admin/segment);
-  // only this click changes it, no MCP tool can. Read each time the menu opens, so a hand edit of settings.json shows.
-  var $segmentInstallBtn = el("segment-install-btn");
-  var segmentInstall = null;
-  var segmentInstallBusy = false;
-
-  function renderSegmentInstall() {
-    if (!$segmentInstallBtn) return;
-    if (segmentInstall === null) {
-      $segmentInstallBtn.hidden = true;
-      return;
-    }
-    $segmentInstallBtn.hidden = false;
-    $segmentInstallBtn.disabled = segmentInstallBusy;
-    $segmentInstallBtn.setAttribute("aria-checked", segmentInstall ? "true" : "false");
-  }
-
-  function refreshSegmentInstall() {
-    if (!$segmentInstallBtn) return;
-    requestService("GET", "/admin/segment", function (err, statusCode, body) {
-      segmentInstall = !err && statusCode === 200 && body && body.ok === true ? body.allow_install === true : null;
-      renderSegmentInstall();
-    });
-  }
-
-  function bindSegmentInstall() {
-    if (!$segmentInstallBtn) return;
-    $segmentInstallBtn.addEventListener("click", function () {
-      if (segmentInstallBusy || segmentInstall === null) return;
-      var want = !segmentInstall;
-      segmentInstallBusy = true;
-      renderSegmentInstall();
-      requestService("POST", "/admin/segment", { allow_install: want }, function (err, statusCode, body) {
-        segmentInstallBusy = false;
-        if (err || statusCode !== 200 || !body || body.ok !== true) {
-          var why = err ? err.message : (body && body.error && body.error.message) || "HTTP " + statusCode;
-          setSettingsStatus("Segmentation install not changed: " + why, true);
-          logUi("err", "Segmentation install not changed: " + why);
-          renderSegmentInstall();
-          return;
-        }
-        segmentInstall = body.allow_install === true;
-        renderSegmentInstall();
-        var msg = segmentInstall
-          ? "Segmentation install allowed: the agent can ask you in the chat to download the runtime (up to about 5 GB)."
-          : "Segmentation install off: the agent cannot download the runtime.";
-        setSettingsStatus(msg);
-        logUi("ok", msg);
-      });
-    });
-  }
-
   // ---------- SAM (gear menu) ----------
   // One section for segmentation. SAM 2.1 (Apache-2.0) works from boxes and clicks on most computers; SAM 3 (Meta's
   // SAM License, an NVIDIA GPU) adds text prompts. Install puts in SAM 2.1 and the runtime, or SAM 3 with them when the
   // person ticks its licence; Add SAM 3 adds it later. The service keeps two routes, GET / POST /admin/sam2 (SAM 2.1
   // and the runtime) and /admin/sam3 (SAM 3, only with the licence accepted), and no MCP tool reaches either: these
-  // buttons are the person's consent, so "Allow segmentation install" (the agent's switch) and a chat yes do not apply.
+  // buttons are the person's consent. (The agent's ae_segment_setup installs only where segment.allow_install was set
+  // by hand in settings.json, for a machine nobody opens the panel on; the menu no longer has a switch for it.)
   var $sam = el("sam-section");
   var sam2View = null;
   var sam3View = null;
@@ -2607,7 +2554,6 @@
     bindRegisterToggle();
     renderRegister();
     bindCodeMode();
-    bindSegmentInstall();
     bindSam();
     bindInfo();
     refreshCodeMode();

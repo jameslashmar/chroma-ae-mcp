@@ -157,12 +157,9 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   /** The panel's "Ask first" button (GET / POST /admin/plan): whether ae_plan asks the user before a task. */
   planSettings: () => { ask_first: boolean };
   setAskFirst: (on: boolean) => { ask_first: boolean };
-  /** The panel's "Allow segmentation install" menu item (GET / POST /admin/segment): whether ae_segment_setup may install. Only the panel sets it; no tool can. */
-  segmentSettings: () => { allow_install: boolean };
-  setAllowSegmentInstall: (on: boolean) => { allow_install: boolean };
-  /** The settings menu's SAM 2.1 section (GET / POST /admin/sam2): the person's own Install, Cancel and Remove. */
+  /** The settings menu's SAM section, SAM 2.1 and the runtime (GET / POST /admin/sam2): the person's own Install, Cancel, Remove and folder. */
   sam2: Sam2Panel;
-  /** The settings menu's SAM 3 section (GET / POST /admin/sam3): install and remove are the person's alone. */
+  /** The settings menu's SAM section, SAM 3 (GET / POST /admin/sam3): install and remove are the person's alone. */
   sam3: Sam3Panel;
 } {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
@@ -487,12 +484,6 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     backgroundRenders: () => runningBackgroundRenders(),
     planSettings: () => ({ ask_first: (ctx.settings as SettingsStore).get().plan.ask_first }),
     setAskFirst: (on: boolean) => ({ ask_first: (ctx.settings as SettingsStore).updatePlan({ ask_first: on }).plan.ask_first }),
-    segmentSettings: () => {
-      const store = ctx.settings as SettingsStore;
-      store.refreshIfChanged();
-      return { allow_install: store.get().segment.allow_install };
-    },
-    setAllowSegmentInstall: (on: boolean) => ({ allow_install: (ctx.settings as SettingsStore).setSegmentAllowInstall(on).segment.allow_install }),
     sam2: createSam2Panel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, log }),
     sam3: createSam3Panel({ settings: ctx.settings as SettingsStore, dataDir: resolvedDataDir, log }),
   };

@@ -57,14 +57,13 @@ Segmentation needs a local runtime: Python, PyTorch and the SAM 2.1 weights. Wit
 answers `segment_runtime_missing` (with `message` and `missing`) before it renders or changes
 anything. Then:
 
-0. Installing is a setting only the user can switch on: `segment.allow_install`, off by default,
-   shown as `settings.allow_install` in `status`. While it is off, `install` refuses
-   (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`, and no MCP
-   tool can change it (the panel's route for it sits behind the same Bearer token as the MCP, so a shell
-   could reach it; the chat confirmation, `user_confirmed`, is the guard for that). If the user agrees to the install, tell them to tick "Allow segmentation
-   install" in the settings (gear) menu of the Chroma AE MCP panel (or set
-   `"segment": { "allow_install": true }` in `settings.json`; the refusal names the file), then
-   call install. Never edit `settings.json` yourself.
+0. The user installs it themselves, with the panel's own button: tell them to open the Chroma AE MCP
+   panel's settings (gear) menu, open SAM and press Install (it says the size and the folder first; ticking
+   SAM 3's licence there adds text prompts). That is all it needs. `ae_segment_setup`'s `install` works
+   only where the user set `"segment": { "allow_install": true }` in `settings.json` by hand, for a machine
+   nobody opens the panel on (shown as `settings.allow_install` in `status`; off by default). While it is off,
+   `install` refuses (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`,
+   and no MCP tool or panel button changes it. Never edit `settings.json` yourself.
 1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install
    downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.
    If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why
