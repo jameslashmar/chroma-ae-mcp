@@ -43,6 +43,7 @@ import { trackEdgesTools } from "./track-edges.js";
 import { photoshopTools } from "./photoshop.js";
 import { occluderTools } from "./occluder.js";
 import { segmentTools } from "./segment.js";
+import { keyAiTools } from "./key-ai.js";
 import { segmentSetupTools } from "./segment-setup.js";
 import { projectitemsTools } from "./projectitems.js";
 import { projectsettingsTools } from "./projectsettings.js";
@@ -170,6 +171,7 @@ export const extTools: ToolDefinition<any>[] = [
   ...photoshopTools,
   ...occluderTools,
   ...segmentTools,
+  ...keyAiTools,
   ...segmentSetupTools,
   ...projectitemsTools,
   ...projectsettingsTools,
