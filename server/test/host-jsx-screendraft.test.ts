@@ -331,6 +331,22 @@ describe("screendraftHide and screendraftShow", () => {
     expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
   });
 
+  it("a create that reuses hidden layers keeps their hidden_by_tool mark, so the running call's show still finds them", () => {
+    const { comp, A, draftLayers } = drafted();
+    hide(A, comp.id);
+    const moved = [[100, 50], [300, 60], [310, 200], [90, 190]];
+    const r = plain(A.screendraftCreate({ comp_id: comp.id, corners: moved, time: 2, expect: GUARD }));
+    expect(r.created).toEqual([]);
+    for (const l of draftLayers()) {
+      expect(l.enabled).toBe(false);
+      expect(String(l.comment)).toContain('"hidden_by_tool":{"at":1700000000000,"by":"s-1","was_locked":false}');
+      expect(String(l.comment)).toContain('"time":2');
+    }
+    expect(show(A, comp.id)).toMatchObject({ shown: 5, failed: 0 });
+    expect(draftLayers().every((l: any) => l.enabled === true && !String(l.comment).includes("hidden_by_tool"))).toBe(true);
+    expect(comp.stack.find((x: any) => x.name === "Screen draft UL")!.transform("ADBE Position").value.slice(0, 2)).toEqual(moved[0]);
+  });
+
   it("a layer that is on but still carries an old mark is marked anew and hidden", () => {
     const { comp, A, draftLayers } = drafted();
     hide(A, comp.id);

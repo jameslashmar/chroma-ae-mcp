@@ -351,7 +351,7 @@
             layer.locked = false;
           } catch (eL) {}
           setNullPosition(layer, args.corners[i], keys, i);
-          layer.comment = commentFor(role, info);
+          layer.comment = commentKeepingHide(layer, commentFor(role, info));
           moved.push(role);
         } else {
           layer = makeNull(comp, role, args.corners[i], scalePct, info, keys, i);
@@ -375,7 +375,7 @@
         }
       }
       if (outline) {
-        outline.comment = commentFor("outline", oInfo);
+        outline.comment = commentKeepingHide(outline, commentFor("outline", oInfo));
         moved.push("outline");
       } else {
         outline = makeOutline(comp, args.corners, strokeWidth, oInfo);
@@ -588,6 +588,14 @@
       return s.substring(0, last) + "," + text + "}";
     }
     return s + " {" + text + "}";
+  }
+
+  // A reused layer gets a new comment, but a hide that a measuring call still running put on it (hidden_by_tool) stays: that
+  // call's show finds its layers by the mark, and without it the layer would stay switched off for good.
+  function commentKeepingHide(layer, comment) {
+    var flag = flagOf(layer);
+    if (flag === null) return comment;
+    return addFlag(comment, flag.at, flag.by, flag.was_locked);
   }
 
   function inList(list, v) {
