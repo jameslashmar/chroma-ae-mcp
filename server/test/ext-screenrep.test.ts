@@ -4020,7 +4020,7 @@ describe("Ask first", () => {
     expect(out).toMatchObject({ ok: false, code: "ask_first_draft", outcome: "not_applied", applied: false, needs_user: true });
     expect(out.next_steps.join(" ")).toMatch(/ae_screen_draft \(action create, comp_id 1/);
     expect(out.next_steps.join(" ")).toMatch(/corners_from_draft: true/);
-    expect(out.next_steps.join(" ")).toMatch(/user_instruction set to their words/);
+    expect(out.next_steps.join(" ")).toMatch(/accept_corners: true and user_instruction set to their words/);
     expect(ae.calls).toEqual([]);
     expect(logs.join(" ")).toMatch(/Screen draft needed/);
   });
@@ -4030,20 +4030,34 @@ describe("Ask first", () => {
     draft.seat(SCREEN);
     const fromDraft = await run({ corners_from_draft: true }, true, { draft, picture: () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 }) });
     expect(fromDraft.out.ok).toBe(true);
-    const said = await run({ corners: SCREEN, user_instruction: "They are fine" }, true, { picture: lit, follow: false });
+    const said = await run({ corners: SCREEN, accept_corners: true, user_instruction: "They are fine" }, true, { picture: lit, follow: false });
     expect(said.out.code).not.toBe("ask_first_draft");
+  });
+
+  it("on: a user_instruction given for another flag does not pass the gate; accept_corners with the words does; accept_corners alone is needs_user_instruction", async () => {
+    const weak = await run({ corners: SCREEN, allow_weak_track: true, user_instruction: "ok, use the shaky track" }, true, { picture: lit });
+    expect(weak.out).toMatchObject({ ok: false, code: "ask_first_draft", outcome: "not_applied", applied: false });
+    expect(weak.ae.calls).toEqual([]);
+    const plain = await run({ corners: SCREEN, user_instruction: "go ahead" }, true, { picture: lit });
+    expect(plain.out.code).toBe("ask_first_draft");
+    const ok = await run({ corners: SCREEN, accept_corners: true, user_instruction: "Those corners are fine" }, true, { picture: lit, follow: true });
+    expect(ok.out.code).not.toBe("ask_first_draft");
+    expect(ok.out.accepted?.checks).toContain("chosen_corners");
+    const bare = await run({ corners: SCREEN, accept_corners: true }, true, { picture: lit });
+    expect(bare.out).toMatchObject({ ok: false, code: "needs_user_instruction", outcome: "not_applied" });
+    expect(bare.ae.calls).toEqual([]);
   });
 
   it("on: a user_instruction that passes the Ask first gate does not switch off the corner check: corners 12 px off are still measured and refused", async () => {
     const off = SCREEN.map((p) => [p[0] + 12, p[1] + 12] as Vec2);
-    const said = await run({ corners: off, user_instruction: "They are the corners to use" }, true, { picture: lit, follow: true });
+    const said = await run({ corners: off, accept_corners: true, user_instruction: "They are the corners to use" }, true, { picture: lit, follow: true });
     expect(said.out.code).not.toBe("ask_first_draft");
     expect(said.out).toMatchObject({ ok: false, outcome: "not_applied" });
     expect(said.out.message).toMatch(/off the surface's own straight edges/);
     expect(said.out.message).toMatch(/allow_corner_offset: true and user_instruction set to their words/);
     expect(said.ae.fns()).not.toContain("screenrepApply");
     // Only allow_corner_offset (with its own words) accepts a measured offset.
-    const accepted = await run({ corners: off, user_instruction: "Pin them as they are", allow_corner_offset: true }, true, { picture: lit, follow: true });
+    const accepted = await run({ corners: off, accept_corners: true, user_instruction: "Pin them as they are", allow_corner_offset: true }, true, { picture: lit, follow: true });
     expect(accepted.out.code).not.toBe("ask_first_draft");
     expect(accepted.out.accepted?.checks).toContain("corners");
   });
