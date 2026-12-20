@@ -114,10 +114,21 @@ export class PlanarError extends Error {
 }
 
 /**
- * A PlanarError as a tool result. A PlanarError is thrown before anything is written, so the result
- * says `outcome: "not_applied"` (an idempotent resend runs again once the cause is fixed).
+ * A PlanarError as a tool result. A PlanarError thrown before anything is written says
+ * `outcome: "not_applied"` (an idempotent resend runs again once the cause is fixed). One that
+ * carries `plateTemp` came out of withIsolatedPlate after a temporary copy of the comp was made:
+ * nothing is claimed as not applied there, and `temp_comp` reports whether the copy is gone.
  */
-export const fail = (e: unknown) => ({ ok: false as const, error: (e as PlanarError).code, outcome: "not_applied" as const, message: (e as Error).message });
+export const fail = (e: unknown): { ok: false; error: string; message: string; outcome?: "not_applied"; temp_comp?: { copy_removed: boolean; error?: string } } => {
+  const err = e as PlanarError & { plateTemp?: { copy_id: number; removed: boolean; error?: string } };
+  const message = (e as Error).message;
+  const t = err.plateTemp;
+  if (!t) return { ok: false, error: err.code, outcome: "not_applied", message };
+  const note = t.removed
+    ? ` (A temporary copy of the comp was made (comp ${t.copy_id}) and removed again.)`
+    : ` (A temporary copy of the comp was made (comp ${t.copy_id}) and is still in the project${t.error ? `: ${t.error}` : ""}. Delete it in the Project panel; its name starts with "_chroma_plate_".)`;
+  return { ok: false, error: err.code, message: message + note, temp_comp: { copy_removed: t.removed, ...(t.error ? { error: t.error } : {}) } };
+};
 
 const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const r2 = (v: number): number => Math.round(v * 100) / 100;
