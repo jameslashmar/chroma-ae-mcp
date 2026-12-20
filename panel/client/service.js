@@ -970,8 +970,8 @@
       return;
     }
 
-    // The settings menu's SAM 3 section: state, and the person's Download (with the licence accepted), Cancel and
-    // Remove. GET answers the state; POST takes { action: "download" | "cancel" | "remove", accept_license }.
+    // The settings menu's SAM section, SAM 3: state, and the person's download (Install or Add SAM 3, with the
+    // licence accepted), Cancel and Remove SAM 3. GET answers the state; POST takes { action: "download" | "cancel" | "remove", accept_license }.
     // No MCP tool reaches these: ae_segment_setup refuses to install or remove SAM 3.
     if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/sam3") {
       var mcpSam3 = getPanelMcp();
@@ -1011,8 +1011,9 @@
       return;
     }
 
-    // The settings menu's SAM 2.1 section: state, what an install would download here, and the person's Install,
-    // Cancel and Remove. GET answers the state; POST takes { action: "install" | "cancel" | "remove" }. The person's
+    // The settings menu's SAM section, SAM 2.1 and the runtime: state, what an install would download here, and the
+    // person's Install, Cancel and Remove, and the folder it goes in ({ action: "folder", folder: path | null });
+    // SAM 3 is /admin/sam3. GET answers the state; POST takes { action: "install" | "cancel" | "remove" }. The person's
     // own buttons: segment.allow_install governs only the agent's ae_segment_setup.
     if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/sam2") {
       var mcpSam2 = getPanelMcp();
@@ -1041,11 +1042,12 @@
           wantedSam2 = null;
         }
         var sam2Action = wantedSam2 && typeof wantedSam2 === "object" ? wantedSam2.action : null;
-        if (sam2Action !== "install" && sam2Action !== "cancel" && sam2Action !== "remove") {
-          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/sam2 requires JSON {action: \"install\"|\"cancel\"|\"remove\"}" } });
+        if (sam2Action !== "install" && sam2Action !== "cancel" && sam2Action !== "remove" && sam2Action !== "folder") {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/sam2 requires JSON {action: \"install\"|\"cancel\"|\"remove\"|\"folder\"}" } });
           return;
         }
         if (sam2Action === "install") answerSam2(mcpSam2.sam2.install());
+        else if (sam2Action === "folder") answerSam2(mcpSam2.sam2.setFolder({ folder: wantedSam2.folder }));
         else if (sam2Action === "cancel") answerSam2(mcpSam2.sam2.cancel());
         else answerSam2(mcpSam2.sam2.remove());
       });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // qa/segment-sam3-live.mjs: ae_segment with SAM 3, live, in After Effects. For a machine that has SAM 3, installed by a
-// person from the panel (settings menu, SAM 3, accept Meta's licence, Download). No tool installs it.
+// person from the panel (settings menu, SAM, tick Meta's licence for SAM 3, Install). No tool installs it.
 //
 //   node qa/segment-sam3-live.mjs [--dir <work dir>]
 //

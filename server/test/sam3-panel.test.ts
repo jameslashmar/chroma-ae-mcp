@@ -175,7 +175,7 @@ describe("ae_segment_setup does not install or remove SAM 3", () => {
     const { m, call } = tool();
     const out = await call({ action: "install", ...args });
     expect(out).toMatchObject({ ok: false, state: "refused", error: "sam3_install_in_panel" });
-    expect(out.message).toContain("panel settings → SAM 3 → accept the licence → Download");
+    expect(out.message).toContain("panel settings → SAM → tick the SAM 3 licence → Install");
     expect(m.sys.calls).toEqual([]);
     expect(m.downloads).toEqual([]);
     expect(fs.existsSync(root)).toBe(false);

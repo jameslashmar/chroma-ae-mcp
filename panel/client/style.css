@@ -744,10 +744,11 @@ input:focus-visible {
 .sam3-limits { margin: 4px 0; padding-left: 15px; color: var(--text); font-size: 10.5px; line-height: 1.4; }
 .sam3-accept { display: flex; align-items: center; gap: 6px; margin: 6px 0; color: var(--text-strong); font-size: 11px; }
 .sam3-accept input { margin: 0; }
-.sam3-actions { display: flex; gap: var(--gap-in); }
+.sam3-actions { display: flex; flex-wrap: wrap; gap: var(--gap-in); }
 
 /* A section's row: its button, then an "i" that explains it (what it is, how big it is here) on hover or focus. */
 .seg-row { display: flex; align-items: center; }
+.sam-path { color: var(--text-muted); word-break: break-all; }
 .seg-row .menu-item { flex: 1 1 auto; min-width: 0; }
 .info-i {
   flex: 0 0 auto;

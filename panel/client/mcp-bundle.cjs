@@ -350,10 +350,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path82) {
-  if (!path82)
+function getElementAtPath(obj, path83) {
+  if (!path83)
     return obj;
-  return path82.reduce((acc, key) => acc?.[key], obj);
+  return path83.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -612,11 +612,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path82, issues) {
+function prefixIssues(path83, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path82);
+    iss.path.unshift(path83);
     return iss;
   });
 }
@@ -1149,16 +1149,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path82 = []) => {
+  const processError = (error63, path83 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path82, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path83, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else {
-        const fullpath = [...path82, ...issue2.path];
+        const fullpath = [...path83, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1197,17 +1197,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path82 = []) => {
+  const processError = (error63, path83 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path82, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path83, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else {
-        const fullpath = [...path82, ...issue2.path];
+        const fullpath = [...path83, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1246,8 +1246,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path82 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path82) {
+  const path83 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path83) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -19279,13 +19279,13 @@ function resolveRef(ref3, ctx) {
   if (!ref3.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path82 = ref3.slice(1).split("/").filter(Boolean);
-  if (path82.length === 0) {
+  const path83 = ref3.slice(1).split("/").filter(Boolean);
+  if (path83.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path82[0] === defsKey) {
-    const key = path82[1] === void 0 ? void 0 : decodeJSONPointerSegment(path82[1]);
+  if (path83[0] === defsKey) {
+    const key = path83[1] === void 0 ? void 0 : decodeJSONPointerSegment(path83[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref3}`);
     }
@@ -33214,8 +33214,8 @@ async function runGuardedWrite(ctx, spec) {
     throw withOutcome(new BridgeError({ kind: "evalscript_error", op_id: opId, message }), sent ? "unknown" : "not_applied", spec.label, checkpointPath);
   }
 }
-function expectThat(mismatches, ok, path82, expected, actual, message) {
-  if (!ok) mismatches.push({ path: path82, expected, actual, message });
+function expectThat(mismatches, ok, path83, expected, actual, message) {
+  if (!ok) mismatches.push({ path: path83, expected, actual, message });
 }
 var init_write_runner = __esm({
   "src/tools/ext/write-runner.ts"() {
@@ -34230,7 +34230,7 @@ var init_content_generated = __esm({
         "SKILL.md": '---\nname: ae-rig-effects\ndescription: "Build custom effects (pseudo effects: one effect with many controls in folding groups) in After Effects, and convert a layer\'s loose Expression Controls into one, with ae_rig_effect. Load before building or converting a rig\'s controls with ae_rig_effect."\nmetadata:\n  version: "1.0.0"\n---\n\n# Custom effects for rigs\n\nA custom effect (a "pseudo effect") is one effect on a layer that holds many controls: sliders with\nreal ranges, checkboxes, colours, popups, in folding groups. It replaces a pile of loose Expression\nControls on a controller null. Two jobs:\n\n- **Build** one from a spec and add it to a layer (`ae_rig_effect` action `build`).\n- **Convert** the loose Expression Controls already on a layer into one, keeping values, keyframes\n  and expressions, and rewriting every expression that read the old controls (action `convert`).\n\n`read` looks at an applied effect, an .ffx file or the saved effects (action `read`).\n\n## Reaching the tool\n\n`ae_rig_effect` is **not** a core tool. It sits in the `rig_paths` group, so on the default toolset\nreach it through the meta-tools:\n\n- `ae_search_tools { query: "custom effect" }` (or `group: "rig_paths"`) to find it.\n- `ae_get_tool_schema { name: "ae_rig_effect" }` for the full schema. Read it before first use.\n- `ae_invoke_tool { name: "ae_rig_effect", arguments: { action: "build", ... } }` to call it. The\n  member names `ae_rig_effect_build`, `ae_rig_effect_convert` and `ae_rig_effect_read` work too, with\n  the same arguments minus `action`. If the full toolset is loaded, call them directly.\n\nEvery write takes `expect`: `{ project_path, comp_id? }`. Copy `project_path` from `ae_status`\nexactly as it comes back (the open .aep\'s path, or the marker it gives for a project never saved).\nNever type a marker yourself. Give each write a unique `idempotency_key`. Read state again before\nwriting: the person may be editing live.\n\n## Build, convert, or re-apply\n\n- **Build** when the controls are new: a fresh rig, or a clean version of an old one.\n- **Convert** when the layer already has loose Expression Controls and expressions point at them.\n  Convert keeps the animation and fixes the expressions. Never rebuild by hand what convert can do.\n- **Re-apply a saved effect** (`saved: "Hex Rig"`) to give another layer the same effect. See Saving.\n\n## The control vocabulary\n\nEvery control has `type` and `name`. Fields not listed for a type are refused. Examples:\n\n```json\n{ "type": "slider", "name": "Size", "default": 50, "valid_min": 0, "valid_max": 500,\n  "slider_min": 0, "slider_max": 200, "precision": 1 }\n{ "type": "slider", "name": "Mix", "default": 100, "valid_min": 0, "valid_max": 100, "precision": 0, "percent": true }\n{ "type": "angle", "name": "Rotation", "default": 0 }\n{ "type": "checkbox", "name": "Enable Glow", "default": true, "label": "On" }\n{ "type": "color", "name": "Tint", "default": "#FF8800" }\n{ "type": "point", "name": "Origin", "default": [50, 50] }\n{ "type": "popup", "name": "Shape", "items": ["Circle", "Square", "(-", "Star"], "default": 1 }\n{ "type": "layer", "name": "Target", "default_self": true }\n{ "type": "group", "name": "Shape", "controls": [ { "type": "slider", "name": "Size" } ] }\n{ "type": "label", "name": "Timing" }\n```\n\nNotes per type:\n\n- **slider**: defaults valid -1000000 to 1000000, slider 0 to 100, precision 2. `percent` shows a %,\n  `pixel` shows px; not both. The slider range must sit inside the valid range, and the default\n  inside the valid range.\n- **angle**: degrees.\n- **checkbox**: `label` is the text beside the box (up to 31 ASCII characters, same rules as names).\n- **color**: `[r, g, b]` in 0..1, or `"#RRGGBB"`. Default white.\n- **point**: a default in **percent of the comp\'s size** (50, 50 is the comp\'s centre), not pixels.\n  It is the comp\'s size whatever the layer\'s: [25, 75] in a 1920x1080 comp is 480, 810.\n- **popup**: `items` are the choices; `"(-"` is a separator line. `default` is a **1-based** item\n  number and must not point at a separator. Items must be unique and not contain `|`.\n- **layer**: a layer picker. Default None, or `default_self: true` for the layer the effect goes on\n  (the tool sets it after applying, because After Effects ignores that default in a preset).\n- **group**: folds its `controls`. Groups nest up to 8 deep.\n- **label**: a line of text that works as a sub-heading. It has no value.\n- Every value control but the layer picker takes `keyframes: false` (no stopwatch). Slider, angle,\n  colour, point and popup also take `hold: true` (hold keyframes only).\n\n**Not supported yet** (a spec that sets them is refused): `point3d`, `invisible`, `collapsed` groups,\ndimmed labels (`dim`), a slider with percent and pixel together, and angle or point defaults beyond\n32767. A spec may hold at most 300 parameters; a group or label counts as two. Convert refuses a\n3D Point Control for the same reason: leave it out of the sections and it stays on the layer.\n\n## Laying out the sections\n\nOrder sections the way an animator works: the main look first, then shape, then timing, then colour,\nthen advanced options last.\n\n- 3 to 8 controls per group. More than that, split the group.\n- Use labels as sub-headings inside a long group.\n- Keep only the 1 to 3 most used controls at the top level, above the groups.\n- Names are short and in Title Case: 31 ASCII characters at most, no `"` and no `\\`. No leading or\n  trailing space.\n- Names are unique across the whole effect, **group and label names included**. "Size" the slider\n  and "Size" the group clash.\n- The effect\'s name is up to 63 characters, with no `"` or `\\`. Pick it once: expressions use it.\n\n## Ranges\n\n- `valid_min` / `valid_max` are what the rig can take. `slider_min` / `slider_max` are the useful\n  range an animator drags through. Typing a value past the slider range still works inside the\n  valid range.\n- Precision 0 for counts and indices. 1 or 2 for sizes and distances. `percent: true` with precision 0\n  for 0 to 100 mixes.\n- Do not leave the valid range at the default of plus or minus a million when the rig breaks outside\n  a sensible range.\n- Convert widens a slider so its current value and keys fit and reports it in `notes`. A value outside\n  an explicit valid range is a refusal.\n\n## Convert workflow\n\n1. Inspect the layer to get the exact control names: `ae_rig { action: "list" }` or\n   `ae_get_layer_props`. Names are matched exactly.\n2. Plan the grouping on paper: sections in the order above.\n3. Run convert with `dry_run: true`. It changes nothing and writes no file. A grouping the server\n   can\'t use comes back at once as `error: "bad_args"` with `problems` (a name that is not an\n   Expression Control on the layer, a name listed twice, a value outside a range, a dropdown with\n   unreadable items). Otherwise read:\n   - `ok` and `refusals`: what the host refuses (a locked layer, an effect of that name already on\n     the layer, an expression that reads another effect of the layer by number when that number\n     would change, a project too big to search). Fix these first.\n   - `expressions_to_rewrite`: how many expressions will change.\n   - `unresolved`: references it could not rewrite (see below).\n   - `index_refs`: references by number (`effect(9)`) that point at nothing, or that it can\'t place.\n   - `left_loose`: Expression Controls on the layer that are in no section and stay.\n4. Fix what needs fixing, then run again without `dry_run`, with `expect`.\n5. Read the result and fix by hand what it lists.\n\nThe spec is only:\n\n```json\n{ "action": "convert", "comp_id": 12, "layer": { "name": "CTRL" }, "name": "Rig Controls",\n  "sections": [ { "controls": ["Master Scale"] },\n                { "name": "Shape", "controls": ["Width", "Height", "Roundness"] },\n                { "name": "Timing", "controls": ["Delay", "Speed"] } ],\n  "overrides": [ { "control": "Roundness", "valid_min": 0, "valid_max": 100, "percent": true, "precision": 0 } ] }\n```\n\n`sections[].name` is the group; leave it out for top-level controls. `controls` are the **old**\nnames in order. `overrides` (optional, per control): `name` (rename), `valid_min`, `valid_max`,\n`slider_min`, `slider_max`, `precision`, `percent`, `pixel`, `items`. Types, values, keyframes and\nexpressions are read by the host from the controls. Do not type them.\n\nA dropdown\'s items cannot be read on older After Effects: give `items` for it in `overrides`.\nA control whose old name breaks the naming rules needs a new `name` in overrides.\n\n**Scope.** `scope: "project"` (default) rewrites expressions in every comp. `scope: "comp"` rewrites\nonly the layer\'s comp: use it when other comps use a different layer with the same names.\n\n**What gets rewritten** (to the by-name form, `effect("Rig Controls")("Width")`): `effect("Name")(1)`,\n`effect("Name")("Slider")`, `.param(1)`, `thisComp.layer("X").effect("Name")(1)`,\n`comp("C").layer("X").effect(...)`, a variable assigned once and used as the effect, and a\nby-index `effect(3)(1)` on the same layer.\n\n**What is left and listed** under `unresolved`: names built at run time (computed), a variable\nassigned more than once, a layer or comp name that is ambiguous, lookups other than `effect()`, and\ncontrols read inside a template string. Fix these by hand.\n\n**Refused until fixed:** an expression that reads one of the layer\'s other effects by number, as in\n`effect(4)("Blurriness")`, when removing the old controls would change that number. It would read a\ndifferent effect afterwards with no error. Change it to read by name (`effect("Gaussian Blur")`), then\nconvert.\n\n**Undo.** The whole convert is one undo step: Ctrl+Z reverts it. If something fails before the old\ncontrols are removed, the host puts everything back itself ("rolled back"); after that point it\nsays "partly applied; use Undo".\n\n## Reading the results\n\nResults are short by default. Fields you may see:\n\n- `controls`, `sections` (one line per section: its name and a count), `read_with` (how an expression\n  reads a control). `controls` counts only controls with a value, never groups or labels. A section\n  is a top-level group, or a run of top-level controls (name null); a group inside a group counts\n  toward its top-level section, so a Shape group holding 2 controls and a Corner Detail group of 2\n  reads as Shape: 4. With `detail`, each section lists its control names instead of a count.\n- `read` on an applied effect takes the layout from the spec when this server built the effect\n  (`built_here: true`), and otherwise from After Effects\' parameter list; `layout_note` says when\n  that list\'s groups don\'t pair up and the sections are a guess. In that list an empty group looks\n  like a label, so it is not shown as a section.\n- `converted`, `keys_copied`, `expressions_moved`, `expressions_rewritten`, `removed` (convert).\n- `failures` (only things that went wrong), `expression_errors` (expressions that now error),\n  `still_naming_old_controls` (expressions that still name a removed control: fix by hand).\n- `unresolved`, `index_refs`, `left_loose`, `warnings`, `notes`.\n- Every list shows at most 10 entries. When there are more, a field of the same name with `_total` on the end (`failures_total`) has the count.\n- `param_mismatches` (build): a control After Effects lists under another name or index.\n- `selection_restored`, `layers_added`, `ffx_path`. `stray_layers_removed` comes with `detail`.\n\nPass `detail: true` to get everything: every control, every reference, the full read-back. Use it\nwhen a short result does not explain a failure. Do not use it by default.\n\n## Saving and reusing\n\n- `save_as: "Hex Rig"` on a build or a (non-dry) convert saves the effect. `save_scope: "project"`\n  (default) saves in the project\'s Chroma folder: for `D:/Jobs/Show.aep` the folder is\n  `D:/Jobs/Chroma/MCP/Show effects/`. `"global"` saves for every project, in the data folder. An\n  unsaved project cannot save with project scope.\n- Effects saved by earlier versions, in `D:/Jobs/Show chroma effects/` beside the .aep, are still\n  listed, read and applied, with `old_folder: true`. Nothing is written there, and their names stay\n  taken for the project.\n- **Names are never overwritten.** A taken name is refused: choose another.\n- `build { saved: "Hex Rig" }` applies a saved effect to another layer. The project\'s saved effect is\n  found first (its Chroma folder, then the old folder), then the global one.\n- `convert { saved: "Hex Rig" }` applies the same grouping to another layer that has loose controls\n  with the same names. It refuses if values do not fit the saved ranges, or a name is missing.\n  Give `saved` alone, with no `name`, `sections` or `overrides`.\n- `read { list_saved: true }` lists saved effects. `read { saved: "Hex Rig" }` shows one.\n- A saved effect keeps its **match name**, so every layer it goes on carries the same effect.\n\n## Expressions\n\n- Read controls by name, effect name first: `effect("Rig Controls")("Width")`. `read_with` in the result shows the\n  form.\n- **Never by index.** A group takes two indexes (start and end), a label takes two, so index N is\n  not the Nth control.\n- **Renaming the effect breaks expressions** that name it. Choose the name once.\n\n## Limits and caveats\n\n- After Effects cannot create a pseudo effect by script. The server writes a preset (.ffx) and the\n  host applies it. Every build gets a **new match name**, so an effect built twice is two different\n  effects. To get the same effect on several layers, save it and re-apply the saved one.\n- Applying selects the layer for a moment and restores the selection. A stray solid that a preset\n  can leave is removed (`layers_added` shows it).\n- A converted control that cannot take keyframes (for example a layer picker) reports dropped keys\n  under `failures`.\n- Convert looks through every expression in the project (the layer\'s own comp first). If that search\n  stops early (a very big project, or 45 seconds), convert refuses rather than remove controls that\n  unseen expressions may read. `scope: "comp"` gets through when no other comp reads the controls.\n- The .ffx writer was worked out from Adobe\'s own presets. If a build fails with `apply_failed` or\n  After Effects says the preset is damaged, keep the `ffx_path` from the error and report it.\n- Always run a dry run before a real convert on a production project, and read `failures`,\n  `expression_errors` and `still_naming_old_controls` afterwards.\n'
       },
       "ae-segmentation": {
-        "SKILL.md": '---\nname: ae-segmentation\ndescription: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface\'s track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3 (the person installs it in the panel), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user\'s own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer."\nmetadata:\n  version: "1.1.0"\n---\n\n# Segmentation: a matte of what passes in front\n\nA hand crosses a replaced screen. A person walks past a sign, a wall or a truck side that gets a new\npicture. What is in front needs a matte, and you make it: do not ask the user for a roto layer.\n\n- `ae_segment` runs SAM 3 or SAM 2.1 on this machine (nothing is uploaded). From a name, a box or a\n  few clicks on one frame it follows each object through the range and adds one matte layer per object, named\n  `<name> SEG <object>`: run `screen`, object `hand` gives `screen SEG hand`.\n- `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the\n  surface\'s track.\n- `ae_occluder_matte` takes it as `seg_layer` and makes the final soft edge against the surface\'s\n  clean look.\n\nA raw SEG layer is not a final edge (section 7). After Effects\' own Object Matte and Roto Brush cannot\nbe scripted, so you cannot run them. A roto layer the user made is still accepted wherever it was\n(section 8).\n\nSome tool notes still say a hand or a person needs a roto layer of the user\'s own\n(`ae_screen_replace`, `ae_screen_foreground`\'s `not_a_key_screen`, `ae_garbage_matte`). Read them as\nthis workflow: make the matte with `ae_segment`, and ask for the user\'s roto only in the cases of\nsection 8.\n\n## Reaching the tools\n\nNone of these is a core tool. `ae_segment`, `ae_occluder_matte`, `ae_track_multi` and\n`ae_screen_foreground` are in the `tracking_patching` group, `ae_annotate_frame` in `review`. On the\ndefault (core) toolset find them with `ae_search_tools { pattern: "^ae_segment" }` (or a `query` such\nas "keep in front"), read a tool\'s schema with `ae_get_tool_schema { names: [...] }` before its first\nuse (the schema has the last word on field names), and call it with\n`ae_invoke_tool { name, arguments }`. On the full toolset call them directly: there\n`ae_track_multi` is listed as `ae_track { action: "multi" }` and `ae_screen_foreground` as\n`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`.\n\n`ae_segment`, `ae_occluder_matte` and a track with `holdout_layers` take\n`expect: { project_path, comp_id }` (the path from `ae_status`) and a new `idempotency_key` on every\ncall. The `ae-live-session` skill has the rules for writes.\n\n## Which tool for which shot\n\n| The shot | Do |\n|---|---|\n| Something crosses a green or blue screen | `ae_screen_foreground`: a key gives the edge. No segmentation. |\n| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. |\n| The user already has a roto layer of it | Use theirs: section 8. |\n| No tracked surface behind the object (a title behind a person, a new sky behind hair) | A SEG layer is a holdout or garbage matte there, not a final edge. Say so before you start: sections 7 and 8. |\n\n## 1. The runtime, and the one-time install\n\nSegmentation needs a local runtime: Python, PyTorch and the SAM 2.1 weights. Without it `ae_segment`\nanswers `segment_runtime_missing` (with `message` and `missing`) before it renders or changes\nanything. Then:\n\n0. Installing is a setting only the user can switch on: `segment.allow_install`, off by default,\n   shown as `settings.allow_install` in `status`. While it is off, `install` refuses\n   (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`, and no MCP\n   tool can change it (the panel\'s route for it sits behind the same Bearer token as the MCP, so a shell\n   could reach it; the chat confirmation, `user_confirmed`, is the guard for that). If the user agrees to the install, tell them to tick "Allow segmentation\n   install" in the settings (gear) menu of the Chroma AE MCP panel (or set\n   `"segment": { "allow_install": true }` in `settings.json`; the refusal names the file), then\n   call install. Never edit `settings.json` yourself.\n1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install\n   downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.\n   If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why\n   (`reason`) and go to section 8. If `install.can_install` is false, `install.refusal` says why (too\n   little free space, a Windows folder path too long for PyTorch\'s files): tell the user what it says\n   and what would fix it. An older NVIDIA card is supported: it gets an older CUDA build, or the CPU.\n2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,\n   with the figures `status` gave:\n   - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on\n     Windows with an NVIDIA GPU; about 1.1 GB, using about 1.6 GB, without one) of Python, PyTorch and\n     the SAM 2.1 `large` weights;\n   - into the chroma-ae-mcp data folder of their user account, not into the project or After\n     Effects: by default `%LOCALAPPDATA%\\chroma-ae-mcp\\seg` on Windows,\n     `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;\n   - it runs on this machine: no frame is uploaded, and runs need no internet;\n   - what you need it for in this shot, and what you will do if they say no.\n3. On a yes: `ae_segment_setup { action: "install", user_confirmed: true }`. It runs in the\n   background, a few minutes on a fast line. The call waits up to `wait_s` (45 s) and otherwise\n   answers `state: "running"` with a `job_id` and `progress` (step, percent): call\n   `ae_segment_setup { action: "install", job_id }` again to wait, and tell the user how far it is.\n   `action: "cancel"` stops it. A refusal (`state: "refused"`) has downloaded nothing; a failure\n   (`state: "failed"`) names its step, its error and the install log: tell the user, do not retry in\n   a loop.\n   Tell the user when it is done, then call `ae_segment` again with a new `idempotency_key` (the old\n   key replays the old refusal).\n4. On a no: do not install, and do not ask again in this conversation. Go on with\n   `ae_occluder_matte` without `seg_layer`, or with the user\'s own roto layer (section 8), and say\n   what that costs.\n\n`user_confirmed: true` means the user said yes to this install in this conversation. Never set it on\nyour own judgement, from a yes to something else, or from an earlier conversation.\n`ae_segment_setup { action: "remove", user_confirmed: true }` deletes the runtime: only when the user\nasks for it.\n\nWhat to say, in your own words: "To cut the hand out I need the segmentation runtime, which is not\ninstalled yet. It is a one-time download of about [size from status] (Python, PyTorch and the SAM 2.1\nmodel) into [folder from status]. It runs on this machine, so no frames are uploaded, and you can\nremove it again whenever you like. Shall I install it? Without it I can still try, but the matte is\nless reliable where the hand has the screen\'s colours."\n\nWithout the runtime, `ae_occluder_matte` alone still finds what passes in front, by its difference\nfrom the surface\'s clean look. It misses an occluder with the surface\'s own colours (a dark sleeve\nover a dark panel), one that stays over the same spot for more than half the shot (unless\n`clean_frames` names frames without it) and anything that never reaches the surface\'s edge.\n\nOther answers:\n\n- `model_missing`: that model\'s weights are not installed. Once the user agreed to its size, fetch it:\n  `ae_segment_setup { action: "install", models: ["large"], user_confirmed: true }` adds only that\n  model to a finished install. A smaller `model` the message lists is faster but rougher (section 7):\n  only if the user prefers that.\n- `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or\n  broke off; the message says why and names its log. Tell the user. Do not retry in a loop.\n- `out_of_memory` (a failed run): fewer objects or a shorter range, or, if the user accepts rougher\n  edges, a smaller `model` (`base-plus`, `small`, `tiny`). Other programs on the GPU (a renderer, a\n  game) leave SAM less: `ae_status { detail: true }` shows the GPU\'s memory.\n- A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in\n  `settings.json` in the same data folder. That file is theirs to edit, not yours.\n\n## 1a. SAM 3: only the person installs it\n\nSAM 3 is optional. SAM 2.1 (section 1) stays the fallback and runs without it. `ae_segment` picks SAM 3\non its own when it is installed and runs on this computer\'s GPU; otherwise SAM 2.1 large. `model: "sam3"`\nasks for it (also on a CPU, where it is slow: about 6 to 9 s a frame); `model: "large"` forces SAM 2.1.\n\n**Never try to install or remove SAM 3.** `ae_segment_setup` refuses both (`sam3_install_in_panel`,\n`sam3_remove_in_panel`), and there is no other way for you: do not download the weights yourself, do not run\nthe helper\'s fetch, do not edit `settings.json`, do not press the panel\'s button for them. Accepting Meta\'s\nlicence is the person\'s act. When they want SAM 3, tell them where the button is:\n\n> Open the Chroma AE MCP panel\'s settings (gear) menu, open SAM 3, read the licence, tick "I accept Meta\'s\n> SAM License" and press Download (3.44 GB). No Hugging Face account is needed.\n\nSAM 3 is Meta\'s, under the SAM License (a custom licence, not Apache-2.0 like SAM 2.1). Its files come from\na public, unmodified copy of Meta\'s files. Only if that copy is gone does the panel need the person\'s own\nHugging Face access to `facebook/sam3` and `hf auth login`; the panel\'s message then says so. You never ask\nfor, see or handle a token. The panel downloads it only where an NVIDIA GPU is found (Apple GPUs are refused\nhere because it was never tried there; a GPU too small is refused at run time with `sam3_gpu_too_small`).\nSAM 3.1 is not used: its repository holds Meta\'s own checkpoint format, not the transformers format this\nruntime loads.\n\n`ae_segment_setup { action: "status" }` shows `sam3`: whether it is installed, the revision, size, source\nand licence. To remove the whole runtime while SAM 3 is installed, the person removes SAM 3 in the panel\nfirst.\n\n## 2. Prompts: say which thing\n\nFirst choose the kind of prompt:\n\n- **A thing that has a name** ("the hand", "phone screen", "the person in the red coat"): a **text\n  prompt**, `{ name, text: "the hand" }`, section 2a. SAM 3 finds every instance of it and tracks each.\n  Prefer it: you do not have to read coordinates off a half-size picture, and a wrong coordinate is how\n  the wrong thing gets cut out.\n- **A thing that has no name** (a shadow, a patch of surface, one of ten identical cups, a part of an\n  object): a **box** or **clicks**, below. They work with SAM 3 and SAM 2.1.\n\nA box or click prompt marks the object on one frame. SAM follows it through the range, forwards and\nbackwards, and finds where it enters and leaves.\n\n- **The frame** (`time`, comp seconds): one where the object is whole, sharp and clear of its\n  surroundings. Not the frame it enters on, not its fastest motion. It must lie between `start` and\n  `end`.\n- **Look first.** `ae_annotate_frame { comp_id, time, grid: 100 }` draws the frame under a grid ruled\n  in comp pixels, and `zoom` (a region in comp px) enlarges a part of it: read the box off the\n  rulers. `ae_snapshot_frame`\'s picture at `path` is half size by default: double what you read off\n  it. Prompts are comp pixels at full size. A box off the comp is refused; a box in the wrong place\n  is not.\n- **A box** `{ left, top, right, bottom }` round the whole object on that frame, a few pixels loose.\n  Prefer it: a box says how much of the thing you mean.\n- **Points** `[{ x, y, label }]`, up to 10: `object` on it, `background` on what is not it. With a\n  box they refine it: a `background` click on the piece of surface or the neighbour inside the box.\n  Without a box give at least one `object` click, and expect SAM to guess the extent (the finger, the\n  hand or the arm).\n- **One object for what moves as one**: a hand with its sleeve and the phone it holds, a person with\n  their bag. Two objects that touch leave 2 to 5 px between them that belong to neither.\n- **Separate things are separate objects** (two passers-by): 1 to 8 a call, each with its own `name`\n  and its own `time`.\n- **`from_occluders: { track, region }`** in place of `prompts`: the tool finds what stands in front\n  of the tracked surface (the surface\'s `track` and `region`, as for `ae_occluder_matte`, with its\n  `ref_time` and `clean_frames`) and prompts SAM itself: `max_objects` (default 6, up to 8), the\n  largest first, each on the sampled frame where it shows best. It reads every `sample_every`-th frame\n  (default 4, at most 64 frames), checks SAM\'s mattes against what it detected and runs SAM once more\n  with prompts where SAM missed a part. Besides `<name> SEG occluder 1` and so on it adds\n  `<name> SEG all`, every object in one matte: that is the layer for `seg_layer`. Use it when several\n  things cross, or when you cannot tell from one frame what will. Give your own `prompts` for one\n  particular thing, or before there is a track. Its result\'s `auto` says what it found (`objects`,\n  `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed\n  (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.\n\n## 2a. Text prompts (SAM 3)\n\n`prompts: [{ name: "hand", text: "the hand" }]`. No `time`, no box. The whole range is searched: SAM 3\nfinds every instance of the phrase on every frame and follows each, with a stable instance id, a score\nand the frames it is on. Short noun phrases work best ("hand", "phone screen", "red car"); one phrase,\none kind of thing. A phrase for something not in the shot finds nothing (`no_instances`): try another\nword, or use a box.\n\nWhich instances to keep, per prompt:\n\n- `select: { mode: "best", n: 1 }`: the highest scores. `{ mode: "nearest", point: {x, y}, time }`: the one\n  nearest a point you read off the frame (`ae_annotate_frame` grid, comp px, full size): this is how\n  "the hand over the screen" is told from another hand. `{ mode: "inside", box, time }`: the one in a\n  box. `{ mode: "ids", ids: [..] }`: instance ids from an earlier run (same model and frames give the\n  same ids). `{ mode: "all" }`: every instance.\n- `box` (with `time`) on a text prompt only limits where instances are accepted: those whose centre is\n  inside it on that frame. `min_score` drops weak ones.\n- `layers: "separate"` (default): one layer per kept instance, `<name> SEG <object> <id>`, so each can be\n  used or left out; `"combined"`: one layer per phrase, the union of its kept instances.\n- `max_instances` (default 8) bounds the instances tracked at once.\n\n**When several instances come back and you gave no `select`, nothing is written.** The answer is\n`state: "needs_choice"`, with the message first, `instances[]` (id, score, `first_time`, `last_time`,\n`box` in comp px) and `review_path`. Do not pick one yourself without looking: open the sheet, which\nshows each instance outlined in its own colour and labelled `#id score` on several frames, decide which\none the shot means (ask the user when the sheet does not make it clear), and run again with that\n`select`. The second run costs the same time as the first. One instance found needs no choice.\n\nAfter a written run, `instances[]` lists every candidate, kept or not (`dropped_because`), and the review\nsheet shows the kept ones with a solid outline and the others dotted and marked `(not kept)`. **Look at\nit every time**: a text prompt can name the right kind of thing and still pick the wrong one of them.\nThe flags and `islands` of sections 4 and 5 still apply to each kept instance\'s matte; `faint` is not\nraised for text instances. A score is the detection score on the frame the instance was first found and\ndoes not change after. Clear objects scored 0.85 to 0.97 in the tests; a find near 0.5 can be a stray\nsliver of a mask, so when the shot has one obvious thing of that name, `min_score: 0.7` keeps such finds\nout of the choice (they are still listed, as dropped). An instance hidden for a few frames (behind\nsomething) keeps its id when it comes back: its ranges have a gap there.\n\nText prompts need SAM 3 (section 1a). Without it `ae_segment` answers `text_needs_sam3` and says what\nis missing; then use a box or clicks (SAM 2.1), or tell the person where the panel\'s SAM 3 Download button is (section 1a).\n\n## 3. The run\n\n```\nae_segment {\n  "comp_id": 12,\n  "name": "screen",\n  "prompts": [{ "name": "hand", "time": 3.2,\n                "box": { "left": 812, "top": 440, "right": 1105, "bottom": 790 } }],\n  "start": 2.0, "end": 6.5,\n  "hide_layers": [{ "name": "screen INSERT" }],\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 12 },\n  "idempotency_key": "seg-screen-hand-1"\n}\n```\n\n- **Range.** `start` and `end` default to the work area; at most 3000 frames a run. Cover every frame\n  on which the object is over the surface: a frame outside the range has no matte, so nothing is\n  held out or kept in front there. Do not cover more: every frame is rendered and segmented.\n- **`hide_layers`.** SAM sees the comp as it renders. Switch off what covers the object: the insert\n  already on the screen, a grade that hides it. Earlier SEG layers and the layers of\n  `ae_occluder_matte` are switched off for you.\n- **A saved project.** The mattes are PNG sequences in the project\'s `Chroma/MCP` folder. An unsaved\n  project is refused: ask the user to save.\n- **Two phases.** After Effects first renders every frame of the range. That holds the queue: no\n  other tool call runs meanwhile, for at most `max_seconds` (540). Then SAM runs in the background and\n  After Effects is free.\n- **Speed.** Measured on HCW\'s U-Haul Walk plate on an RTX 3080 Ti: the render about 2 frames a\n  second, SAM (`large`) about 6. So 540 s renders about 1000 frames of a light comp. A machine\n  without a GPU runs `large` on the CPU, about 9 s a frame: the answer\'s `estimate` (`seconds`, and\n  `up_to_seconds` with `from_occluders`) says how long. Tell the user before you wait on it, and keep\n  the range short. A `running` answer\'s `progress` (`phase`, `done`, `total`, `seconds`) shows the\n  pace. `from_occluders` first spends a few seconds of CPU on each sampled frame (`phase` "clean look"\n  and "detect").\n- **`render_budget`**: the range did not render in time, and the message says how many frames fit.\n  Split the range into runs, each with its own `name` and a prompt on one of its own frames.\n- **Waiting.** A call waits up to `wait_s` seconds (default 45, at most 60). If SAM is not done it\n  returns `state: "running"` with a `job_id`: call again with `{ job_id, expect }` until `state` is\n  `"written"`. Do not start a second run of the same thing meanwhile.\n  `{ job_id, cancel: true, expect }` stops a run and writes nothing; a run that had already finished\n  stays unwritten until a call without `cancel`.\n- **A new `idempotency_key` on every call**, the `job_id` calls included. The same key with the same\n  arguments returns the first answer again (`idempotent_replay: true`), and a replayed `running`\n  never finishes.\n- `unknown_job`: runs live in memory until the panel restarts. Start again without `job_id`.\n- A run that finished but whose layers were not written says so: call again with its `job_id`. A\n  `job_id` already written returns its result again with `already_written: true` and writes nothing.\n\nThe write adds one layer per object at the top of the comp, switched off, starting exactly on the\nrun\'s first frame, in one undo step (all or nothing). With `replace_existing` an object\'s earlier\nlayer gets the new sequence in place: its effects and the layers that use it as a track matte stay.\nEarlier sequence folders are never deleted (undo and saved versions may read them); the result\'s\n`notes` name them for the user. Leave the layers as they are: off, not moved, scaled, rotated,\nparented, time-stretched, time-remapped or made 3D. `seg_layer` reads their files frame by frame from\nthe layer\'s start and refuses (`bad_args`, naming what to undo) a layer changed in any of those ways.\n\n## 4. Read the result, then look at it\n\n`state: "written"` gives the run\'s `range` (comp seconds) and, per object in `objects[]`:\n\n- `layer`: the layer\'s name. Copy it from here for the next tools.\n- `first_time`, `last_time`, `frames_present`: where SAM found it. Compare with the shot: does it\n  enter and leave where you see it enter and leave? Null times mean it was never found: the prompt\n  missed.\n- `flagged[]`: stretches `{ from, to, worst, flags }`, in comp seconds; `flag_counts` counts the\n  frames per flag.\n- `at_frame_edge`: where it touches the frame\'s edge. Not a fault.\n- `islands_removed`: parts SAM was unsure of that the run took out (`clean`, on by default).\n- `corrections`: each `more` prompt and how it was applied (`refined`, or `memory` on an older\n  transformers, where a background click alone does less).\n\n| Flag | It means | Usual cause |\n|---|---|---|\n| `gap` | Absent between frames where it is present. | It went behind something (fine), or SAM lost it. |\n| `jump` | Its area changed by over 35% while it hardly moved. | It took in a neighbour or a piece of the surface, or dropped a part. |\n| `pop_spike` | Its outline flickered by more than a pixel for one frame. | Fast blurred motion, or a leak that comes and goes. |\n| `faint` | SAM barely sees it. | Nearly out of frame or nearly hidden, or it is no longer the object. |\n| `islands` | Parts SAM was unsure of were removed (the sheet boxes the largest in yellow). | Background beside the object (fine), or a real part SAM doubted: add an `object` click there with `more`, or run with `clean: false`. |\n\nFlags only say where the matte changed oddly from frame to frame. A matte that steadily follows the\nwrong thing has none. So, flagged or not:\n\n**Open the PNG at `review_path` and look at it** before you say anything about the matte or pass the\nlayer on. It holds up to 6 close crops: the worst frame of each flagged stretch first, then frames\nspread over the object\'s time in the shot. Magenta is the matte\'s 50% edge. The cyan band is its\nsoft fringe: how sure SAM is, not how soft the edge is. A tile\'s label is `f<i> <object> <flags>`,\nwhere `i` counts frames from the run\'s first frame: its comp time is `range[0] + i / fps`.\n\nOn every tile:\n\n1. Is the whole object inside the magenta line: fingertips, the sleeve, what it holds?\n2. Is anything else inside it: a piece of the surface, the bezel, a neighbour?\n3. Is the line on the object\'s edge? About 2 px inside a blurred edge is expected (section 7). A line\n   that cuts across the object is not.\n\nIf `review_path` is null the sheet could not be made: say so, and judge the matte in the comp after\n`ae_occluder_matte` instead. `stats_path` holds every frame\'s numbers.\n\n## 5. Corrective prompts\n\nFix a stretch the sheet shows to be wrong, flagged or not, by running again with one more prompt on\nits worst frame.\n\n- The same call, without `job_id`: the same `name` and `prompts`, `replace_existing: true`, and on\n  that object `more: [{ time, box?, points? }]` with `time` set to the stretch\'s `worst` (or the\n  tile\'s frame). Up to 8 `more` entries per object.\n- Look at that frame first, as in section 2: the object has moved since the first prompt.\n- Every `more` entry needs a box or at least one point, of either label. It refines the mask the\n  track already has on that frame (SAM 2\'s own correction), and the run tracks again from it.\n  - A leak: a `background` click on the leak is enough.\n  - A lost part: an `object` click on the part; a box round the whole thing if more is wrong.\n  - A `gap` while it is in view: a box round it.\n- Put all corrections into one rerun: the whole range is rendered and segmented again each time.\n- After a `from_occluders` run, take its `auto.as_prompts`: the prompts it made, in `prompts` form\n  (named `occluder 1` and so on). Add your `more` entry to the wrong object and run again with them\n  as `prompts`. Under the same `name` with `replace_existing: true` the object layers get the new\n  sequences in place, but `<name> SEG all` goes (a run with `prompts` writes no union): pass the\n  object layers to `seg_layer` instead (up to 4).\n- Not every flag is a fault. Leave a `gap` while it is behind something, `faint` on its last frames\n  in view, and a `pop_spike` on a fast move whose outline is still on the object.\n- Do not chase the edge with prompts. They settle which thing is the object; the inset on blurred\n  edges and the filled thin gaps are the model\'s limits (section 7).\n- Read the new result and look at the new sheet. After two rounds that did not fix a stretch, stop:\n  show the user the tile and offer the choices in section 8.\n\n## 6. Use the layer\n\n**Order of work.**\n\n1. Segment with your own `prompts`. They need no track.\n2. Track the surface with the SEG layer as a holdout: `ae_track_multi` with `region` (or `screen` or\n   `outline`; a points track takes no holdout), `expect` and\n   `holdout_layers: [{ "name": "screen SEG hand" }]`.\n   The plate is rendered without the SEG layer, and the surface under its matte, with a few pixels\n   round it, is left out of every frame\'s fit. Every frame costs two renders. On HCW\'s U-Haul Walk the\n   truck side tracked this way solved all 189 frames, `expected_error_px` 0.14 px mean and 0.31 px at\n   its worst.\n3. `ae_occluder_matte` with that track\'s `track_id` and the SEG layer as `seg_layer`.\n\nA track made before you segmented, or the one `from_occluders` needs first, may be pulled while the\nobject is in front. Judge it by its worst frame, not its mean: `frames_not_ok` inside the object\'s\ntime, or `expected_error_px.worst_time` there with a `max` well above the `mean`. Then track again\nwith the holdout and use the new `track_id`. After a `from_occluders` run, hold out its\n`<name> SEG all` layer.\n\n**In front of the new picture.**\n`ae_occluder_matte { comp_id, insert, plate, track, region, seg_layer, expect }`, up to 4 SEG\nlayers in `seg_layer` (their union is used). SAM\'s object then\ndecides what is in front, and the tool makes the edge: a soft alpha against the surface\'s clean look,\nwith the old surface\'s colour taken out. No `clean_frames` is needed: the SEG matte keeps the object\nout of the clean look even where it stands over one spot all shot. `edge_out_px` stays 4 with\n`seg_layer` (wider measured no better and added a faint halo); raise it only for a strongly\nmotion-blurred occluder, and look at the EDGE layer for a halo.\n\n- Its result\'s `seg.check` lists the frames where the segmentation and its own colour check\n  disagree: `leak_frames` and `worst_leak` (`{ time, px }`: SEG says in front, the pixels match the\n  clean surface) and `missed_frames` and `worst_missed` (something large in front that SEG lacks).\n  Look at those frames. A leak that is a real sleeve of the surface\'s colour stays; fix any other\n  with a corrective prompt. A miss is another object (prompt it, or pass its SEG layer too), a part\n  SEG lost, or print or light the clean look does not match, which SEG rightly leaves out.\n- Then look at the comp, not only at the numbers: its `preview_path`, then `ae_snapshot_frame` at\n  `scale: 1` on 6 to 9 frames spread over the shot (first and last included), the flagged times, the\n  fastest motion and where the object enters and leaves, with `ae_annotate_frame`\'s `zoom` on the\n  edges. Look for an inside that is not solid, a rim or fringe of the old surface, old surface between\n  the fingers, a hard or stepped edge on motion blur, and parts cut off.\n\n**Elsewhere.** A SEG layer is a matte layer like any other: `matte_layer` of `ae_garbage_matte`\n(`matte_type: "alpha_inverted"` cuts the object out of the targets), `holdout` of\n`ae_cleanplate_setup`. Its edge is raw there (section 7).\n\n## 7. What SAM does not give\n\nMeasured against an independent green-screen key (a hand over a laptop screen, 148 frames):\n\n- **Motion blur.** The matte\'s edge sits 2 to 2.5 px inside a motion-blurred edge.\n- **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, through loose\n  hair.\n- **No soft edge.** The soft band is 2 to 4 px wide whatever the blur: it is confidence, not\n  coverage. Nothing see-through (glass, smoke, a veil) comes out see-through.\n- **Neighbours.** Objects that touch leave 2 to 5 px between them.\n- **Smaller models are rougher.** Frames with a local error over 8 px: `large` 4, `base-plus` 13,\n  `tiny` 26. `large` runs on every device unless the user asks for a smaller one.\n\nOn clips never used for tuning, also:\n\n- **Frame edges.** Where the object runs off the top or bottom of the frame, the matte often stops\n  2 to 6 px short of the edge: a strip of the plate shows under an arm. Look at that edge.\n- **Fast motion blur.** On a fast move the edge sat 5 to 7 px inside the blur.\n- **Holes** in dark creases where two hands touch, and parts dropped where they match what is behind\n  them (a dark object in front of a dark coat).\n- **The wrong thing, confidently.** Prompted on a shadow, SAM moved to a lit patch of the wall and held\n  it with no flag. Only looking at the sheet, and `ae_occluder_matte`\'s `seg.check`, catch that.\n\nSAM decides which pixels are the object. It does not make the final edge. So a raw SEG layer is a\nholdout or a garbage matte. On a tracked surface `ae_occluder_matte` makes the edge, because the\nsurface\'s clean look says what is behind the object. Where the background is not known, no tool here\nmakes that edge.\n\n## 8. When the user\'s own roto layer is the better answer\n\n- **They already have one** (a layer with masks round the object, a Roto Brush layer, one they\n  mention). Use it; do not segment again what a person has drawn. A live roto layer goes to\n  `ae_track_multi` as `holdout_layers`, to `ae_garbage_matte` as `matte_layer` and to\n  `ae_cleanplate_setup` as `holdout`. `seg_layer` reads PNG files: it takes a roto only as a\n  comp-size PNG sequence with the matte in its alpha, one file per frame, on an untransformed layer.\n- **The edge matters and no tracked surface is behind it**: hair against a new sky, a title behind a\n  person in motion blur.\n- **Detail under the limits**: gaps under 4 px that must stay open (spread fingers over a bright\n  screen, spokes, a net), or anything see-through.\n- **Two corrective rounds did not fix a stretch.**\n- **No runtime**: the user declined the install or the machine is not supported, and\n  `ae_occluder_matte` alone misses the object.\n\nThen tell the user what you found, show the tile or the frame, and offer the choice in the chat: a\nroto layer of theirs for that object or stretch (Object Matte and Roto Brush are theirs to run in\nAfter Effects), or the result as it is, with what is wrong with it named.\n\n## Short rules\n\n0. A thing with a name: a text prompt (SAM 3). A thing with none: a box or clicks. Several instances\n   and no `select`: `needs_choice`, nothing written: look at the sheet, choose, run again.\n1. Something passes in front of a tracked surface: make the matte with `ae_segment`. Do not ask for a\n   roto layer first.\n2. Runtime missing: ask in the chat, with the size, the folder, "one time" and "removable". Install\n   only on a yes. Never ask in After Effects.\n3. Prompts are comp pixels at full size, on a frame where the object is whole. A box first.\n4. A new `idempotency_key` on every call. Continue a `running` run with its `job_id`.\n5. Look at `review_path` before you say anything about the matte, flagged or not.\n6. A wrong stretch: a `more` prompt at its `worst` time (a `background` click alone cuts a leak off),\n   `replace_existing: true`, every correction in one rerun, at most two rounds.\n7. A SEG layer is not a final edge. It goes to the track as `holdout_layers` and to\n   `ae_occluder_matte` as `seg_layer`.\n8. Judge the track and the comp by their worst frames. Look at the comp at full size, at its fastest\n   motion.\n9. Tell the user what you made, what you looked at and what is still not right.\n'
+        "SKILL.md": '---\nname: ae-segmentation\ndescription: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface\'s track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3 (the person installs it in the panel), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user\'s own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer."\nmetadata:\n  version: "1.1.0"\n---\n\n# Segmentation: a matte of what passes in front\n\nA hand crosses a replaced screen. A person walks past a sign, a wall or a truck side that gets a new\npicture. What is in front needs a matte, and you make it: do not ask the user for a roto layer.\n\n- `ae_segment` runs SAM 3 or SAM 2.1 on this machine (nothing is uploaded). From a name, a box or a\n  few clicks on one frame it follows each object through the range and adds one matte layer per object, named\n  `<name> SEG <object>`: run `screen`, object `hand` gives `screen SEG hand`.\n- `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the\n  surface\'s track.\n- `ae_occluder_matte` takes it as `seg_layer` and makes the final soft edge against the surface\'s\n  clean look.\n\nA raw SEG layer is not a final edge (section 7). After Effects\' own Object Matte and Roto Brush cannot\nbe scripted, so you cannot run them. A roto layer the user made is still accepted wherever it was\n(section 8).\n\nSome tool notes still say a hand or a person needs a roto layer of the user\'s own\n(`ae_screen_replace`, `ae_screen_foreground`\'s `not_a_key_screen`, `ae_garbage_matte`). Read them as\nthis workflow: make the matte with `ae_segment`, and ask for the user\'s roto only in the cases of\nsection 8.\n\n## Reaching the tools\n\nNone of these is a core tool. `ae_segment`, `ae_occluder_matte`, `ae_track_multi` and\n`ae_screen_foreground` are in the `tracking_patching` group, `ae_annotate_frame` in `review`. On the\ndefault (core) toolset find them with `ae_search_tools { pattern: "^ae_segment" }` (or a `query` such\nas "keep in front"), read a tool\'s schema with `ae_get_tool_schema { names: [...] }` before its first\nuse (the schema has the last word on field names), and call it with\n`ae_invoke_tool { name, arguments }`. On the full toolset call them directly: there\n`ae_track_multi` is listed as `ae_track { action: "multi" }` and `ae_screen_foreground` as\n`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`.\n\n`ae_segment`, `ae_occluder_matte` and a track with `holdout_layers` take\n`expect: { project_path, comp_id }` (the path from `ae_status`) and a new `idempotency_key` on every\ncall. The `ae-live-session` skill has the rules for writes.\n\n## Which tool for which shot\n\n| The shot | Do |\n|---|---|\n| Something crosses a green or blue screen | `ae_screen_foreground`: a key gives the edge. No segmentation. |\n| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. |\n| The user already has a roto layer of it | Use theirs: section 8. |\n| No tracked surface behind the object (a title behind a person, a new sky behind hair) | A SEG layer is a holdout or garbage matte there, not a final edge. Say so before you start: sections 7 and 8. |\n\n## 1. The runtime, and the one-time install\n\nSegmentation needs a local runtime: Python, PyTorch and the SAM 2.1 weights. Without it `ae_segment`\nanswers `segment_runtime_missing` (with `message` and `missing`) before it renders or changes\nanything. Then:\n\n0. Installing is a setting only the user can switch on: `segment.allow_install`, off by default,\n   shown as `settings.allow_install` in `status`. While it is off, `install` refuses\n   (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`, and no MCP\n   tool can change it (the panel\'s route for it sits behind the same Bearer token as the MCP, so a shell\n   could reach it; the chat confirmation, `user_confirmed`, is the guard for that). If the user agrees to the install, tell them to tick "Allow segmentation\n   install" in the settings (gear) menu of the Chroma AE MCP panel (or set\n   `"segment": { "allow_install": true }` in `settings.json`; the refusal names the file), then\n   call install. Never edit `settings.json` yourself.\n1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install\n   downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.\n   If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why\n   (`reason`) and go to section 8. If `install.can_install` is false, `install.refusal` says why (too\n   little free space, a Windows folder path too long for PyTorch\'s files): tell the user what it says\n   and what would fix it. An older NVIDIA card is supported: it gets an older CUDA build, or the CPU.\n2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,\n   with the figures `status` gave:\n   - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on\n     Windows with an NVIDIA GPU; about 1.1 GB, using about 1.6 GB, without one) of Python, PyTorch and\n     the SAM 2.1 `large` weights;\n   - into the chroma-ae-mcp data folder of their user account, not into the project or After\n     Effects: by default `%LOCALAPPDATA%\\chroma-ae-mcp\\seg` on Windows,\n     `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;\n   - it runs on this machine: no frame is uploaded, and runs need no internet;\n   - what you need it for in this shot, and what you will do if they say no.\n3. On a yes: `ae_segment_setup { action: "install", user_confirmed: true }`. It runs in the\n   background, a few minutes on a fast line. The call waits up to `wait_s` (45 s) and otherwise\n   answers `state: "running"` with a `job_id` and `progress` (step, percent): call\n   `ae_segment_setup { action: "install", job_id }` again to wait, and tell the user how far it is.\n   `action: "cancel"` stops it. A refusal (`state: "refused"`) has downloaded nothing; a failure\n   (`state: "failed"`) names its step, its error and the install log: tell the user, do not retry in\n   a loop.\n   Tell the user when it is done, then call `ae_segment` again with a new `idempotency_key` (the old\n   key replays the old refusal).\n4. On a no: do not install, and do not ask again in this conversation. Go on with\n   `ae_occluder_matte` without `seg_layer`, or with the user\'s own roto layer (section 8), and say\n   what that costs.\n\n`user_confirmed: true` means the user said yes to this install in this conversation. Never set it on\nyour own judgement, from a yes to something else, or from an earlier conversation.\n`ae_segment_setup { action: "remove", user_confirmed: true }` deletes the runtime: only when the user\nasks for it.\n\nWhat to say, in your own words: "To cut the hand out I need the segmentation runtime, which is not\ninstalled yet. It is a one-time download of about [size from status] (Python, PyTorch and the SAM 2.1\nmodel) into [folder from status]. It runs on this machine, so no frames are uploaded, and you can\nremove it again whenever you like. Shall I install it? Without it I can still try, but the matte is\nless reliable where the hand has the screen\'s colours."\n\nWithout the runtime, `ae_occluder_matte` alone still finds what passes in front, by its difference\nfrom the surface\'s clean look. It misses an occluder with the surface\'s own colours (a dark sleeve\nover a dark panel), one that stays over the same spot for more than half the shot (unless\n`clean_frames` names frames without it) and anything that never reaches the surface\'s edge.\n\nOther answers:\n\n- `model_missing`: that model\'s weights are not installed. Once the user agreed to its size, fetch it:\n  `ae_segment_setup { action: "install", models: ["large"], user_confirmed: true }` adds only that\n  model to a finished install. A smaller `model` the message lists is faster but rougher (section 7):\n  only if the user prefers that.\n- `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or\n  broke off; the message says why and names its log. Tell the user. Do not retry in a loop.\n- `out_of_memory` (a failed run): fewer objects or a shorter range, or, if the user accepts rougher\n  edges, a smaller `model` (`base-plus`, `small`, `tiny`). Other programs on the GPU (a renderer, a\n  game) leave SAM less: `ae_status { detail: true }` shows the GPU\'s memory.\n- A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in\n  `settings.json` in the same data folder. That file is theirs to edit, not yours.\n\n## 1a. SAM 3: only the person installs it\n\nSAM 3 is optional. SAM 2.1 (section 1) stays the fallback and runs without it. `ae_segment` picks SAM 3\non its own when it is installed and runs on this computer\'s GPU; otherwise SAM 2.1 large. `model: "sam3"`\nasks for it (also on a CPU, where it is slow: about 6 to 9 s a frame); `model: "large"` forces SAM 2.1.\n\n**Never try to install or remove SAM 3.** `ae_segment_setup` refuses both (`sam3_install_in_panel`,\n`sam3_remove_in_panel`), and there is no other way for you: do not download the weights yourself, do not run\nthe helper\'s fetch, do not edit `settings.json`, do not press the panel\'s button for them. Accepting Meta\'s\nlicence is the person\'s act. When they want SAM 3, tell them where the button is:\n\n> Open the Chroma AE MCP panel\'s settings (gear) menu, open SAM, read the licence, tick "Include SAM 3 (text\n> prompts): I accept Meta\'s SAM License" and press Install (3.44 GB for SAM 3; with SAM 2.1 already installed\n> the button says Add SAM 3). No Hugging Face account is needed.\n\nSAM 3 is Meta\'s, under the SAM License (a custom licence, not Apache-2.0 like SAM 2.1). Its files come from\na public, unmodified copy of Meta\'s files. Only if that copy is gone does the panel need the person\'s own\nHugging Face access to `facebook/sam3` and `hf auth login`; the panel\'s message then says so. You never ask\nfor, see or handle a token. The panel downloads it only where an NVIDIA GPU is found (Apple GPUs are refused\nhere because it was never tried there; a GPU too small is refused at run time with `sam3_gpu_too_small`).\nSAM 3.1 is not used: its repository holds Meta\'s own checkpoint format, not the transformers format this\nruntime loads.\n\n`ae_segment_setup { action: "status" }` shows `sam3`: whether it is installed, the revision, size, source\nand licence. To remove the whole runtime while SAM 3 is installed, the person removes SAM 3 in the panel\nfirst.\n\n## 2. Prompts: say which thing\n\nFirst choose the kind of prompt:\n\n- **A thing that has a name** ("the hand", "phone screen", "the person in the red coat"): a **text\n  prompt**, `{ name, text: "the hand" }`, section 2a. SAM 3 finds every instance of it and tracks each.\n  Prefer it: you do not have to read coordinates off a half-size picture, and a wrong coordinate is how\n  the wrong thing gets cut out.\n- **A thing that has no name** (a shadow, a patch of surface, one of ten identical cups, a part of an\n  object): a **box** or **clicks**, below. They work with SAM 3 and SAM 2.1.\n\nA box or click prompt marks the object on one frame. SAM follows it through the range, forwards and\nbackwards, and finds where it enters and leaves.\n\n- **The frame** (`time`, comp seconds): one where the object is whole, sharp and clear of its\n  surroundings. Not the frame it enters on, not its fastest motion. It must lie between `start` and\n  `end`.\n- **Look first.** `ae_annotate_frame { comp_id, time, grid: 100 }` draws the frame under a grid ruled\n  in comp pixels, and `zoom` (a region in comp px) enlarges a part of it: read the box off the\n  rulers. `ae_snapshot_frame`\'s picture at `path` is half size by default: double what you read off\n  it. Prompts are comp pixels at full size. A box off the comp is refused; a box in the wrong place\n  is not.\n- **A box** `{ left, top, right, bottom }` round the whole object on that frame, a few pixels loose.\n  Prefer it: a box says how much of the thing you mean.\n- **Points** `[{ x, y, label }]`, up to 10: `object` on it, `background` on what is not it. With a\n  box they refine it: a `background` click on the piece of surface or the neighbour inside the box.\n  Without a box give at least one `object` click, and expect SAM to guess the extent (the finger, the\n  hand or the arm).\n- **One object for what moves as one**: a hand with its sleeve and the phone it holds, a person with\n  their bag. Two objects that touch leave 2 to 5 px between them that belong to neither.\n- **Separate things are separate objects** (two passers-by): 1 to 8 a call, each with its own `name`\n  and its own `time`.\n- **`from_occluders: { track, region }`** in place of `prompts`: the tool finds what stands in front\n  of the tracked surface (the surface\'s `track` and `region`, as for `ae_occluder_matte`, with its\n  `ref_time` and `clean_frames`) and prompts SAM itself: `max_objects` (default 6, up to 8), the\n  largest first, each on the sampled frame where it shows best. It reads every `sample_every`-th frame\n  (default 4, at most 64 frames), checks SAM\'s mattes against what it detected and runs SAM once more\n  with prompts where SAM missed a part. Besides `<name> SEG occluder 1` and so on it adds\n  `<name> SEG all`, every object in one matte: that is the layer for `seg_layer`. Use it when several\n  things cross, or when you cannot tell from one frame what will. Give your own `prompts` for one\n  particular thing, or before there is a track. Its result\'s `auto` says what it found (`objects`,\n  `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed\n  (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.\n\n## 2a. Text prompts (SAM 3)\n\n`prompts: [{ name: "hand", text: "the hand" }]`. No `time`, no box. The whole range is searched: SAM 3\nfinds every instance of the phrase on every frame and follows each, with a stable instance id, a score\nand the frames it is on. Short noun phrases work best ("hand", "phone screen", "red car"); one phrase,\none kind of thing. A phrase for something not in the shot finds nothing (`no_instances`): try another\nword, or use a box.\n\nWhich instances to keep, per prompt:\n\n- `select: { mode: "best", n: 1 }`: the highest scores. `{ mode: "nearest", point: {x, y}, time }`: the one\n  nearest a point you read off the frame (`ae_annotate_frame` grid, comp px, full size): this is how\n  "the hand over the screen" is told from another hand. `{ mode: "inside", box, time }`: the one in a\n  box. `{ mode: "ids", ids: [..] }`: instance ids from an earlier run (same model and frames give the\n  same ids). `{ mode: "all" }`: every instance.\n- `box` (with `time`) on a text prompt only limits where instances are accepted: those whose centre is\n  inside it on that frame. `min_score` drops weak ones.\n- `layers: "separate"` (default): one layer per kept instance, `<name> SEG <object> <id>`, so each can be\n  used or left out; `"combined"`: one layer per phrase, the union of its kept instances.\n- `max_instances` (default 8) bounds the instances tracked at once.\n\n**When several instances come back and you gave no `select`, nothing is written.** The answer is\n`state: "needs_choice"`, with the message first, `instances[]` (id, score, `first_time`, `last_time`,\n`box` in comp px) and `review_path`. Do not pick one yourself without looking: open the sheet, which\nshows each instance outlined in its own colour and labelled `#id score` on several frames, decide which\none the shot means (ask the user when the sheet does not make it clear), and run again with that\n`select`. The second run costs the same time as the first. One instance found needs no choice.\n\nAfter a written run, `instances[]` lists every candidate, kept or not (`dropped_because`), and the review\nsheet shows the kept ones with a solid outline and the others dotted and marked `(not kept)`. **Look at\nit every time**: a text prompt can name the right kind of thing and still pick the wrong one of them.\nThe flags and `islands` of sections 4 and 5 still apply to each kept instance\'s matte; `faint` is not\nraised for text instances. A score is the detection score on the frame the instance was first found and\ndoes not change after. Clear objects scored 0.85 to 0.97 in the tests; a find near 0.5 can be a stray\nsliver of a mask, so when the shot has one obvious thing of that name, `min_score: 0.7` keeps such finds\nout of the choice (they are still listed, as dropped). An instance hidden for a few frames (behind\nsomething) keeps its id when it comes back: its ranges have a gap there.\n\nText prompts need SAM 3 (section 1a). Without it `ae_segment` answers `text_needs_sam3` and says what\nis missing; then use a box or clicks (SAM 2.1), or tell the person where the panel\'s SAM 3 Download button is (section 1a).\n\n## 3. The run\n\n```\nae_segment {\n  "comp_id": 12,\n  "name": "screen",\n  "prompts": [{ "name": "hand", "time": 3.2,\n                "box": { "left": 812, "top": 440, "right": 1105, "bottom": 790 } }],\n  "start": 2.0, "end": 6.5,\n  "hide_layers": [{ "name": "screen INSERT" }],\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 12 },\n  "idempotency_key": "seg-screen-hand-1"\n}\n```\n\n- **Range.** `start` and `end` default to the work area; at most 3000 frames a run. Cover every frame\n  on which the object is over the surface: a frame outside the range has no matte, so nothing is\n  held out or kept in front there. Do not cover more: every frame is rendered and segmented.\n- **`hide_layers`.** SAM sees the comp as it renders. Switch off what covers the object: the insert\n  already on the screen, a grade that hides it. Earlier SEG layers and the layers of\n  `ae_occluder_matte` are switched off for you.\n- **A saved project.** The mattes are PNG sequences in the project\'s `Chroma/MCP` folder. An unsaved\n  project is refused: ask the user to save.\n- **Two phases.** After Effects first renders every frame of the range. That holds the queue: no\n  other tool call runs meanwhile, for at most `max_seconds` (540). Then SAM runs in the background and\n  After Effects is free.\n- **Speed.** Measured on HCW\'s U-Haul Walk plate on an RTX 3080 Ti: the render about 2 frames a\n  second, SAM (`large`) about 6. So 540 s renders about 1000 frames of a light comp. A machine\n  without a GPU runs `large` on the CPU, about 9 s a frame: the answer\'s `estimate` (`seconds`, and\n  `up_to_seconds` with `from_occluders`) says how long. Tell the user before you wait on it, and keep\n  the range short. A `running` answer\'s `progress` (`phase`, `done`, `total`, `seconds`) shows the\n  pace. `from_occluders` first spends a few seconds of CPU on each sampled frame (`phase` "clean look"\n  and "detect").\n- **`render_budget`**: the range did not render in time, and the message says how many frames fit.\n  Split the range into runs, each with its own `name` and a prompt on one of its own frames.\n- **Waiting.** A call waits up to `wait_s` seconds (default 45, at most 60). If SAM is not done it\n  returns `state: "running"` with a `job_id`: call again with `{ job_id, expect }` until `state` is\n  `"written"`. Do not start a second run of the same thing meanwhile.\n  `{ job_id, cancel: true, expect }` stops a run and writes nothing; a run that had already finished\n  stays unwritten until a call without `cancel`.\n- **A new `idempotency_key` on every call**, the `job_id` calls included. The same key with the same\n  arguments returns the first answer again (`idempotent_replay: true`), and a replayed `running`\n  never finishes.\n- `unknown_job`: runs live in memory until the panel restarts. Start again without `job_id`.\n- A run that finished but whose layers were not written says so: call again with its `job_id`. A\n  `job_id` already written returns its result again with `already_written: true` and writes nothing.\n\nThe write adds one layer per object at the top of the comp, switched off, starting exactly on the\nrun\'s first frame, in one undo step (all or nothing). With `replace_existing` an object\'s earlier\nlayer gets the new sequence in place: its effects and the layers that use it as a track matte stay.\nEarlier sequence folders are never deleted (undo and saved versions may read them); the result\'s\n`notes` name them for the user. Leave the layers as they are: off, not moved, scaled, rotated,\nparented, time-stretched, time-remapped or made 3D. `seg_layer` reads their files frame by frame from\nthe layer\'s start and refuses (`bad_args`, naming what to undo) a layer changed in any of those ways.\n\n## 4. Read the result, then look at it\n\n`state: "written"` gives the run\'s `range` (comp seconds) and, per object in `objects[]`:\n\n- `layer`: the layer\'s name. Copy it from here for the next tools.\n- `first_time`, `last_time`, `frames_present`: where SAM found it. Compare with the shot: does it\n  enter and leave where you see it enter and leave? Null times mean it was never found: the prompt\n  missed.\n- `flagged[]`: stretches `{ from, to, worst, flags }`, in comp seconds; `flag_counts` counts the\n  frames per flag.\n- `at_frame_edge`: where it touches the frame\'s edge. Not a fault.\n- `islands_removed`: parts SAM was unsure of that the run took out (`clean`, on by default).\n- `corrections`: each `more` prompt and how it was applied (`refined`, or `memory` on an older\n  transformers, where a background click alone does less).\n\n| Flag | It means | Usual cause |\n|---|---|---|\n| `gap` | Absent between frames where it is present. | It went behind something (fine), or SAM lost it. |\n| `jump` | Its area changed by over 35% while it hardly moved. | It took in a neighbour or a piece of the surface, or dropped a part. |\n| `pop_spike` | Its outline flickered by more than a pixel for one frame. | Fast blurred motion, or a leak that comes and goes. |\n| `faint` | SAM barely sees it. | Nearly out of frame or nearly hidden, or it is no longer the object. |\n| `islands` | Parts SAM was unsure of were removed (the sheet boxes the largest in yellow). | Background beside the object (fine), or a real part SAM doubted: add an `object` click there with `more`, or run with `clean: false`. |\n\nFlags only say where the matte changed oddly from frame to frame. A matte that steadily follows the\nwrong thing has none. So, flagged or not:\n\n**Open the PNG at `review_path` and look at it** before you say anything about the matte or pass the\nlayer on. It holds up to 6 close crops: the worst frame of each flagged stretch first, then frames\nspread over the object\'s time in the shot. Magenta is the matte\'s 50% edge. The cyan band is its\nsoft fringe: how sure SAM is, not how soft the edge is. A tile\'s label is `f<i> <object> <flags>`,\nwhere `i` counts frames from the run\'s first frame: its comp time is `range[0] + i / fps`.\n\nOn every tile:\n\n1. Is the whole object inside the magenta line: fingertips, the sleeve, what it holds?\n2. Is anything else inside it: a piece of the surface, the bezel, a neighbour?\n3. Is the line on the object\'s edge? About 2 px inside a blurred edge is expected (section 7). A line\n   that cuts across the object is not.\n\nIf `review_path` is null the sheet could not be made: say so, and judge the matte in the comp after\n`ae_occluder_matte` instead. `stats_path` holds every frame\'s numbers.\n\n## 5. Corrective prompts\n\nFix a stretch the sheet shows to be wrong, flagged or not, by running again with one more prompt on\nits worst frame.\n\n- The same call, without `job_id`: the same `name` and `prompts`, `replace_existing: true`, and on\n  that object `more: [{ time, box?, points? }]` with `time` set to the stretch\'s `worst` (or the\n  tile\'s frame). Up to 8 `more` entries per object.\n- Look at that frame first, as in section 2: the object has moved since the first prompt.\n- Every `more` entry needs a box or at least one point, of either label. It refines the mask the\n  track already has on that frame (SAM 2\'s own correction), and the run tracks again from it.\n  - A leak: a `background` click on the leak is enough.\n  - A lost part: an `object` click on the part; a box round the whole thing if more is wrong.\n  - A `gap` while it is in view: a box round it.\n- Put all corrections into one rerun: the whole range is rendered and segmented again each time.\n- After a `from_occluders` run, take its `auto.as_prompts`: the prompts it made, in `prompts` form\n  (named `occluder 1` and so on). Add your `more` entry to the wrong object and run again with them\n  as `prompts`. Under the same `name` with `replace_existing: true` the object layers get the new\n  sequences in place, but `<name> SEG all` goes (a run with `prompts` writes no union): pass the\n  object layers to `seg_layer` instead (up to 4).\n- Not every flag is a fault. Leave a `gap` while it is behind something, `faint` on its last frames\n  in view, and a `pop_spike` on a fast move whose outline is still on the object.\n- Do not chase the edge with prompts. They settle which thing is the object; the inset on blurred\n  edges and the filled thin gaps are the model\'s limits (section 7).\n- Read the new result and look at the new sheet. After two rounds that did not fix a stretch, stop:\n  show the user the tile and offer the choices in section 8.\n\n## 6. Use the layer\n\n**Order of work.**\n\n1. Segment with your own `prompts`. They need no track.\n2. Track the surface with the SEG layer as a holdout: `ae_track_multi` with `region` (or `screen` or\n   `outline`; a points track takes no holdout), `expect` and\n   `holdout_layers: [{ "name": "screen SEG hand" }]`.\n   The plate is rendered without the SEG layer, and the surface under its matte, with a few pixels\n   round it, is left out of every frame\'s fit. Every frame costs two renders. On HCW\'s U-Haul Walk the\n   truck side tracked this way solved all 189 frames, `expected_error_px` 0.14 px mean and 0.31 px at\n   its worst.\n3. `ae_occluder_matte` with that track\'s `track_id` and the SEG layer as `seg_layer`.\n\nA track made before you segmented, or the one `from_occluders` needs first, may be pulled while the\nobject is in front. Judge it by its worst frame, not its mean: `frames_not_ok` inside the object\'s\ntime, or `expected_error_px.worst_time` there with a `max` well above the `mean`. Then track again\nwith the holdout and use the new `track_id`. After a `from_occluders` run, hold out its\n`<name> SEG all` layer.\n\n**In front of the new picture.**\n`ae_occluder_matte { comp_id, insert, plate, track, region, seg_layer, expect }`, up to 4 SEG\nlayers in `seg_layer` (their union is used). SAM\'s object then\ndecides what is in front, and the tool makes the edge: a soft alpha against the surface\'s clean look,\nwith the old surface\'s colour taken out. No `clean_frames` is needed: the SEG matte keeps the object\nout of the clean look even where it stands over one spot all shot. `edge_out_px` stays 4 with\n`seg_layer` (wider measured no better and added a faint halo); raise it only for a strongly\nmotion-blurred occluder, and look at the EDGE layer for a halo.\n\n- Its result\'s `seg.check` lists the frames where the segmentation and its own colour check\n  disagree: `leak_frames` and `worst_leak` (`{ time, px }`: SEG says in front, the pixels match the\n  clean surface) and `missed_frames` and `worst_missed` (something large in front that SEG lacks).\n  Look at those frames. A leak that is a real sleeve of the surface\'s colour stays; fix any other\n  with a corrective prompt. A miss is another object (prompt it, or pass its SEG layer too), a part\n  SEG lost, or print or light the clean look does not match, which SEG rightly leaves out.\n- Then look at the comp, not only at the numbers: its `preview_path`, then `ae_snapshot_frame` at\n  `scale: 1` on 6 to 9 frames spread over the shot (first and last included), the flagged times, the\n  fastest motion and where the object enters and leaves, with `ae_annotate_frame`\'s `zoom` on the\n  edges. Look for an inside that is not solid, a rim or fringe of the old surface, old surface between\n  the fingers, a hard or stepped edge on motion blur, and parts cut off.\n\n**Elsewhere.** A SEG layer is a matte layer like any other: `matte_layer` of `ae_garbage_matte`\n(`matte_type: "alpha_inverted"` cuts the object out of the targets), `holdout` of\n`ae_cleanplate_setup`. Its edge is raw there (section 7).\n\n## 7. What SAM does not give\n\nMeasured against an independent green-screen key (a hand over a laptop screen, 148 frames):\n\n- **Motion blur.** The matte\'s edge sits 2 to 2.5 px inside a motion-blurred edge.\n- **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, through loose\n  hair.\n- **No soft edge.** The soft band is 2 to 4 px wide whatever the blur: it is confidence, not\n  coverage. Nothing see-through (glass, smoke, a veil) comes out see-through.\n- **Neighbours.** Objects that touch leave 2 to 5 px between them.\n- **Smaller models are rougher.** Frames with a local error over 8 px: `large` 4, `base-plus` 13,\n  `tiny` 26. `large` runs on every device unless the user asks for a smaller one.\n\nOn clips never used for tuning, also:\n\n- **Frame edges.** Where the object runs off the top or bottom of the frame, the matte often stops\n  2 to 6 px short of the edge: a strip of the plate shows under an arm. Look at that edge.\n- **Fast motion blur.** On a fast move the edge sat 5 to 7 px inside the blur.\n- **Holes** in dark creases where two hands touch, and parts dropped where they match what is behind\n  them (a dark object in front of a dark coat).\n- **The wrong thing, confidently.** Prompted on a shadow, SAM moved to a lit patch of the wall and held\n  it with no flag. Only looking at the sheet, and `ae_occluder_matte`\'s `seg.check`, catch that.\n\nSAM decides which pixels are the object. It does not make the final edge. So a raw SEG layer is a\nholdout or a garbage matte. On a tracked surface `ae_occluder_matte` makes the edge, because the\nsurface\'s clean look says what is behind the object. Where the background is not known, no tool here\nmakes that edge.\n\n## 8. When the user\'s own roto layer is the better answer\n\n- **They already have one** (a layer with masks round the object, a Roto Brush layer, one they\n  mention). Use it; do not segment again what a person has drawn. A live roto layer goes to\n  `ae_track_multi` as `holdout_layers`, to `ae_garbage_matte` as `matte_layer` and to\n  `ae_cleanplate_setup` as `holdout`. `seg_layer` reads PNG files: it takes a roto only as a\n  comp-size PNG sequence with the matte in its alpha, one file per frame, on an untransformed layer.\n- **The edge matters and no tracked surface is behind it**: hair against a new sky, a title behind a\n  person in motion blur.\n- **Detail under the limits**: gaps under 4 px that must stay open (spread fingers over a bright\n  screen, spokes, a net), or anything see-through.\n- **Two corrective rounds did not fix a stretch.**\n- **No runtime**: the user declined the install or the machine is not supported, and\n  `ae_occluder_matte` alone misses the object.\n\nThen tell the user what you found, show the tile or the frame, and offer the choice in the chat: a\nroto layer of theirs for that object or stretch (Object Matte and Roto Brush are theirs to run in\nAfter Effects), or the result as it is, with what is wrong with it named.\n\n## Short rules\n\n0. A thing with a name: a text prompt (SAM 3). A thing with none: a box or clicks. Several instances\n   and no `select`: `needs_choice`, nothing written: look at the sheet, choose, run again.\n1. Something passes in front of a tracked surface: make the matte with `ae_segment`. Do not ask for a\n   roto layer first.\n2. Runtime missing: ask in the chat, with the size, the folder, "one time" and "removable". Install\n   only on a yes. Never ask in After Effects.\n3. Prompts are comp pixels at full size, on a frame where the object is whole. A box first.\n4. A new `idempotency_key` on every call. Continue a `running` run with its `job_id`.\n5. Look at `review_path` before you say anything about the matte, flagged or not.\n6. A wrong stretch: a `more` prompt at its `worst` time (a `background` click alone cuts a leak off),\n   `replace_existing: true`, every correction in one rerun, at most two rounds.\n7. A SEG layer is not a final edge. It goes to the track as `holdout_layers` and to\n   `ae_occluder_matte` as `seg_layer`.\n8. Judge the track and the comp by their worst frames. Look at the comp at full size, at its fastest\n   motion.\n9. Tell the user what you made, what you looked at and what is still not right.\n'
       },
       "captions": {
         "NOTICE.md": "# Sources and licences\n\nThis skill is Chroma's own synthesis, written in its own words. Standards are cited by number\nand link; no style guide is quoted at length. Researched 2026-11-06.\n\n## Standards and guides (facts and numbers, linked)\n\n| Source | Used for |\n|---|---|\n| [Netflix English (USA) Timed Text Style Guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) | 20 / 17 cps, 42 characters, 2 lines, duration limits, SDH conventions |\n| [Netflix Subtitle Timing Guidelines](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines) | minimum gap, closing gaps, shot-change rules |\n| [BBC Subtitle Guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) | words per minute, line length, gaps, synchronisation, speaker colours |\n| [DCMP Captioning Key](https://dcmp.org/learn/597-captioning-key---text) | 32 characters, minimum and maximum duration, presentation rates |\n| [Ofcom TV access services](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) | UK broadcast subtitling duties and quality expectations |\n| [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/) (1.2.2, 1.2.4, 1.4.3) | caption requirements and the 4.5:1 text contrast |\n| ITU-R BT.1359-1 | audio/video sync tolerances |\n\n## Skills and projects whose ideas were adapted\n\n| Source | Licence | Used for |\n|---|---|---|\n| [github/awesome-copilot: caption-qa](https://github.com/github/awesome-copilot) | MIT | the idea of a per-standard lint (cps, line length, duration, gaps), \"retime before rewording\", default-standard rule |\n| [vargHQ/skills: caption-styles](https://github.com/vargHQ/skills) | MIT | caption style families for social, and how they differ in chunk size |\n| [clueso-ai/skills: add-ai-captions, add-animated-captions](https://github.com/clueso-ai/skills) | Apache-2.0 | workflow order (transcribe, review, style, burn in) and animated word-highlight options |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) (captions references and rules) | Apache-2.0, (c) HeyGen | Whisper failure modes (invented text over silence, `.en` models translating, over 20% music-note tokens), word grouping by energy, the plain-sidecar habit |\n| [Remotion captions](https://www.remotion.dev/docs/captions) | documentation, linked only | what `createTikTokStyleCaptions` does |\n\n## Ideas only (no licence stated in the downloaded copy; nothing copied)\n\n45ck/content-machine karaoke-ass-captions, AI-Builder-Club karaoke-captions, HUSS41N\nshorts-text-safe-zones, JosiahSiegel viral-video-animated-captions, appariciojunior captions,\nbrowser-use video-use, calesthio captions-media-accessibility, damionrashford ffmpeg-captions,\nkatareayush video-captions, lattifai omnicaptions, social-media-skills captions-and-clipping,\nvideo-db video-subtitles. Read for the shape of the problem (karaoke timing, safe zones, ffmpeg\nburn-in); every rule here was re-derived from the published standards above.\n\nA commercial caption product's marketing page was read for feature ideas only (word-level\nediting, per-standard checks). Nothing copied.\n\n## Numbers computed here\n\nContrast figures for a black box behind white text were computed with the WCAG relative\nluminance formula (`references/sdh-and-speakers.md` states the background they assume).\nPlatform UI zones are approximate, from ad specs and third-party templates.\n",
@@ -34426,7 +34426,7 @@ on the component itself (a dot, an edge highlight, a progress strip).
         name: "ae-segmentation",
         frontmatter: { "name": "ae-segmentation", "description": "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3 (the person installs it in the panel), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer.", "metadata": { "version": "1.1.0" } },
         files: [
-          { "path": "SKILL.md", "sha256": "06484a541fb00bf4cdab30fff805382d21fb89436bccbd79f11f9bc373a8e897", "size": 33315 }
+          { "path": "SKILL.md", "sha256": "4887273497a151875a46b333a7c0995e525ccf2063a947eb4ed326a95222bf72", "size": 33412 }
         ]
       },
       {
@@ -34688,20 +34688,20 @@ function addNote(st, msg) {
 function isEnumValue(v) {
   return typeof v === "string" || typeof v === "boolean" || v === null || typeof v === "number" && Number.isFinite(v);
 }
-function checkNode(node2, path82, depth, st) {
+function checkNode(node2, path83, depth, st) {
   if (st.stopped) return;
   if (depth > SCHEMA_MAX_DEPTH) {
-    addProblem(st, `${path82}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
+    addProblem(st, `${path83}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
     return;
   }
   st.nodes += 1;
   if (st.nodes > SCHEMA_MAX_NODES) {
     st.stopped = true;
-    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path82}`);
+    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path83}`);
     return;
   }
   if (!isPlainObject3(node2)) {
-    addProblem(st, `${path82}: must be an object (a JSON schema)`);
+    addProblem(st, `${path83}: must be an object (a JSON schema)`);
     return;
   }
   for (const key of Object.keys(node2)) {
@@ -34709,21 +34709,21 @@ function checkNode(node2, path82, depth, st) {
     switch (key) {
       case "type": {
         if (typeof val === "string") {
-          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path82}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
+          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path83}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
         } else if (Array.isArray(val)) {
-          if (val.length === 0) addProblem(st, `${path82}.type: must not be an empty array`);
+          if (val.length === 0) addProblem(st, `${path83}.type: must not be an empty array`);
           else if (val.length > TYPE_NAMES.length || val.some((t) => typeof t !== "string" || !TYPE_NAMES.includes(t))) {
-            addProblem(st, `${path82}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
+            addProblem(st, `${path83}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
           }
         } else {
-          addProblem(st, `${path82}.type: must be a string or a list of strings`);
+          addProblem(st, `${path83}.type: must be a string or a list of strings`);
         }
         break;
       }
       case "enum": {
-        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path82}.enum: must be a non-empty array`);
-        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path82}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
-        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path82}.enum: every value must be a string, number, boolean or null`);
+        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path83}.enum: must be a non-empty array`);
+        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path83}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
+        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path83}.enum: every value must be a string, number, boolean or null`);
         break;
       }
       case "minimum":
@@ -34733,66 +34733,66 @@ function checkNode(node2, path82, depth, st) {
         if (typeof val !== "number" || !Number.isFinite(val)) {
           addProblem(
             st,
-            typeof val === "boolean" ? `${path82}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path82}.${key}: must be a finite number`
+            typeof val === "boolean" ? `${path83}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path83}.${key}: must be a finite number`
           );
         }
         break;
       }
       case "items": {
-        if (Array.isArray(val)) addProblem(st, `${path82}.items: must be one schema object, not an array`);
-        else checkNode(val, `${path82}.items`, depth + 1, st);
+        if (Array.isArray(val)) addProblem(st, `${path83}.items: must be one schema object, not an array`);
+        else checkNode(val, `${path83}.items`, depth + 1, st);
         break;
       }
       case "properties": {
         if (!isPlainObject3(val)) {
-          addProblem(st, `${path82}.properties: must be an object of schemas`);
+          addProblem(st, `${path83}.properties: must be an object of schemas`);
           break;
         }
         for (const pk of Object.keys(val)) {
           if (pk === "__proto__") {
-            addProblem(st, `${path82}.properties: the key "__proto__" is not allowed`);
+            addProblem(st, `${path83}.properties: the key "__proto__" is not allowed`);
             continue;
           }
-          checkNode(val[pk], `${path82}.properties.${safeText(pk)}`, depth + 1, st);
+          checkNode(val[pk], `${path83}.properties.${safeText(pk)}`, depth + 1, st);
           if (st.stopped) break;
         }
         break;
       }
       case "required": {
         if (!Array.isArray(val) || val.some((r) => typeof r !== "string")) {
-          addProblem(st, `${path82}.required: must be an array of strings`);
+          addProblem(st, `${path83}.required: must be an array of strings`);
         } else if (new Set(val).size !== val.length) {
-          addProblem(st, `${path82}.required: names must be unique`);
+          addProblem(st, `${path83}.required: names must be unique`);
         }
         break;
       }
       case "additionalProperties": {
-        if (typeof val !== "boolean") checkNode(val, `${path82}.additionalProperties`, depth + 1, st);
+        if (typeof val !== "boolean") checkNode(val, `${path83}.additionalProperties`, depth + 1, st);
         break;
       }
       case "description":
       case "title": {
-        if (typeof val !== "string") addProblem(st, `${path82}.${key}: must be a string`);
+        if (typeof val !== "string") addProblem(st, `${path83}.${key}: must be a string`);
         break;
       }
       default: {
         if (SUPPORTED_KEYWORDS.has(key) || ANNOTATION_KEYWORDS.has(key)) break;
-        addNote(st, `${path82}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
+        addNote(st, `${path83}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
       }
     }
   }
 }
-function checkInputSchema(schema, path82 = "input_schema") {
+function checkInputSchema(schema, path83 = "input_schema") {
   const st = { problems: [], notes: [], nodes: 0, stopped: false };
   try {
     if (!isPlainObject3(schema)) {
-      addProblem(st, `${path82}: must be an object (a JSON schema)`);
+      addProblem(st, `${path83}: must be an object (a JSON schema)`);
     } else {
-      if (schema.type !== "object") addProblem(st, `${path82}.type: the root must have type "object"`);
-      checkNode(schema, path82, 0, st);
+      if (schema.type !== "object") addProblem(st, `${path83}.type: the root must have type "object"`);
+      checkNode(schema, path83, 0, st);
     }
   } catch {
-    addProblem(st, `${path82}: could not be checked`);
+    addProblem(st, `${path83}: could not be checked`);
   }
   return { problems: st.problems, notes: st.notes };
 }
@@ -37044,12 +37044,12 @@ function keyExtrasMismatches(extras, keys, afterSnapshot) {
   const kfs = afterSnapshot?.keyframes ?? [];
   const truncated = afterSnapshot?.truncated === true;
   const compare = (key, field, want, got, same) => {
-    const path82 = `keyframes[${key}].${field}`;
+    const path83 = `keyframes[${key}].${field}`;
     if (same === void 0 || got === void 0) {
-      unverified.push(path82);
+      unverified.push(path83);
       return;
     }
-    if (!same) mismatches.push({ path: path82, expected: want, actual: got, message: `Expected ${path82} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
+    if (!same) mismatches.push({ path: path83, expected: want, actual: got, message: `Expected ${path83} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
   };
   const flags = [
     ["spatial_continuous", "spatialContinuous"],
@@ -37212,14 +37212,14 @@ function curveEaseMismatches(sides, afterSnapshot) {
       if (!expected) continue;
       const actualList = which === "in" ? kf?.easeIn : kf?.easeOut;
       const interp = which === "in" ? kf?.inInterp : kf?.outInterp;
-      const path82 = `keyframes[${side2.key}].${which === "in" ? "easeIn" : "easeOut"}`;
+      const path83 = `keyframes[${side2.key}].${which === "in" ? "easeIn" : "easeOut"}`;
       const ok = interp === "bezier" && expected.every((e, d) => easeMatches(e, actualList?.[d]));
       if (!ok) {
         mismatches.push({
-          path: path82,
+          path: path83,
           expected: { interp: "bezier", ease: expected },
           actual: { interp, ease: actualList },
-          message: `Expected ${path82} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
+          message: `Expected ${path83} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
         });
       }
     }
@@ -37250,13 +37250,13 @@ function typedTextChecks(set3, justify, afterObj, coveredPaths = []) {
   for (const group of ["typography", "paragraph", "box"]) {
     const got = afterObj[group] ?? {};
     for (const [key, value] of Object.entries(want[group])) {
-      const path82 = `${group}.${key}`;
-      if (coveredPaths.includes(path82) || mixed.includes(path82) || got[key] === void 0) {
-        unverified.push(path82);
+      const path83 = `${group}.${key}`;
+      if (coveredPaths.includes(path83) || mixed.includes(path83) || got[key] === void 0) {
+        unverified.push(path83);
         continue;
       }
-      expected[path82] = value;
-      actual[path82] = got[key];
+      expected[path83] = value;
+      actual[path83] = got[key];
     }
   }
   return { expected, actual, unverified };
@@ -44276,14 +44276,14 @@ function paramMatchName(effectMatchName, index2) {
 }
 function planParams(effect) {
   const out = [];
-  const walk = (list3, path82) => {
+  const walk = (list3, path83) => {
     for (const c of list3) {
       if (c.type === "group" || c.type === "label") {
-        out.push({ index: out.length + 1, role: "group_start", control: c, path: path82 });
-        if (c.type === "group") walk(c.controls, [...path82, c.name]);
-        out.push({ index: out.length + 1, role: "group_end", control: c, path: path82 });
+        out.push({ index: out.length + 1, role: "group_start", control: c, path: path83 });
+        if (c.type === "group") walk(c.controls, [...path83, c.name]);
+        out.push({ index: out.length + 1, role: "group_end", control: c, path: path83 });
       } else {
-        out.push({ index: out.length + 1, role: "value", control: c, path: path82 });
+        out.push({ index: out.length + 1, role: "value", control: c, path: path83 });
       }
     }
   };
@@ -54115,10 +54115,10 @@ function zoomFromLens(compWidth, lens) {
 function angleOfViewFromZoom(compWidth, zoom) {
   return 2 * Math.atan(compWidth / 2 / zoom) * 180 / Math.PI;
 }
-function expectSpan(m, path82, l, duration3) {
-  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path82}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
+function expectSpan(m, path83, l, duration3) {
+  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path83}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
   if (typeof l.out_point === "number" && typeof duration3 === "number") {
-    expectThat(m, l.out_point >= duration3 - 0.05, `${path82}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
+    expectThat(m, l.out_point >= duration3 - 0.05, `${path83}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
   }
 }
 function cameraRigMismatches(args, beforeRaw, afterRaw, w) {
@@ -54213,28 +54213,28 @@ function cameraRetuneMismatches(beforeRaw, afterRaw, w) {
     return typeof want === "number" && close3(got, want);
   };
   for (const c of w.changes) {
-    const path82 = `camera.${c.key}`;
+    const path83 = `camera.${c.key}`;
     if (c.key === "depth_of_field") {
-      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path82, c.value === 1, cam.dof, "Depth of field is not as asked");
+      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path83, c.value === 1, cam.dof, "Depth of field is not as asked");
     } else if (c.key === "focus_expression") {
-      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path82, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
+      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path83, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
     } else if (c.key === "nodes") {
-      expectThat(m, cam.two_node === (c.value === "two"), path82, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
+      expectThat(m, cam.two_node === (c.value === "two"), path83, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
     } else if (c.keyed) {
       const field = keyField[c.key];
       const nowKeys = field ? cam.num_keys?.[field] : void 0;
       const wasKeys = field && was ? was.num_keys?.[field] : void 0;
       if (typeof nowKeys === "number" && typeof wasKeys === "number") {
         const want = wasKeys + (c.replaced_key ? 0 : 1);
-        expectThat(m, nowKeys === want, `${path82}.num_keys`, want, nowKeys, "The new keyframe is not there");
+        expectThat(m, nowKeys === want, `${path83}.num_keys`, want, nowKeys, "The new keyframe is not there");
       }
       const keyedV = field ? cam.values_at?.[field] : void 0;
       if (typeof c.value === "number" || Array.isArray(c.value)) {
-        expectThat(m, sameValue2(keyedV, c.value), `${path82}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
+        expectThat(m, sameValue2(keyedV, c.value), `${path83}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
       }
     } else {
       const got = valueOf[c.key];
-      expectThat(m, sameValue2(got, c.value), path82, c.value, got, `${c.key} differs from what was asked`);
+      expectThat(m, sameValue2(got, c.value), path83, c.value, got, `${c.key} differs from what was asked`);
     }
     if (c.key === "focus_distance" && !c.keyed) {
       expectThat(m, cam.expressions.focus_distance === void 0, "camera.expressions.focus_distance", "no expression", cam.expressions.focus_distance, "Focus Distance still has an expression");
@@ -56071,14 +56071,14 @@ function fixEase(taste) {
     name: "Your preferred ease"
   };
 }
-function reviewProperty(s, analysis, speeds, path82, target, taste, choreo) {
+function reviewProperty(s, analysis, speeds, path83, target, taste, choreo) {
   const findings = [];
   const motion = MOTION_MATCH_NAMES.has(s.property.matchName);
   const timingOk = !motion && taste?.allow_linear_non_motion === true;
   const unit = s.property.spatial ? "px/s" : "/s";
   const base = {
     layer: s.layer,
-    property: { name: s.property.name, path: path82 }
+    property: { name: s.property.name, path: path83 }
   };
   const { ease: easeArg, name: easeName } = fixEase(taste);
   const fix2 = (keys, extra2 = {}) => ({
@@ -56086,7 +56086,7 @@ function reviewProperty(s, analysis, speeds, path82, target, taste, choreo) {
     args: {
       comp_id: target.comp_id,
       layer: { id: s.layer.id },
-      path: path82,
+      path: path83,
       keys,
       ease: easeArg,
       ...extra2,
@@ -58612,12 +58612,12 @@ function pathChecksum(p) {
   }
   return Math.round(sum * 1e3) / 1e3;
 }
-function comparePoints(expected, actual, path82, m) {
+function comparePoints(expected, actual, path83, m) {
   for (let i = 0; i < expected.length; i++) {
     const a = actual[i];
     const e = expected[i];
     if (!a || Math.abs(a[0] - e[0]) > PATH_TOLERANCE || Math.abs(a[1] - e[1]) > PATH_TOLERANCE) {
-      m.push({ path: `${path82}[${i}]`, expected: e, actual: a, message: `${path82} differs from what was written at vertex ${i + 1}` });
+      m.push({ path: `${path83}[${i}]`, expected: e, actual: a, message: `${path83} differs from what was written at vertex ${i + 1}` });
       return;
     }
   }
@@ -59092,14 +59092,14 @@ var init_paths = __esm({
         description: "Read one path as JSON: a mask path or a free path ('ADBE Vector Shape - Group') in a shape layer's top-level group, with vertices, inTangents, outTangents and closed (up to 500 vertices, `truncated` says if more), its keyframe times, expression state, feather-point count (masks) and path direction (shapes). include_operators also lists the group's Trim Paths, Offset Paths and Repeater values and keys. Rectangles, ellipses and stars have no vertices and are refused. Read-only: never changes the time, selection or anything else in the project. " + AGENT_SAFETY_GUIDANCE,
         schema: AePathReadSchema,
         handler: async (args, ctx) => {
-          const path82 = await readPath(ctx, "ae_path_read", args);
-          if (!args.include_operators || !args.target.shape || !path82) return path82;
+          const path83 = await readPath(ctx, "ae_path_read", args);
+          if (!args.include_operators || !args.target.shape || !path83) return path83;
           const ops = await ctx.bridge.callHost(
             "pathsOperators",
-            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path82.group?.index } },
+            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path83.group?.index } },
             readOpts("ae_path_read", `ae_path_read(${args.comp_id}) operators`)
           );
-          return { ...path82, operators: ops.result };
+          return { ...path83, operators: ops.result };
         }
       },
       {
@@ -59108,24 +59108,24 @@ var init_paths = __esm({
         schema: AePathWriteSchema,
         handler: async (args, ctx) => {
           let current = null;
-          let path82;
+          let path83;
           try {
             if (args.operation === "set") {
-              path82 = toPathData(args.path);
+              path83 = toPathData(args.path);
             } else {
               current = await readPath(ctx, "ae_path_write", args);
               if (!current) return badArgs2("The path could not be read.");
               if (current.path.truncated) return badArgs2(`The path has ${current.path.vertexCount} vertices; only paths of up to ${MAX_PATH_VERTICES2} can be changed here.`);
               if (current.numKeys > 0 && args.time === void 0) return badArgs2(`The path is keyframed (${current.numKeys} keys); give \`time\` to write a key at that time.`);
               if (current.expression.enabled) return badArgs2("The path has an expression, which overrides any value written here; remove it first (ae_path_link with unlink).");
-              path82 = applyPathOperation(args, toData(current));
+              path83 = applyPathOperation(args, toData(current));
             }
           } catch (err) {
             if (err instanceof PathMathError) return badArgs2(err.message);
             throw err;
           }
           if (args.dry_run) {
-            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path82.vertices.length, path: path82, source: current?.path };
+            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path83.vertices.length, path: path83, source: current?.path };
           }
           const base = current && { count: current.path.vertexCount, checksum: pathChecksum(current.path) };
           return runGuardedWrite(ctx, {
@@ -59139,7 +59139,7 @@ var init_paths = __esm({
               args: {
                 comp_id: args.comp_id,
                 target: args.target,
-                path: path82,
+                path: path83,
                 time: args.time,
                 base,
                 allow_vertex_count_change: args.allow_vertex_count_change,
@@ -59149,7 +59149,7 @@ var init_paths = __esm({
                 label: `Path ${args.operation}`
               }
             },
-            check: (_before, after, w) => pathWriteMismatches(path82, after, args, w),
+            check: (_before, after, w) => pathWriteMismatches(path83, after, args, w),
             present: (_before, after, w) => ({ ...w, path: asReadout(after)?.path, numKeys: asReadout(after)?.numKeys })
           });
         }
@@ -72245,10 +72245,10 @@ function cornerJitter(track, quad) {
   if (frames.length < 8) return null;
   let worst = 0;
   for (const corner of quad) {
-    const path82 = frames.map((f) => applyH(f.H, corner));
+    const path83 = frames.map((f) => applyH(f.H, corner));
     const d3 = [];
-    for (let i = 3; i < path82.length; i++) {
-      const [a, b, c, d] = [path82[i - 3], path82[i - 2], path82[i - 1], path82[i]];
+    for (let i = 3; i < path83.length; i++) {
+      const [a, b, c, d] = [path83[i - 3], path83[i - 2], path83[i - 1], path83[i]];
       if (!a || !b || !c || !d) continue;
       d3.push(Math.hypot(d[0] - 3 * c[0] + 3 * b[0] - a[0], d[1] - 3 * c[1] + 3 * b[1] - a[1]));
     }
@@ -88575,7 +88575,7 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
         if (!q0) continue;
         let q = q0;
-        let path82 = null;
+        let path83 = null;
         if (openUnit && closeUnit) {
           const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
           const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
@@ -88583,11 +88583,11 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
             const pa = unitToPatch(m, qa);
             const pb = unitToPatch(m, qb);
             if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
-              path82 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+              path83 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
                 const s = k / (PLAIN_SMEAR_SAMPLES - 1);
                 return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
               });
-              q = path82.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path82[0]);
+              q = path83.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path83[0]);
             }
           }
         }
@@ -88596,8 +88596,8 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const [pu, pv] = unitToPatch(m, q);
         const i = y * w + x;
         let best = Infinity;
-        if (path82) {
-          const pp = path82.map((pq) => unitToPatch(m, pq));
+        if (path83) {
+          const pp = path83.map((pq) => unitToPatch(m, pq));
           for (const ou of PLAIN_SLACK) {
             for (const ov of PLAIN_SLACK) {
               let worst = 0;
@@ -94365,7 +94365,7 @@ var init_manifest2 = __esm({
       "Not for military, warfare, nuclear, espionage or weapons purposes.",
       "It comes with no warranty."
     ];
-    SAM3_PANEL_STEPS = "In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open SAM 3, accept Meta's SAM License and press Download. No Hugging Face account is needed.";
+    SAM3_PANEL_STEPS = `In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open SAM, tick "Include SAM 3 (text prompts): I accept Meta's SAM License" and press Install (with SAM 2.1 already installed, tick it and press Add SAM 3). No Hugging Face account is needed.`;
     SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" };
     SAM3_FILES = [
       { path: "config.json", bytes: 25843, git_oid: "3e600e765b0f1b4c52680aed9ad242c9a90f7ed1" },
@@ -98860,7 +98860,7 @@ function createSegmentTools(options = {}) {
   return [
     {
       name: TOOL5,
-      description: "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 3 or SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. A thing that has a name is better prompted by name: `text` (\"the hand\", \"phone screen\"; SAM 3 only) finds EVERY instance of it in the shot, tracks each and writes one SEG layer per kept instance ('<name> SEG <object> <id>'; layers: 'combined' for one union layer per phrase). The result lists every instance found with its score and the frames it is on, and review_path outlines and labels each (#id score) on several frames: look at it, the wrong pick is the usual mistake. A `box` on a text prompt only limits where instances are accepted. `select` says which to keep (all, best n by score, nearest a point, inside a box, ids). When several instances come back and you gave no select, nothing is written: the answer is needs_choice, first thing, with the instances listed and what to pass; the call costs the same again. Nothing found: no_instances. A box or clicks are for a thing that has no name. Which model: `model`, else the segment.model setting, else SAM 3 when it is installed and runs on this machine's GPU, else SAM 2.1 large. SAM 3 is installed only by the person, in the panel (settings \u2192 SAM 3 \u2192 accept Meta's licence \u2192 Download; no Hugging Face account): tell them that and never try to install it. Its download needs an NVIDIA GPU (Apple GPUs are refused, the CPU is slow); a text prompt without it is refused (text_needs_sam3) saying what is missing. No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. A smaller SAM 2.1 model (tiny, small, base-plus) is faster with rougher edges: only when the user asks for it. " + AGENT_SAFETY_GUIDANCE,
+      description: "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 3 or SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. A thing that has a name is better prompted by name: `text` (\"the hand\", \"phone screen\"; SAM 3 only) finds EVERY instance of it in the shot, tracks each and writes one SEG layer per kept instance ('<name> SEG <object> <id>'; layers: 'combined' for one union layer per phrase). The result lists every instance found with its score and the frames it is on, and review_path outlines and labels each (#id score) on several frames: look at it, the wrong pick is the usual mistake. A `box` on a text prompt only limits where instances are accepted. `select` says which to keep (all, best n by score, nearest a point, inside a box, ids). When several instances come back and you gave no select, nothing is written: the answer is needs_choice, first thing, with the instances listed and what to pass; the call costs the same again. Nothing found: no_instances. A box or clicks are for a thing that has no name. Which model: `model`, else the segment.model setting, else SAM 3 when it is installed and runs on this machine's GPU, else SAM 2.1 large. SAM 3 is installed only by the person, in the panel (settings \u2192 SAM \u2192 tick Meta's licence for SAM 3 \u2192 Install, or Add SAM 3; no Hugging Face account): tell them that and never try to install it. Its download needs an NVIDIA GPU (Apple GPUs are refused, the CPU is slow); a text prompt without it is refused (text_needs_sam3) saying what is missing. No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. A smaller SAM 2.1 model (tiny, small, base-plus) is faster with rougher edges: only when the user asks for it. " + AGENT_SAFETY_GUIDANCE,
       schema: AeSegmentSchema,
       handler: async (args, ctx) => {
         try {
@@ -99054,7 +99054,7 @@ function sameDir(a, b) {
 function notAllowedMessage(settingsPath, plan2) {
   const file2 = settingsPath ?? "settings.json in the server's data folder";
   const what = plan2?.ok ? `An install would download: ${plan2.summary}` : "An install downloads a Python runtime, PyTorch and the SAM 2.1 weights (0.6 to about 5 GB, depending on the GPU and the model).";
-  return `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file2}. Or they can install SAM 2.1 themselves in that menu (SAM 2.1, Install), which needs neither. Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`;
+  return `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file2}. Or they can install it themselves in that menu (SAM, Install), which needs neither. Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`;
 }
 function progressView(p) {
   return {
@@ -99416,7 +99416,7 @@ function createSegmentSetupTools(options = {}) {
   return [
     {
       name: TOOL6,
-      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. `install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0) is not installed or removed by this tool: `install` with `sam3` in `models` refuses with `sam3_install_in_panel` before anything is downloaded, `remove` refuses with `sam3_remove_in_panel` while SAM 3 is installed. Tell the user where the button is: panel settings \u2192 SAM 3 \u2192 accept the licence \u2192 Download (no Hugging Face account needed; it downloads a public, unmodified copy of Meta's files). `status` shows under `sam3` whether it is installed, its revision, size, source and licence. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
+      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. `install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0) is not installed or removed by this tool: `install` with `sam3` in `models` refuses with `sam3_install_in_panel` before anything is downloaded, `remove` refuses with `sam3_remove_in_panel` while SAM 3 is installed. Tell the user where the button is: panel settings \u2192 SAM \u2192 tick the SAM 3 licence \u2192 Install, or Add SAM 3 when SAM 2.1 is installed (no Hugging Face account needed; it downloads a public, unmodified copy of Meta's files). `status` shows under `sam3` whether it is installed, its revision, size, source and licence. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args, ctx) => {
         if ((args.action === "install" || args.action === "remove") && args.models?.includes("sam3")) {
@@ -99463,8 +99463,8 @@ var init_segment_setup = __esm({
     init_common();
     TOOL6 = "ae_segment_setup";
     SETUP_MODELS = ["tiny", "small", "base-plus", "large", "sam3"];
-    SAM3_INSTALL_IN_PANEL_MESSAGE = `SAM 3 is not installed by this tool: the person installs it themselves in the panel, after accepting Meta's licence (panel settings \u2192 SAM 3 \u2192 accept the licence \u2192 Download). ${SAM3_PANEL_STEPS} Tell them that, and do not try another way. Nothing was downloaded. SAM 2.1 installs through this tool as before (leave sam3 out of models).`;
-    SAM3_REMOVE_IN_PANEL_MESSAGE = "SAM 3 is removed in the panel only (panel settings \u2192 SAM 3 \u2192 Remove). Nothing was deleted.";
+    SAM3_INSTALL_IN_PANEL_MESSAGE = `SAM 3 is not installed by this tool: the person installs it themselves in the panel, after accepting Meta's licence (panel settings \u2192 SAM \u2192 tick the SAM 3 licence \u2192 Install). ${SAM3_PANEL_STEPS} Tell them that, and do not try another way. Nothing was downloaded. SAM 2.1 installs through this tool as before (leave sam3 out of models).`;
+    SAM3_REMOVE_IN_PANEL_MESSAGE = "SAM 3 is removed in the panel only (panel settings \u2192 SAM \u2192 Remove SAM 3). Nothing was deleted.";
     AeSegmentSetupSchema = external_exports.object({
       action: external_exports.enum(["status", "install", "cancel", "remove"]).default("status").describe("status (default): what is installed and what an install would download. install, cancel, remove: see the tool's description."),
       user_confirmed: external_exports.literal(true).optional().describe(
@@ -99753,7 +99753,7 @@ function pickOpFields(v) {
 }
 function opProblems(op) {
   const out = [];
-  const bad4 = (message, path82) => out.push({ message, path: path82 });
+  const bad4 = (message, path83) => out.push({ message, path: path83 });
   const allowed = new Set(ACTION_FIELDS[op.action]);
   for (const k of ALL_OP_FIELDS) {
     if (!allowed.has(k) && op[k] !== void 0) bad4(`${k} does not apply to the ${op.action} action.`, k);
@@ -100042,7 +100042,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("true: report what would be made and every refusal, change nothing. Default false, except deep duplicates (default true)."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path82) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path82] });
+      const bad4 = (message, path83) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path83] });
       if (v.duration !== void 0 && v.duration_frames !== void 0) bad4("Give duration (seconds) or duration_frames, not both.", "duration_frames");
       if (v.bg_color !== void 0 && parseBgColor(v.bg_color) === null) bad4("bg_color must be [r, g, b] in 0..1 or '#rrggbb'.", "bg_color");
       if (v.mode === "new") {
@@ -100116,7 +100116,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("Default TRUE: report the plan and every refusal and change nothing. Pass false to apply it."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path82) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path82 });
+      const bad4 = (message, path83) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path83 });
       const flatKeys = ALL_OP_FIELDS.filter((k) => v[k] !== void 0);
       if (v.ops !== void 0) {
         if (v.action !== void 0 || flatKeys.length > 0) bad4("Give ops or a single action with its fields, not both.", ["ops"]);
@@ -101521,7 +101521,7 @@ var init_layerops = __esm({
       expect: ExpectSchema
     });
     AeLayerOpsSchema = BaseObject.superRefine((v, ctx) => {
-      const bad4 = (message, path82) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path82 ? [path82] : void 0 });
+      const bad4 = (message, path83) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path83 ? [path83] : void 0 });
       const allowed = new Set(ACTION_FIELDS2[v.action]);
       for (const key of ALL_ACTION_FIELDS) {
         if (!allowed.has(key) && v[key] !== void 0) bad4(`${key} does not apply to the ${v.action} action.`, key);
@@ -101755,8 +101755,8 @@ function transformMismatches(op, beforeRaw, afterRaw, written) {
   if (!before || !after || !Array.isArray(w.targets) || w.no_op) return m;
   const find = (r, t) => r.properties.find((p) => keyOf4(p.layer_id, p.path, p.follower) === keyOf4(t.layer_id, t.path, t.follower));
   const ctx = { snap: w.snap, frame_duration: w.frame_duration, span: w.span, pivot: w.pivot };
-  const push2 = (path82, expected, actual, message) => {
-    if (m.length < MAX_MISMATCHES2) m.push({ path: path82, expected, actual, message });
+  const push2 = (path83, expected, actual, message) => {
+    if (m.length < MAX_MISMATCHES2) m.push({ path: path83, expected, actual, message });
   };
   const source = w.targets.find((t) => t.role === "source");
   for (const t of w.targets) {
@@ -101935,7 +101935,7 @@ var init_timeline = __esm({
     });
     readOf5 = (v) => v && typeof v === "object" && Array.isArray(v.properties) ? v : null;
     closeNumber = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
-    keyOf4 = (layerId, path82, follower) => `${layerId}|${path82.join("")}|${follower ?? ""}`;
+    keyOf4 = (layerId, path83, follower) => `${layerId}|${path83.join("")}|${follower ?? ""}`;
     transformTool = {
       name: "ae_keyframes_transform",
       description: "Retime keyframes without losing anything: shift (seconds or frames), scale time around a pivot, reverse, move so the first key lands at a time, or copy to another property (optionally relative to its value). Targets are {layer, path} pairs, or keys: 'selected' for the keys selected in the timeline (resolved to explicit properties and indexes; check them in the dry run). A filter narrows to a time range or key indexes. All moved keys move together as one block (a reverse mirrors the whole span, move_to puts the earliest key at the time), across every target. AE has no move-key call, so each property's keys are rebuilt: value, in and out interpolation, ease per dimension, spatial tangents, continuity, auto-bezier, roving, label and selection are kept; a reverse swaps in and out (and flips the sign of ease speed on non-spatial one-, two- and three-dimensional properties; spatial, Color and Shape speeds have no sign and stay as they are), a scale divides ease speed by the factor and keeps influence. Moved keys snap to whole frames unless snap is false. Two keys landing on one frame, a locked layer, a keyframe-less target or a property with over 500 keys are refused before anything changes. A separated Position (X/Y/Z) moves per dimension. Warns about expressions that read key(n) / nearestKey, roving keys (AE retimes those), and keys landing outside the comp. dry_run returns the planned times per key. The read-back (a separate evalScript) compares each key's time (roving keys excepted: AE retimes those), value, interpolation, eases and tangents. expect is required unless dry_run. " + AGENT_SAFETY_GUIDANCE,
@@ -109315,16 +109315,16 @@ function sameFootage(a, b, sequence) {
   const ver = (p) => versionToken(p.split(/[\\/]/).pop() ?? "")?.number ?? null;
   return dir(a) === dir(b) && ver(a) === ver(b);
 }
-function shapeValueMismatches(want, got, path82) {
+function shapeValueMismatches(want, got, path83) {
   const m = [];
   if (!isObject2(got) || !Array.isArray(got.vertices)) {
-    m.push({ path: path82, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
+    m.push({ path: path83, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
     return m;
   }
   const gotVerts = got.vertices;
   const total2 = typeof got.num_vertices === "number" ? got.num_vertices : gotVerts.length;
   if (total2 !== want.vertices.length) {
-    m.push({ path: `${path82}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
+    m.push({ path: `${path83}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
     return m;
   }
   const lists = [["vertices", want.vertices], ["inTangents", want.inTangents], ["outTangents", want.outTangents]];
@@ -109334,27 +109334,27 @@ function shapeValueMismatches(want, got, path82) {
     if (!Array.isArray(gotList)) continue;
     for (let i = 0; i < wantList.length && i < gotList.length; i++) {
       if (!closeEnough2(wantList[i][0], gotList[i][0]) || !closeEnough2(wantList[i][1], gotList[i][1])) {
-        m.push({ path: `${path82}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
+        m.push({ path: `${path83}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
         break;
       }
     }
   }
   if (want.closed !== void 0 && typeof got.closed === "boolean") {
-    expectThat(m, got.closed === want.closed, `${path82}.closed`, want.closed, got.closed, "The path's closed flag differs");
+    expectThat(m, got.closed === want.closed, `${path83}.closed`, want.closed, got.closed, "The path's closed flag differs");
   }
   return m;
 }
-function markerValueMismatches(want, got, path82) {
+function markerValueMismatches(want, got, path83) {
   const m = [];
   if (!isObject2(got)) {
-    m.push({ path: path82, expected: "a marker", actual: got, message: "The marker could not be read back" });
+    m.push({ path: path83, expected: "a marker", actual: got, message: "The marker could not be read back" });
     return m;
   }
-  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path82}.comment`, want.comment, got.comment, "Marker comment differs");
-  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path82}.duration`, want.duration, got.duration, "Marker duration differs");
-  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path82}.label`, want.label, got.label, "Marker label differs");
+  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path83}.comment`, want.comment, got.comment, "Marker comment differs");
+  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path83}.duration`, want.duration, got.duration, "Marker duration differs");
+  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path83}.label`, want.label, got.label, "Marker label differs");
   for (const f of ["chapter", "url", "cuePointName"]) {
-    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path82}.${f}`, want[f], got[f], `Marker ${f} differs`);
+    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path83}.${f}`, want[f], got[f], `Marker ${f} differs`);
   }
   return m;
 }
@@ -113347,7 +113347,7 @@ function popupSaid(title, text) {
 }
 
 // src/panel-entry.ts
-var path81 = __toESM(require("node:path"), 1);
+var path82 = __toESM(require("node:path"), 1);
 
 // src/tool-families.ts
 init_zod();
@@ -114541,9 +114541,9 @@ function fieldListOf(node2) {
   add(node2);
   return out;
 }
-function collapseLargeArgument(full, trimmed, path82) {
-  if (path82.split(".").length !== 2 || path82.endsWith(".expect")) return trimmed;
-  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path82 || k.startsWith(`${path82}.`) || k.startsWith(`${path82}[]`))) return trimmed;
+function collapseLargeArgument(full, trimmed, path83) {
+  if (path83.split(".").length !== 2 || path83.endsWith(".expect")) return trimmed;
+  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path83 || k.startsWith(`${path83}.`) || k.startsWith(`${path83}[]`))) return trimmed;
   if (!isJson(full) || !isJson(trimmed) || JSON.stringify(trimmed).length <= CORE_COLLAPSE_MIN_CHARS) return trimmed;
   const fields = fieldListOf(full);
   if (fields.length === 0) return trimmed;
@@ -114558,8 +114558,8 @@ function trimToolDescription(tool) {
   const body = override ?? firstSentences(stripSafety2(tool.description), TOOL_DESC_MAX);
   return `${body} ${SCHEMA_POINTER}`;
 }
-function trimSchema(node2, path82 = "") {
-  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path82));
+function trimSchema(node2, path83 = "") {
+  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path83));
   if (node2 === null || typeof node2 !== "object") return node2;
   const src = node2;
   const out = {};
@@ -114567,23 +114567,23 @@ function trimSchema(node2, path82 = "") {
   const untyped = src.type === void 0 && src.enum === void 0 && src.properties === void 0 || itemsUntyped;
   for (const [key, value] of Object.entries(src)) {
     if (key === "description" && typeof value === "string") {
-      if (EXPECT_FIELD.test(path82)) continue;
-      const cap2 = CORE_PROPERTY_CAPS[path82];
+      if (EXPECT_FIELD.test(path83)) continue;
+      const cap2 = CORE_PROPERTY_CAPS[path83];
       const text = cap2 !== void 0 ? firstSentences(value, cap2, true) : untyped ? firstSentences(value, PROP_DESC_MAX_UNTYPED, true) : firstSentences(value, PROP_DESC_MAX);
       if (text) out.description = text;
     } else if (key === "properties" && value !== null && typeof value === "object" && !Array.isArray(value)) {
       const props = {};
       const required2 = Array.isArray(src.required) ? src.required.map(String) : [];
       for (const [name, sub] of Object.entries(value)) {
-        const subPath = path82 ? `${path82}.${name}` : name;
+        const subPath = path83 ? `${path83}.${name}` : name;
         const trimmed = trimSchema(sub, subPath);
         props[name] = required2.includes(name) ? trimmed : collapseLargeArgument(sub, trimmed, subPath);
       }
       out.properties = props;
     } else if (key === "items") {
-      out.items = trimSchema(value, `${path82}[]`);
+      out.items = trimSchema(value, `${path83}[]`);
     } else {
-      out[key] = trimSchema(value, path82);
+      out[key] = trimSchema(value, path83);
     }
   }
   return out;
@@ -115983,6 +115983,8 @@ init_queue();
 init_render_gate();
 
 // src/segment/sam2-panel.ts
+var os8 = __toESM(require("node:os"), 1);
+var path81 = __toESM(require("node:path"), 1);
 init_instance();
 init_settings();
 init_manifest2();
@@ -115992,6 +115994,7 @@ init_worker();
 var SAM2_LICENSE = { name: "Apache-2.0", url: "https://www.apache.org/licenses/LICENSE-2.0" };
 var refuse2 = (kind, message) => ({ ok: false, error: { kind, message } });
 var FLEET = "This is a hidden instance of a Chroma AE fleet. Install or remove SAM 2.1 from your own After Effects.";
+var SAM_SUBFOLDER = "chroma-ae-mcp-seg";
 function panelSam2Model(seg) {
   const m = seg?.model;
   return m && MODEL_NAMES.includes(m) ? m : DEFAULT_SEGMENT_MODEL;
@@ -116015,23 +116018,24 @@ function createSam2Panel(options) {
     const seg = segment();
     const root = segRoot(seg, options.dataDir);
     const model2 = panelSam2Model(seg);
-    const running2 = installing2();
+    const p = job?.progress() ?? null;
+    const running2 = p?.state === "running";
+    const other = runningInstall(root, platform());
     const st = await installStatus(root, helperPath(), { ...common(), models: [model2], probe: false, segmentPython: seg.python ?? void 0 });
     const installed = st.installed && st.models[model2].present && !running2;
-    const plan2 = !installed && !running2 && !st.installed && st.supported ? await planInstall(root, helperPath(), { ...common(), models: [model2] }) : null;
+    const plan2 = !installed && other?.state !== "running" && !st.installed && st.supported ? await planInstall(root, helperPath(), { ...common(), models: [model2] }) : null;
     let size = null;
     if (!installed) {
       if (st.installed) size = { download_bytes: MODELS[model2].bytes, disk_bytes: MODELS[model2].bytes };
       else if (plan2?.sizes) size = { download_bytes: plan2.sizes.download_bytes, disk_bytes: plan2.sizes.disk_bytes };
     }
-    if (installed && (!disk || disk.root !== root)) disk = { root, bytes: await diskUsage(root, fsOps()) };
-    const other = runningInstall(root, platform());
+    const diskKey = `${root}|${st.sam3.present ? st.sam3.revision : "-"}`;
+    if (installed && (!disk || disk.key !== diskKey)) disk = { key: diskKey, bytes: await diskUsage(root, fsOps()) };
     let blocked = null;
     if (instanceId() !== null) blocked = { code: "fleet_instance", message: FLEET };
     else if (!st.supported) blocked = { code: "unsupported_platform", message: st.reason ?? "This computer cannot run the segmentation runtime." };
     else if (!installed && other?.state === "running" && !running2) blocked = { code: "install_running", message: "Another segmentation install is running (SAM 3's, or one the agent started). Wait for it to end." };
     else if (!installed && plan2?.refusal) blocked = { code: plan2.refusal.code, message: plan2.refusal.message };
-    const p = job?.progress() ?? null;
     const gpu = st.gpu ?? plan2?.gpu ?? null;
     return {
       ok: true,
@@ -116047,6 +116051,8 @@ function createSam2Panel(options) {
       job: p ? { state: p.state, step: p.step, percent: p.percent, download_percent: p.download_percent ?? null, error: p.error?.message ?? null } : null,
       sam3_installed: st.sam3.present,
       python_setting: !!seg.python,
+      folder_default: !seg.root,
+      can_move: st.state === "not_installed" && !st.sam3.present && other?.state !== "running" && instanceId() === null,
       license: { ...SAM2_LICENSE },
       model_page: `https://huggingface.co/${MODELS[model2].repo}`
     };
@@ -116103,7 +116109,40 @@ function createSam2Panel(options) {
     options.log?.("ok", scope === "managed" ? "SAM 2.1's managed runtime removed (the segment.python setting's weights stay)" : "SAM 2.1 and the segmentation runtime removed");
     return status();
   }
-  return { status, install, cancel, remove };
+  async function setFolder(request3) {
+    if (instanceId() !== null) return refuse2("fleet_instance", FLEET);
+    const want = request3?.folder;
+    if (want !== null && (typeof want !== "string" || !want.trim())) return refuse2("invalid_request", "folder must be a folder's path, or null for the default.");
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "An install is running. Cancel it or wait for it to end, then choose the folder.");
+    const st = await installStatus(root, helperPath(), { ...common(), probe: false });
+    if (st.state !== "not_installed" || st.sam3.present) return refuse2("installed_here", `SAM is installed in ${root}. Remove it first, then choose the new folder: nothing is moved.`);
+    let next = null;
+    if (typeof want === "string") {
+      const pp = platform() === "win32" ? path81.win32 : path81.posix;
+      const deps = { platform: platform(), homedir: options.installDeps?.homedir ?? (() => os8.homedir()) };
+      const fsx = options.installDeps?.fs ?? nodeFs;
+      if (!pp.isAbsolute(want.trim())) return refuse2("invalid_request", `Choose a folder by its full path, not "${want}". Nothing was changed.`);
+      const picked = pp.resolve(want.trim());
+      let names = null;
+      try {
+        names = await fsx.readdir(picked);
+      } catch {
+        names = null;
+      }
+      const usable = rootProblem(picked, deps) === null && (names === null || names.length === 0 || fsx.existsSync(pp.join(picked, ".chroma-seg")));
+      const chosen = usable ? picked : pp.join(picked, SAM_SUBFOLDER);
+      const problem = rootProblem(chosen, deps);
+      if (problem) return refuse2("root_invalid", `${problem} Nothing was changed.`);
+      next = pp.resolve(chosen) === pp.resolve(options.dataDir, "seg") ? null : chosen;
+    }
+    options.settings.updateSegment({ root: next });
+    disk = null;
+    options.log?.("ok", `SAM folder: ${segRoot(segment(), options.dataDir)}${next === null ? " (the default)" : ""}`);
+    return status();
+  }
+  return { status, install, cancel, remove, setFolder };
 }
 
 // src/segment/sam3-panel.ts
@@ -116128,7 +116167,9 @@ function createSam3Panel(options) {
   async function status() {
     const seg = segment();
     const root = segRoot(seg, options.dataDir);
-    const probe = !downloading();
+    const p = job?.progress() ?? null;
+    const running2 = p?.state === "running";
+    const probe = runningInstall(root, platform())?.state !== "running";
     const st = await installStatus(root, helperPath(), { deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts, models: ["sam3"], probe: false });
     let plan2 = st.plan;
     if (probe && !st.sam3.present) {
@@ -116140,12 +116181,11 @@ function createSam3Panel(options) {
     let blocked = null;
     if (instanceId() !== null) blocked = { code: "fleet_instance", message: "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects." };
     else if (!st.supported) blocked = { code: "unsupported_platform", message: st.reason ?? "This computer cannot run the segmentation runtime." };
-    else if (!st.sam3.present && other?.state === "running" && !downloading()) blocked = { code: "install_running", message: "Another segmentation install is running. Wait for it to end." };
+    else if (!st.sam3.present && other?.state === "running" && !running2) blocked = { code: "install_running", message: "Another segmentation install is running. Wait for it to end." };
     else if (!st.sam3.present && plan2?.refusal) blocked = { code: plan2.refusal.code, message: plan2.refusal.message };
-    const p = job?.progress() ?? null;
     return {
       ok: true,
-      installed: st.sam3.present && !downloading(),
+      installed: st.sam3.present && !running2,
       usable: st.sam3.usable,
       bytes: st.sam3.bytes,
       source: st.sam3.source,
@@ -116253,9 +116293,9 @@ function createPanelMcp(opts) {
   const peers = instanceId() !== null ? void 0 : opts.peers;
   const queue2 = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
-    path81.join(runtimeDir, "quarantine.json")
+    path82.join(runtimeDir, "quarantine.json")
   );
-  configureAerenderStore({ jobsFile: path81.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
+  configureAerenderStore({ jobsFile: path82.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
   if (opts.dataDir !== void 0) {
     removeIdleAerenderMirror(runtimeDir);
     getDefaultAerenderRegistry();
@@ -116278,8 +116318,8 @@ function createPanelMcp(opts) {
     cep: opts.cep,
     // settings.json is shared. asset_watch stays in memory in a fleet instance and in a service on another port (its own
     // runtime folder): watching that one After Effects' project folder must not switch the watcher on in the others.
-    settings: new SettingsStore(path81.join(resolvedDataDir, "settings.json"), {
-      assetWatchInMemory: instanceId() !== null || path81.resolve(runtimeDir) !== path81.resolve(resolvedDataDir)
+    settings: new SettingsStore(path82.join(resolvedDataDir, "settings.json"), {
+      assetWatchInMemory: instanceId() !== null || path82.resolve(runtimeDir) !== path82.resolve(resolvedDataDir)
     }),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
@@ -116294,7 +116334,7 @@ function createPanelMcp(opts) {
   });
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path81.join(runtimeDir, "renders", "jobs.json") });
+      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path82.join(runtimeDir, "renders", "jobs.json") });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);

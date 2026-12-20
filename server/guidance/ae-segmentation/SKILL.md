@@ -135,8 +135,9 @@ asks for it (also on a CPU, where it is slow: about 6 to 9 s a frame); `model: "
 the helper's fetch, do not edit `settings.json`, do not press the panel's button for them. Accepting Meta's
 licence is the person's act. When they want SAM 3, tell them where the button is:
 
-> Open the Chroma AE MCP panel's settings (gear) menu, open SAM 3, read the licence, tick "I accept Meta's
-> SAM License" and press Download (3.44 GB). No Hugging Face account is needed.
+> Open the Chroma AE MCP panel's settings (gear) menu, open SAM, read the licence, tick "Include SAM 3 (text
+> prompts): I accept Meta's SAM License" and press Install (3.44 GB for SAM 3; with SAM 2.1 already installed
+> the button says Add SAM 3). No Hugging Face account is needed.
 
 SAM 3 is Meta's, under the SAM License (a custom licence, not Apache-2.0 like SAM 2.1). Its files come from
 a public, unmodified copy of Meta's files. Only if that copy is gone does the panel need the person's own

@@ -66,7 +66,8 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 
 ## Install and consent
 
-- **Or install it yourself, in the panel.** In the Chroma AE MCP panel's settings (gear) menu, open **SAM 2.1** and press **Install**. The section says first what it downloads on this computer and how much space it takes (about 3.8 GB to download and 5.6 GB on disk on Windows with an NVIDIA GPU), and the **i** beside it says what SAM 2.1 is, which GPU it runs on and where it goes. Neither the setting below nor a chat confirmation is needed: the button is your consent. The menu shows the progress; you can close it. **Cancel** stops it, and **Remove** deletes the runtime and the weights (it waits while SAM 3 is installed, which runs on the same runtime: remove SAM 3 first). It installs the size `ae_segment` runs: `large`, or the SAM 2.1 size `segment.model` names. SAM 3's **Download** includes SAM 2.1 `large`, so with SAM 3 you need neither.
+- **Or install it yourself, in the panel.** In the Chroma AE MCP panel's settings (gear) menu, open **SAM** and press **Install**. The section says first what it downloads on this computer and how much space it takes (about 3.8 GB to download and 5.6 GB on disk on Windows with an NVIDIA GPU), and the **i** beside it says what SAM 2.1 and SAM 3 are, which GPU they run on, their sizes and where they go. Tick the SAM 3 licence first to install SAM 3 with it ([below](#sam-3-text-prompts-optional)). Neither the setting below nor a chat confirmation is needed: the button is your consent. The menu shows the progress; you can close it. **Cancel** stops it. It installs the SAM 2.1 size `ae_segment` runs: `large`, or the size `segment.model` names.
+- **Where it goes.** The section shows the folder. While nothing is installed there, **Change…** opens a folder dialog (a drive with more room, or a short path on Windows) and **Use the default** puts back `<data dir>/seg`; the choice is the `segment.root` setting. An empty or new folder is used as it is; a folder with other files in it, a drive's top folder or the home folder gets a folder of SAM's own inside it (`chroma-ae-mcp-seg`). The sizes and the checks (free space, path length) follow the new folder. Nothing is ever moved: to move an install, remove it and install again.
 - **A setting only you can switch on.** `segment.allow_install` is off by default, and while it is off `ae_segment_setup` refuses to install, whatever the agent passes (`state: "refused"`, `error: "install_not_allowed"`, with what it would download and how to turn it on). Turn it on with **Allow segmentation install** in the Chroma AE MCP panel's settings (gear) menu, or by hand with `"segment": { "allow_install": true }` in `settings.json`. No MCP tool can change it: the agent can only tell you where it is. The panel's route for it sits behind the same Bearer token as the MCP, so an agent that can run shell commands could reach that route or edit `settings.json`; the chat confirmation (`user_confirmed`) is the guard for that. `status` shows it as `settings.allow_install`. Planning (`status`) and `remove` do not need it. Turn it off again after the install if you want the agent unable to download anything.
 - **Nothing is installed until you say yes in the chat.** The agent first tells you what will be downloaded, how much, and where it goes (`status` reports all three, as `install.summary`). Then, with the setting above on, it calls `ae_segment_setup` with `action: "install"` and `user_confirmed: true`. Without that flag nothing is installed: the answer is `user_confirmation_required`, with the same summary to ask you with. Nothing is ever asked in After Effects or in the panel.
 - **Refused before anything is downloaded** when the machine is not supported, the drive has too little free space, or (on Windows) the folder's path is too long ([below](#troubleshooting)). `status` says so in advance (`install.can_install: false` and `install.refusal`).
@@ -93,13 +94,15 @@ run or cannot get SAM 3. Whether SAM 2.1 is removed later is not decided here.
 
 **How to install it.** Only you can; no tool does.
 
-1. In After Effects, open the Chroma AE MCP panel's settings (gear) menu and open **SAM 3**.
-2. Read the licence summary and tick **I accept Meta's SAM License**.
-3. Press **Download**. It is 3.44 GB. If the segmentation runtime is not installed yet, it is installed too,
-   with SAM 2.1 `large`; the panel says how much that adds. The **i** beside SAM 3 says the same on hover.
+1. In After Effects, open the Chroma AE MCP panel's settings (gear) menu and open **SAM**.
+2. Read the licence summary and tick **Include SAM 3 (text prompts): I accept Meta's SAM License**. Where SAM 3
+   cannot run (a Mac, no NVIDIA GPU, a GPU too small) the box is not offered, and the **i** says why.
+3. Press **Install**. SAM 3 is 3.44 GB. If the segmentation runtime is not installed yet, it is installed too,
+   with SAM 2.1 `large` (the fallback, and what the install's self-test runs on); the panel says how much the whole
+   download is. With SAM 2.1 already installed, the box says **Add SAM 3** and so does the button.
 
 No Hugging Face account or token is needed. The menu shows the progress; you can close it. **Cancel** stops the
-download, and **Remove** deletes SAM 3 and keeps the runtime and SAM 2.1. The panel records when you accepted
+download, and **Remove SAM 3** deletes SAM 3 and keeps the runtime and SAM 2.1. The panel records when you accepted
 the licence in `settings.json` (`segment.sam3_license_accepted`). "Allow segmentation install" is not needed for
 this: the button is your consent.
 
@@ -268,7 +271,7 @@ machine with SAM 3 installed; it has not been run yet.
 
 ## Removal
 
-- **In the panel:** settings (gear) menu, **SAM 2.1**, **Remove** deletes the runtime and the weights (with your own Python set, only the managed parts), after you confirm. It waits while SAM 3 is installed: remove SAM 3 in its own section first.
+- **In the panel:** settings (gear) menu, **SAM**: **Remove** (**Remove all** with SAM 3 installed) deletes SAM 3, the runtime and the weights after you confirm (with your own Python set, only the managed parts); **Remove SAM 3** deletes only SAM 3.
 - **`ae_segment_setup` with `action: "remove"`** and `user_confirmed: true`, only when you ask for it, stops the helper and deletes its folder: the Python, the packages, the weights, the run files and the logs. It is refused while a run uses the helper or an install runs (cancel that first). With your own Python set (`segment.python`), it deletes only the managed Python, the packages and uv's cache: the weights in `hf/`, the run files and the logs stay, because your Python uses the same model cache. It deletes only in a folder the install made (marked by a `.chroma-seg` file), only the entries it knows, and never follows a link out of the folder.
 - **By hand:** quit After Effects and delete the folder: `%LOCALAPPDATA%\chroma-ae-mcp\seg` on Windows, `~/Library/Application Support/chroma-ae-mcp/seg` on macOS (or the `segment.root` folder). Nothing else was installed: no PATH entry, no registry key, no Python for other programs, no service.
 - **Mattes already written into projects stay.** Delete them like any footage. `ae_segment` never deletes a folder a written run left: a run again writes a fresh folder, and the earlier ones stay, because undo, the automatic checkpoint and saved versions of the project may still read them. The result's notes name them, to delete by hand once nothing needs them. With `replace_existing` the earlier footage items that nothing in the project uses any more are removed from the project, not from the disk. Only a run that is cancelled or fails deletes its own partial folder, and only a folder marked as the tool's.
@@ -280,7 +283,7 @@ In `settings.json` in the data folder, under `segment`. Null is the default for 
 | Setting | What it does |
 |---|---|
 | `segment.python` | The absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow: a studio's own environment, or a venv you made. It is used instead of the managed one. |
-| `segment.root` | The folder for the weights, the run files and the logs (and the managed Python), instead of `<data dir>/seg`: a drive with more room, or a short path on Windows. `ae_segment_setup` installs there and touches nothing outside it. It refuses a folder that already holds files it did not make, a drive's top folder, a network share and the home folder. |
+| `segment.root` | The folder for the weights, the run files and the logs (and the managed Python), instead of `<data dir>/seg`: a drive with more room, or a short path on Windows. `ae_segment_setup` installs there and touches nothing outside it. It refuses a folder that already holds files it did not make, a drive's top folder, a network share and the home folder. Set it with **Change…** in the panel's SAM section while nothing is installed (see [Install and consent](#install-and-consent)) or by hand. |
 | `segment.model` | `tiny`, `small`, `base-plus`, `large`, or a Hugging Face repo id. The default is `large` on every device: a smaller model is faster with rougher edges, so set one only if you want that trade. A call's `model` wins. `ae_segment_setup` installs the size named here (else `large`) unless asked for others. |
 | `segment.allow_install` | `false` by default. While it is false `ae_segment_setup` will not install (`install_not_allowed`). Switched on only by you: the panel's settings menu ("Allow segmentation install") or this file. No MCP tool writes it (an agent with a shell could still reach the panel route or this file: the chat confirmation, `user_confirmed`, is the guard for that). |
 

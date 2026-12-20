@@ -867,7 +867,7 @@ async function segmentSam3Step(expect) {
   const status = await call("ae_segment_setup", { action: "status", probe: false });
   const s3 = status.sam3 ?? null;
   if (!s3 || s3.installed !== true || s3.usable !== true) {
-    const why3 = !s3 ? "ae_segment_setup status gave no sam3 block" : s3.installed !== true ? "SAM 3 is not installed (a person installs it in the panel: settings menu, SAM 3, accept the licence, Download)" : "SAM 3 is installed but its self-test failed";
+    const why3 = !s3 ? "ae_segment_setup status gave no sam3 block" : s3.installed !== true ? "SAM 3 is not installed (a person installs it in the panel: settings menu, SAM, tick the SAM 3 licence, Install)" : "SAM 3 is installed but its self-test failed";
     skip(step("a box and a text prompt through SAM 3"), why3);
     return;
   }

@@ -337,7 +337,7 @@ export const SAM3_LICENSE_LIMITS = [
 
 /** Where the person installs SAM 3. No tool can. */
 export const SAM3_PANEL_STEPS =
-  "In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open SAM 3, accept Meta's SAM License and press Download. No Hugging Face account is needed.";
+  `In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open SAM, tick "Include SAM 3 (text prompts): I accept Meta's SAM License" and press Install (with SAM 2.1 already installed, tick it and press Add SAM 3). No Hugging Face account is needed.`;
 
 /** Meta's own licence, not Apache-2.0: use, modification and distribution under its terms, with trade-control limits. */
 export const SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" } as const;

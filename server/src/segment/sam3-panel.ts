@@ -1,9 +1,10 @@
 /**
  * server/src/segment/sam3-panel.ts
  *
- * The panel's SAM 3 section (settings menu): state, licence, Download, Cancel and Remove. SAM 3 is installed and
- * removed from here only, by the person; no MCP tool reaches this module (ae_segment_setup refuses both). It runs the
- * same install job ae_segment_setup runs (install.ts startInstall), with models ["sam3"].
+ * SAM 3 in the panel's SAM section (settings menu): state, licence, the download (Install with the licence ticked,
+ * or Add SAM 3), Cancel and Remove SAM 3. SAM 3 is installed and removed from here only, by the person; no MCP tool
+ * reaches this module (ae_segment_setup refuses both). It runs the same install job ae_segment_setup runs
+ * (install.ts startInstall), with models ["sam3"]; SAM 2.1 and the runtime are sam2-panel.ts's.
  *
  * Download is refused until the request says the person ticked "I accept Meta's SAM License"; the acceptance (time and
  * licence) is then written to settings.json, which no tool changes.
@@ -94,8 +95,13 @@ export function createSam3Panel(options: Sam3PanelOptions): Sam3Panel {
   async function status(): Promise<Sam3PanelAnswer> {
     const seg = segment();
     const root = segRoot(seg, options.dataDir);
-    // The plan (GPU, disk, long paths: 1-6 s) only when there is something to decide.
-    const probe = !downloading();
+    // The job's state once, here: read again after the awaits below, a download that ended meanwhile would show done
+    // beside a view taken while it ran ("not installed").
+    const p = job?.progress() ?? null;
+    const running = p?.state === "running";
+    // The plan (GPU, disk, long paths: 1-6 s) only when there is something to decide: not while any install runs
+    // (the panel asks every second then).
+    const probe = runningInstall(root, platform())?.state !== "running";
     const st = await installStatus(root, helperPath(), { deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts, models: ["sam3"], probe: false });
     let plan = st.plan;
     if (probe && !st.sam3.present) {
@@ -108,12 +114,11 @@ export function createSam3Panel(options: Sam3PanelOptions): Sam3Panel {
     let blocked: Sam3PanelView["blocked"] = null;
     if (instanceId() !== null) blocked = { code: "fleet_instance", message: "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects." };
     else if (!st.supported) blocked = { code: "unsupported_platform", message: st.reason ?? "This computer cannot run the segmentation runtime." };
-    else if (!st.sam3.present && other?.state === "running" && !downloading()) blocked = { code: "install_running", message: "Another segmentation install is running. Wait for it to end." };
+    else if (!st.sam3.present && other?.state === "running" && !running) blocked = { code: "install_running", message: "Another segmentation install is running. Wait for it to end." };
     else if (!st.sam3.present && plan?.refusal) blocked = { code: plan.refusal.code, message: plan.refusal.message };
-    const p = job?.progress() ?? null;
     return {
       ok: true,
-      installed: st.sam3.present && !downloading(),
+      installed: st.sam3.present && !running,
       usable: st.sam3.usable,
       bytes: st.sam3.bytes,
       source: st.sam3.source,

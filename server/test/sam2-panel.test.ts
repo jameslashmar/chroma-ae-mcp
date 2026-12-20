@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { InstallDeps } from "../src/segment/install.js";
 import { MODELS, SAM3_MIRROR_REPO } from "../src/segment/manifest.js";
-import { createSam2Panel, panelSam2Model, type Sam2Panel, type Sam2PanelAnswer, type Sam2PanelView } from "../src/segment/sam2-panel.js";
+import { createSam2Panel, panelSam2Model, SAM_SUBFOLDER, type Sam2Panel, type Sam2PanelAnswer, type Sam2PanelView } from "../src/segment/sam2-panel.js";
 import { createSam3Panel } from "../src/segment/sam3-panel.js";
 import { SettingsStore } from "../src/settings.js";
 import { fakeMachine, waitFor, type MachineOptions } from "./support/fake-seg-machine.js";
@@ -154,6 +154,44 @@ describe("the panel's SAM 2.1 section", () => {
     const { sam2 } = panels({ freeBytes: 1e9 });
     const v = view(await sam2.status());
     expect(v.blocked).toMatchObject({ code: expect.any(String), message: expect.stringMatching(/GB/) });
+  });
+
+  it("the person chooses the folder: an empty or new one as it is, one with other files gets a folder of SAM's own", async () => {
+    const { sam2, settings } = panels();
+    expect(view(await sam2.status())).toMatchObject({ folder: root, folder_default: true, can_move: true });
+    const fresh = path.join(tmp, "D", "SAM here");
+    expect(view(await sam2.setFolder({ folder: fresh }))).toMatchObject({ folder: fresh, folder_default: false, can_move: true });
+    expect(settings.get().segment.root).toBe(fresh);
+    const busy = path.join(tmp, "Models");
+    fs.mkdirSync(busy);
+    fs.writeFileSync(path.join(busy, "notes.txt"), "the person's own file");
+    expect(view(await sam2.setFolder({ folder: busy })).folder).toBe(path.join(busy, SAM_SUBFOLDER));
+    // and back to the default
+    expect(view(await sam2.setFolder({ folder: null }))).toMatchObject({ folder: root, folder_default: true });
+    expect(settings.get().segment.root).toBeNull();
+  });
+
+  it("installs into the chosen folder", async () => {
+    const { sam2 } = panels();
+    const chosen = path.join(tmp, "elsewhere");
+    view(await sam2.setFolder({ folder: chosen }));
+    view(await sam2.install());
+    const v = await ended(sam2);
+    expect(v).toMatchObject({ installed: true, folder: chosen, can_move: false });
+    expect(fs.existsSync(path.join(chosen, "state.json"))).toBe(true);
+    expect(fs.existsSync(root)).toBe(false);
+  });
+
+  it("refuses to change the folder while SAM is installed in it (nothing is moved), and a relative path", async () => {
+    const { sam2, settings } = panels();
+    view(await sam2.install());
+    await ended(sam2);
+    const a = await sam2.setFolder({ folder: path.join(tmp, "other") });
+    expect(a).toMatchObject({ ok: false, error: { kind: "installed_here", message: expect.stringMatching(/Remove it first/) } });
+    expect(settings.get().segment.root).toBeNull();
+    view(await sam2.remove());
+    expect(await sam2.setFolder({ folder: "relative/seg" })).toMatchObject({ ok: false, error: { kind: "invalid_request" } });
+    expect(view(await sam2.setFolder({ folder: path.join(tmp, "other") })).folder).toBe(path.join(tmp, "other"));
   });
 
   it("cancels its running install", async () => {

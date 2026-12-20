@@ -72,9 +72,9 @@ export function defaultInstallModels(seg: Pick<SegmentSettings, "model"> | null)
 }
 
 export const SAM3_INSTALL_IN_PANEL_MESSAGE =
-  `SAM 3 is not installed by this tool: the person installs it themselves in the panel, after accepting Meta's licence (panel settings → SAM 3 → accept the licence → Download). ${SAM3_PANEL_STEPS} Tell them that, and do not try another way. Nothing was downloaded. SAM 2.1 installs through this tool as before (leave sam3 out of models).`;
+  `SAM 3 is not installed by this tool: the person installs it themselves in the panel, after accepting Meta's licence (panel settings → SAM → tick the SAM 3 licence → Install). ${SAM3_PANEL_STEPS} Tell them that, and do not try another way. Nothing was downloaded. SAM 2.1 installs through this tool as before (leave sam3 out of models).`;
 export const SAM3_REMOVE_IN_PANEL_MESSAGE =
-  "SAM 3 is removed in the panel only (panel settings → SAM 3 → Remove). Nothing was deleted.";
+  "SAM 3 is removed in the panel only (panel settings → SAM → Remove SAM 3). Nothing was deleted.";
 
 export const AeSegmentSetupSchema = z.object({
   action: z
@@ -169,7 +169,7 @@ function notAllowedMessage(settingsPath: string | null, plan: InstallPlan | null
   return (
     `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. ` +
     `Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file}. ` +
-    `Or they can install SAM 2.1 themselves in that menu (SAM 2.1, Install), which needs neither. ` +
+    `Or they can install it themselves in that menu (SAM, Install), which needs neither. ` +
     `Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`
   );
 }
@@ -579,7 +579,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
         "It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. " +
         "`cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. " +
         "The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. " +
-        "SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0) is not installed or removed by this tool: `install` with `sam3` in `models` refuses with `sam3_install_in_panel` before anything is downloaded, `remove` refuses with `sam3_remove_in_panel` while SAM 3 is installed. Tell the user where the button is: panel settings → SAM 3 → accept the licence → Download (no Hugging Face account needed; it downloads a public, unmodified copy of Meta's files). `status` shows under `sam3` whether it is installed, its revision, size, source and licence. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
+        "SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0) is not installed or removed by this tool: `install` with `sam3` in `models` refuses with `sam3_install_in_panel` before anything is downloaded, `remove` refuses with `sam3_remove_in_panel` while SAM 3 is installed. Tell the user where the button is: panel settings → SAM → tick the SAM 3 licence → Install, or Add SAM 3 when SAM 2.1 is installed (no Hugging Face account needed; it downloads a public, unmodified copy of Meta's files). `status` shows under `sam3` whether it is installed, its revision, size, source and licence. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args: AeSegmentSetupArgs, ctx: ToolContext) => {
         // Before anything else: SAM 3 is the person's to install and remove, in the panel.

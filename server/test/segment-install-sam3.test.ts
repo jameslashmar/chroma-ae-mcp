@@ -443,6 +443,6 @@ describe("ae_segment_setup knows sam3", () => {
     expect(defaultInstallModels({ model: "sam3" } as never)).toEqual(["large"]);
     expect(defaultInstallModels(null)).toEqual(["large"]);
     const desc = createSegmentSetupTools()[0].description;
-    for (const part of ["sam3_install_in_panel", "sam3_remove_in_panel", "panel settings → SAM 3", "SAM 3.1 is not used", "SAM License"]) expect(desc).toContain(part);
+    for (const part of ["sam3_install_in_panel", "sam3_remove_in_panel", "panel settings → SAM → tick the SAM 3 licence → Install", "SAM 3.1 is not used", "SAM License"]) expect(desc).toContain(part);
   });
 });
