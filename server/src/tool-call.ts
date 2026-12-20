@@ -14,7 +14,7 @@ import { isWriteTool } from "./write-tools.js";
 import { takeImages } from "./proof-image.js";
 import { PICTURE_CHECK_FAILED } from "./picture-verdict.js";
 import { callWrites } from "./call-writes.js";
-import { runDraftScope } from "./draft-hide.js";
+import { mergeDraftScope, runDraftScope } from "./draft-hide.js";
 import { errorKindOf, errorTextOf, pictureVerdictOf, recordUsage, resultCharsOf, resultFailureOf, runJsxFields, type UsageEntry } from "./usage-log.js";
 
 /** Where a call came from, for the usage log only. */
@@ -248,6 +248,9 @@ export function envelope(response: ToolCallResult, toolName: string): ToolCallRe
   return next;
 }
 
+/** Per tool, whether its input schema has isolate_layers: worked out once, not on every call. */
+const takesIsolateLayers = new WeakMap<ToolDefinition<any>, boolean>();
+
 /** The tool takes isolate_layers (its own, or one of a family's members): rendering only the plate leaves a screen draft out. */
 function hasIsolateLayers(tool: ToolDefinition<any>, args: Record<string, unknown>): boolean {
   const family = tool as FamilyTool;
@@ -255,8 +258,13 @@ function hasIsolateLayers(tool: ToolDefinition<any>, args: Record<string, unknow
     const picked = familyMemberCall(family, args);
     return picked ? hasIsolateLayers(picked.member.tool, picked.args) : false;
   }
-  const props = ((tool.inputJsonSchema ?? zodToJsonSchema(tool.schema)) as { properties?: Record<string, unknown> }).properties ?? {};
-  return Object.prototype.hasOwnProperty.call(props, "isolate_layers");
+  let has = takesIsolateLayers.get(tool);
+  if (has === undefined) {
+    const props = ((tool.inputJsonSchema ?? zodToJsonSchema(tool.schema)) as { properties?: Record<string, unknown> }).properties ?? {};
+    has = Object.prototype.hasOwnProperty.call(props, "isolate_layers");
+    takesIsolateLayers.set(tool, has);
+  }
+  return has;
 }
 
 async function callToolOnce(
@@ -299,15 +307,7 @@ async function callToolOnce(
     // Only a call that writes hides it; a read-only call leaves it and warns when it is in the frames measured.
     const scoped = await runDraftScope(ctx, toolName, () => tool.handler(parsed.data, ctx), { writes: callWrites(tool, parsed.data as Record<string, unknown>), isolate: hasIsolateLayers(tool, parsed.data as Record<string, unknown>) });
     const output = scoped.value;
-    if (output && typeof output === "object" && !Array.isArray(output)) {
-      const o = output as { notes?: unknown; warnings?: unknown };
-      if (scoped.notes.length > 0) o.notes = Array.isArray(o.notes) ? [...o.notes, ...scoped.notes] : scoped.notes;
-      // The warning goes in `warnings` when the result has none or has a list; a result whose `warnings` is something else gets it as a note.
-      for (const w of scoped.warnings) {
-        if (o.warnings === undefined || Array.isArray(o.warnings)) o.warnings = [...(Array.isArray(o.warnings) ? o.warnings : []), w];
-        else o.notes = [...(Array.isArray(o.notes) ? o.notes : []), w.message];
-      }
-    }
+    mergeDraftScope(output, scoped);
     // A write that was kept but whose picture check failed is logged as failed, so the panel counts it
     // (its TOOL_LINE regex reads "failed"); it is still not an MCP error (the usage line keeps ok:true).
     const pictureFailed = (output as { code?: unknown } | null)?.code === PICTURE_CHECK_FAILED && (output as { ok?: unknown }).ok === false;

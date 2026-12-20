@@ -120,7 +120,9 @@ describe("a tool call and the screen draft", () => {
       expect(sent.filter((s) => s.mutates === true)).toEqual([]);
       expect(ro.warnings).toHaveLength(2);
       expect(ro.warnings[0]).toBe("an old one");
-      expect(ro.warnings[1]).toMatchObject({ code: "screen_draft_visible", comps: [{ comp_id: 70 }] });
+      // `warnings` stays a list of strings, as in every other result; the comps are under `screen_draft_visible`.
+      expect(ro.warnings[1]).toMatch(/^screen_draft_visible: A screen draft \(ae_screen_draft\) is in the frames/);
+      expect(ro.screen_draft_visible).toEqual({ comps: [expect.objectContaining({ comp_id: 70 })] });
       sent.length = 0;
       const w = JSON.parse((await callTool(tool.name, {}, ctx)).content[0].text);
       expect(sent.map((s) => [s.fn, s.mutates])).toEqual([
@@ -145,7 +147,8 @@ describe("a tool call and the screen draft", () => {
       expect(a.notes[0]).toBe("n1");
       expect(a.notes[1]).toMatch(/screen draft/);
       const b = JSON.parse((await callTool(none.name, { measure: true }, ctx)).content[0].text);
-      expect(b.warnings).toEqual([expect.objectContaining({ code: "screen_draft_visible" })]);
+      expect(b.warnings).toEqual([expect.stringMatching(/^screen_draft_visible: /)]);
+      expect(a.screen_draft_visible).toEqual({ comps: [expect.objectContaining({ comp_id: 70 })] });
     } finally {
       ALL_TOOLS.splice(ALL_TOOLS.indexOf(odd), 2);
     }

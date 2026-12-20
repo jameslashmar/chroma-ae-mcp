@@ -230,6 +230,21 @@ async function scanOnce(scope: Scope, compId: number, toolName: string, opId: st
   await p;
 }
 
+/**
+ * Puts what a draft scope found into the tool's result. `warnings` is a list of strings in every other result, so the warning goes in as one
+ * ("screen_draft_visible: ...") and the comps go under `screen_draft_visible`; a result whose `warnings` is not a list gets the message as a note.
+ */
+export function mergeDraftScope(output: unknown, scoped: { notes: string[]; warnings: DraftWarning[] }): void {
+  if (!output || typeof output !== "object" || Array.isArray(output)) return;
+  const o = output as { notes?: unknown; warnings?: unknown; screen_draft_visible?: unknown };
+  if (scoped.notes.length > 0) o.notes = Array.isArray(o.notes) ? [...o.notes, ...scoped.notes] : scoped.notes;
+  for (const w of scoped.warnings) {
+    if (o.warnings === undefined || Array.isArray(o.warnings)) o.warnings = [...(Array.isArray(o.warnings) ? o.warnings : []), `${w.code}: ${w.message}`];
+    else o.notes = [...(Array.isArray(o.notes) ? o.notes : []), w.message];
+    if (o.screen_draft_visible === undefined) o.screen_draft_visible = { comps: w.comps };
+  }
+}
+
 function warningOf(scope: Scope): DraftWarning | null {
   const comps = [...scope.visible.values()];
   if (comps.length === 0) return null;

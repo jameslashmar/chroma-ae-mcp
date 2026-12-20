@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { runDraftScope } from "../src/draft-hide.js";
+import { mergeDraftScope, runDraftScope } from "../src/draft-hide.js";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
@@ -99,10 +99,7 @@ afterEach(() => {
 /** A tool call as the server runs it: inside the screen draft's per-call scope, its notes merged into the result. */
 async function inCall(ctx: ToolContext, name: string, fn: () => Promise<unknown>, writes = true): Promise<any> {
   const r = await runDraftScope(ctx, name, fn, { writes });
-  const w = r.warnings;
-  if (w.length && r.value && typeof r.value === "object") (r.value as { warnings?: unknown[] }).warnings = [...(((r.value as { warnings?: unknown[] }).warnings) ?? []), ...w];
-  const o = r.value as { notes?: string[] } | null;
-  if (r.notes.length && o && typeof o === "object") o.notes = [...(o.notes ?? []), ...r.notes];
+  mergeDraftScope(r.value, r);
   return r.value;
 }
 const tool = (name: string) => [...screenrepTools, ...trackEdgesTools, ...screendraftTools].find((t) => t.name === name)!;
@@ -3845,7 +3842,7 @@ describe("ae_screen_replace and ae_screen_corners with corners_from_draft", () =
     expect(draft.hides).toBe(0);
     expect(draft.visible).toBe(true);
     expect(ae.fns().filter((f) => f === "screendraftScan")).toHaveLength(1);
-    expect(out.warnings).toEqual([expect.objectContaining({ code: "screen_draft_visible" })]);
+    expect(out.warnings).toEqual([expect.stringMatching(/^screen_draft_visible: /)]);
   });
 
   it("a draft left off by a call that never finished is taken over by the next measuring call, which says so; the write still leaves three entries", async () => {
