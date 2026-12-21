@@ -211,6 +211,21 @@ describe("what another After Effects does in the folder", () => {
     if (r.ok) await r.promise;
   });
 
+  it("after a move, this After Effects' own jobs run in the old place are still its own in the new one (copy and rename)", async () => {
+    // a job run here a minute before the move: its folder is recent, and moves with the folder
+    fs.mkdirSync(path.join(w.root, "jobs", "key_before", "frames"), { recursive: true });
+    beginRootUse(w.root, "ae_key job key_before")();
+    const a = await run(moveOptions(w, fakeEnv(), copy), target());
+    expect(a.end).toMatchObject({ state: "done", mode: "copy" });
+    // the copy keeps the folder's time, so it is still recent at the new place
+    expect(Date.now() - fs.statSync(path.join(target(), "jobs", "key_before")).mtimeMs).toBeLessThan(10 * 60_000);
+    // a move straight after (a rename this time) is not refused for "another After Effects"
+    const again = path.join(w.tmp, "Again");
+    const b = await run(moveOptions(w, fakeEnv()), again);
+    expect(b.end).toMatchObject({ state: "done", mode: "rename" });
+    expect(rootSetting()).toBe(again);
+  });
+
   it("the .in-use folder is not copied; an empty one is deleted with the old folder, a full one is left and reported", async () => {
     fs.mkdirSync(path.join(w.root, ".in-use"));
     const a = await run(moveOptions(w, fakeEnv(), copy), target());

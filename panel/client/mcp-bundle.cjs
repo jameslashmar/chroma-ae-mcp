@@ -98738,6 +98738,11 @@ function rememberJobIds(key, what) {
   for (const id of ids) set3.add(id);
   while (set3.size > 500) set3.delete(set3.values().next().value);
 }
+function carryOwnJobs(from, to, platform = process.platform) {
+  const ids = endedJobs.get(folderKey(from, platform));
+  if (!ids) return;
+  rememberJobIds(folderKey(to, platform), [...ids].join(" "));
+}
 function ownJobIds(root, platform = process.platform) {
   const k = folderKey(root, platform);
   const ids = new Set(endedJobs.get(k) ?? []);
@@ -123686,6 +123691,7 @@ async function switchSetting(run2) {
   await checkpoint(run2, "before-switch");
   run2.o.settings.updateSegment({ root: run2.setting });
   run2.switched = true;
+  carryOwnJobs(run2.from, run2.to, run2.eng.platform);
   try {
     await setPhase(run2, "switched");
   } catch (e) {

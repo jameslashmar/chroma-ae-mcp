@@ -33,7 +33,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { instanceId } from "../instance.js";
 import type { SettingsStore } from "../settings.js";
-import { IN_USE_DIR, folderKey, otherProcessUses, ownJobIds, rootUses, setMoving } from "./activity.js";
+import { IN_USE_DIR, carryOwnJobs, folderKey, otherProcessUses, ownJobIds, rootUses, setMoving } from "./activity.js";
 import { CK_LOCKS, ckLayout, ckLockFor } from "./ck-manifest.js";
 import {
   CancelSignal,
@@ -1364,6 +1364,8 @@ async function switchSetting(run: Run): Promise<void> {
   await checkpoint(run, "before-switch");
   run.o.settings.updateSegment({ root: run.setting });
   run.switched = true;
+  // This After Effects' jobs moved with the folder: still its own there (not another After Effects' recent work).
+  carryOwnJobs(run.from, run.to, run.eng.platform);
   try {
     await setPhase(run, "switched");
   } catch (e) {

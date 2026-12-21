@@ -173,6 +173,17 @@ function rememberJobIds(key: string, what: string): void {
 }
 
 /**
+ * move.ts, once a move has switched the setting: the jobs this process ran in `from` are its own in `to` too (their job
+ * folders moved with the folder). Without this, a job run a few minutes before the move looked like another After
+ * Effects' and refused the next move for ten minutes (PRISM, 2026-12-21).
+ */
+export function carryOwnJobs(from: string, to: string, platform: NodeJS.Platform = process.platform): void {
+  const ids = endedJobs.get(folderKey(from, platform));
+  if (!ids) return;
+  rememberJobIds(folderKey(to, platform), [...ids].join(" "));
+}
+
+/**
  * The job ids (seg_..., key_...) this After Effects has run in `root`, running or finished: their job folders are its
  * own, so move.ts does not take a recently changed one for another After Effects' job.
  */
