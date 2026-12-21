@@ -81,6 +81,13 @@ const IN_USE = IN_USE_DIR;
 const RECORD_LIVE_MS = 2 * 60_000;
 /** An install or a job that wrote to the folder this recently may be running in another After Effects. */
 const RECENT_MS = 10 * 60_000;
+/**
+ * Whether something `age` ms old counts as recent. A time a little in the future counts too: on Windows a folder made a
+ * moment ago has an mtime up to 1.5 ms ahead of Date.now() (measured on PRISM, 2026-12-21: 1751 of 2000 new folders), so a
+ * check that ran within that time missed it (CI, Node 20 and 22). A minute of slack also covers another computer's clock
+ * on a shared drive.
+ */
+const isRecent = (age: number): boolean => age > -60_000 && age < RECENT_MS;
 
 /** Every entry the installers and the helper make in the folder (install.ts KNOWN_ENTRIES, and CorridorKey's ck/). */
 /** Not `.in-use`: other After Effects write there, so a move neither copies it nor deletes it (it is deleted only when empty). */
@@ -1098,7 +1105,7 @@ async function blockOnOtherProcesses(eng: Eng, root: string): Promise<MoveBlock 
     try {
       const j = JSON.parse((await eng.mfs.readFile(f)).toString("utf8")) as { status?: string; updated_at?: string };
       const age = eng.now() - Date.parse(j.updated_at ?? "");
-      if (j.status === "partial" && age >= 0 && age < RECENT_MS) return { code: "install_running", message: `An install in ${root} wrote its progress ${mins(age)} ago (${f}): it is probably running in another After Effects. Wait for it to end, then move the folder. Nothing was moved.` };
+      if (j.status === "partial" && isRecent(age)) return { code: "install_running", message: `An install in ${root} wrote its progress ${mins(age)} ago (${f}): it is probably running in another After Effects. Wait for it to end, then move the folder. Nothing was moved.` };
     } catch {
       /* no state, or not readable: nothing to learn */
     }
@@ -1115,7 +1122,7 @@ async function blockOnOtherProcesses(eng: Eng, root: string): Promise<MoveBlock 
       if (st) newest = Math.max(newest, st.mtimeMs);
     }
     const age = eng.now() - newest;
-    if (newest > 0 && age >= 0 && age < RECENT_MS) return { code: "folder_in_use", message: `The job folder ${eng.p.join(jobs, name)} changed ${mins(age)} ago: an ae_segment or ae_key job may be running in another After Effects. Wait for it to end (or ten minutes), then move the folder. Nothing was moved.` };
+    if (newest > 0 && isRecent(age)) return { code: "folder_in_use", message: `The job folder ${eng.p.join(jobs, name)} changed ${mins(age)} ago: an ae_segment or ae_key job may be running in another After Effects. Wait for it to end (or ten minutes), then move the folder. Nothing was moved.` };
   }
   return null;
 }

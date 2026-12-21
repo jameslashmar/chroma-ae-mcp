@@ -203,6 +203,14 @@ describe("what another After Effects does in the folder", () => {
     if (r2.ok) await r2.promise;
   });
 
+  it("a job folder whose time is a moment ahead of the clock (Windows: up to 1.5 ms) still refuses", async () => {
+    const d = path.join(w.root, "jobs", "key_ahead");
+    fs.mkdirSync(d, { recursive: true });
+    const ahead = new Date(Date.now() + 5_000);
+    fs.utimesSync(d, ahead, ahead);
+    expect(await refused()).toMatchObject({ ok: false, kind: "folder_in_use", message: expect.stringMatching(/key_ahead/) });
+  });
+
   it("a recently changed job folder of this After Effects' own finished job does not refuse", async () => {
     fs.mkdirSync(path.join(w.root, "jobs", "seg_mine", "frames"), { recursive: true });
     beginRootUse(w.root, "ae_segment job seg_mine")();

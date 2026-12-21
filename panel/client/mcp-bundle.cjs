@@ -122842,6 +122842,7 @@ var MOVE_MARKER = ".chroma-seg-move";
 var IN_USE = IN_USE_DIR;
 var RECORD_LIVE_MS = 2 * 6e4;
 var RECENT_MS = 10 * 6e4;
+var isRecent = (age) => age > -6e4 && age < RECENT_MS;
 var MOVE_ENTRIES = Array.from(/* @__PURE__ */ new Set([...KNOWN_ENTRIES, "ck"])).filter((n) => n !== IN_USE);
 var COPY_SKIP_TOP = ["tmp", "uv.partial", "state.json.tmp"];
 var DATA_ENTRIES = ["uv", "py", "cache", "hf", "venv", "ck", "bin", "state.json"];
@@ -123466,7 +123467,7 @@ async function blockOnOtherProcesses(eng, root) {
     try {
       const j = JSON.parse((await eng.mfs.readFile(f)).toString("utf8"));
       const age = eng.now() - Date.parse(j.updated_at ?? "");
-      if (j.status === "partial" && age >= 0 && age < RECENT_MS) return { code: "install_running", message: `An install in ${root} wrote its progress ${mins(age)} ago (${f}): it is probably running in another After Effects. Wait for it to end, then move the folder. Nothing was moved.` };
+      if (j.status === "partial" && isRecent(age)) return { code: "install_running", message: `An install in ${root} wrote its progress ${mins(age)} ago (${f}): it is probably running in another After Effects. Wait for it to end, then move the folder. Nothing was moved.` };
     } catch {
     }
   }
@@ -123481,7 +123482,7 @@ async function blockOnOtherProcesses(eng, root) {
       if (st) newest = Math.max(newest, st.mtimeMs);
     }
     const age = eng.now() - newest;
-    if (newest > 0 && age >= 0 && age < RECENT_MS) return { code: "folder_in_use", message: `The job folder ${eng.p.join(jobs3, name)} changed ${mins(age)} ago: an ae_segment or ae_key job may be running in another After Effects. Wait for it to end (or ten minutes), then move the folder. Nothing was moved.` };
+    if (newest > 0 && isRecent(age)) return { code: "folder_in_use", message: `The job folder ${eng.p.join(jobs3, name)} changed ${mins(age)} ago: an ae_segment or ae_key job may be running in another After Effects. Wait for it to end (or ten minutes), then move the folder. Nothing was moved.` };
   }
   return null;
 }
