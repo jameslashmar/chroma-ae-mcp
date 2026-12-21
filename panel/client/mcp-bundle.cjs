@@ -104662,6 +104662,9 @@ var init_gpu_queue = __esm({
 function newKeyJobId() {
   return `key_${Date.now().toString(36)}_${crypto24.randomBytes(3).toString("hex")}`;
 }
+function defaultHintQuality(everyFrame) {
+  return everyFrame ? HINT_QUALITY_EVERY_FRAME : HINT_QUALITY_FIRST;
+}
 async function readHost9(ctx, opId, tag, host, args) {
   const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL7} ${tag}`, mutates: false, toolName: TOOL7 });
   return res.result;
@@ -105451,7 +105454,7 @@ function createKeyTools(options = {}) {
       if (err instanceof PlanarError) return { ok: false, error: err.code, message: `${err.message} Nothing was changed.` };
       throw err;
     }
-    if (hintPrep) hintInfo = { hint: args.hint, what: hintPrep.describe, frames: hintPrep.dir ? plan2.n : 1, quality: args.hint_quality ?? 0.95 };
+    if (hintPrep) hintInfo = { hint: args.hint, what: hintPrep.describe, frames: hintPrep.dir ? plan2.n : 1, quality: args.hint_quality ?? defaultHintQuality(Boolean(hintPrep.dir)) };
     let runDir;
     try {
       runDir = freshKeyFolder(plates, fileSafe2(plate.name), jobId, { plate: plate.name, comp_id: compId });
@@ -105512,7 +105515,7 @@ function createKeyTools(options = {}) {
       despill: args.despill,
       hintFirst: hintPrep?.first ?? null,
       hintDir: hintPrep?.dir ?? null,
-      hintQuality: args.hint_quality ?? 0.95,
+      hintQuality: args.hint_quality ?? defaultHintQuality(Boolean(hintPrep?.dir)),
       fps: plan2.fps,
       temp: path75.join(dir, "tmp"),
       lowVram: args.low_vram,
@@ -105579,7 +105582,7 @@ function moveFile2(from, to) {
     fs79.rmSync(from, { force: true });
   }
 }
-var crypto24, fs79, path75, import_pngjs13, TOOL7, MAX_FRAMES_CAP, DEFAULT_MAX_FRAMES, MARKER2, KEEP_JOBS2, SEG_MARKER, UNDO_LABEL, r420, errMessage19, yieldLoop12, normPath5, AeKeySchema, KeyRefusal, DIRECT_EXTS, inputName, hintName, keyFolderName, pick5, median13, EMPTY_BELOW, FULL_ABOVE, SOFT_WARN, SOFT_FAIL, FLICKER_WARN, FLICKER_FAIL, FAILURES, keyAiTools;
+var crypto24, fs79, path75, import_pngjs13, TOOL7, MAX_FRAMES_CAP, DEFAULT_MAX_FRAMES, MARKER2, KEEP_JOBS2, SEG_MARKER, UNDO_LABEL, r420, errMessage19, yieldLoop12, normPath5, HINT_QUALITY_FIRST, HINT_QUALITY_EVERY_FRAME, AeKeySchema, KeyRefusal, DIRECT_EXTS, inputName, hintName, keyFolderName, pick5, median13, EMPTY_BELOW, FULL_ABOVE, SOFT_WARN, SOFT_FAIL, FLICKER_WARN, FLICKER_FAIL, FAILURES, keyAiTools;
 var init_key_ai = __esm({
   "src/tools/ext/key-ai.ts"() {
     "use strict";
@@ -105620,6 +105623,8 @@ var init_key_ai = __esm({
       const s = p.replace(/\\/g, "/");
       return process.platform === "win32" ? s.toLowerCase() : s;
     };
+    HINT_QUALITY_FIRST = 0.95;
+    HINT_QUALITY_EVERY_FRAME = 0.75;
     AeKeySchema = external_exports.object({
       expect: ExpectSchema,
       action: external_exports.enum(["start", "status", "cancel"]).optional().describe("start (default without job_id): key a plate. status (default with job_id): wait for a run and write its layers when it is done. cancel: stop a run."),
@@ -105630,7 +105635,7 @@ var init_key_ai = __esm({
       hint_layer: LayerSelectorSchema.optional().describe("hint first_frame: the layer whose alpha is the hint. hint sam: the '<name> SEG <obj>' layer ae_segment made."),
       hint_frames: external_exports.enum(["first", "all"]).optional().describe("hint sam or mask: 'first' (default) gives CorridorKey the first frame's matte, which it carries through the shot; 'all' gives it a matte on every frame (a subject that moves a lot, or is not in the first frame)."),
       mask: external_exports.union([external_exports.number().int().min(1), external_exports.string().min(1)]).optional().describe("hint mask: the plate's mask, by 1-based index or name. Default: all of the plate's masks."),
-      hint_quality: external_exports.number().min(0).max(1).optional().describe("How far CorridorKey trusts the hint, 0 to 1. Default 0.95: a rough hand-drawn shape is fine, it still finds the real edge."),
+      hint_quality: external_exports.number().min(0).max(1).optional().describe(`How far CorridorKey trusts the hint, 0 to 1. Default ${HINT_QUALITY_FIRST} for a first-frame hint: only the first frame is hinted, so a rough hand-drawn shape is fine and it still finds the real edge. Default ${HINT_QUALITY_EVERY_FRAME} for a hint on every frame (hint_frames 'all'): the key follows such a hint closely, and higher trust copies its outline (a SAM matte's smooth edge loses the hair). Lower values let the hint go: at 0.5 it no longer keeps other people or props out.`),
       outputs: external_exports.enum(["cutout", "matte", "both"]).default("cutout").describe("cutout: a layer of the keyed subject (straight alpha, despilled) above the plate. matte: a switched-off matte layer, set as the plate's ALPHA track matte (the plate keeps its own picture and colour work). both: both layers."),
       despill: external_exports.number().min(0).max(1).default(0.5).describe("How much green or blue spill is removed from the subject, 0 to 1. Default 0.5."),
       plate: external_exports.enum(["hide", "keep"]).default("hide").describe("With a cutout: 'hide' (default) switches the plate off, as the cutout replaces it; 'keep' leaves it on."),

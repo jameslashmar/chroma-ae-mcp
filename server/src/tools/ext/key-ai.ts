@@ -69,6 +69,20 @@ export function newKeyJobId(): string {
 
 // ---------- schema ----------
 
+/**
+ * CorridorKey's trust in a hint when the call sets none. A first-frame hint can be trusted highly: only frame one is
+ * hinted and the model carries its own matte on from there, finding the real edge. A hint on every frame steers every
+ * frame, so the output follows its outline; upstream's README gives 0.75 for "rough but useful automated hint".
+ * Measured on PRISM on 2026-12-21 (Tears of Steel 04_5h, a SAM 3 matte on every frame): 0.95 copied SAM's smooth outline
+ * and lost the hair (soft hair pixels 3.5%); 0.75 kept the hair (13.8%) and still kept the other person and the lamp out;
+ * 0.5 let them back in (alpha 0.44 on the left, as with no hint).
+ */
+export const HINT_QUALITY_FIRST = 0.95;
+export const HINT_QUALITY_EVERY_FRAME = 0.75;
+export function defaultHintQuality(everyFrame: boolean): number {
+  return everyFrame ? HINT_QUALITY_EVERY_FRAME : HINT_QUALITY_FIRST;
+}
+
 export const AeKeySchema = z
   .object({
     expect: ExpectSchema,
@@ -80,7 +94,7 @@ export const AeKeySchema = z
     hint_layer: LayerSelectorSchema.optional().describe("hint first_frame: the layer whose alpha is the hint. hint sam: the '<name> SEG <obj>' layer ae_segment made."),
     hint_frames: z.enum(["first", "all"]).optional().describe("hint sam or mask: 'first' (default) gives CorridorKey the first frame's matte, which it carries through the shot; 'all' gives it a matte on every frame (a subject that moves a lot, or is not in the first frame)."),
     mask: z.union([z.number().int().min(1), z.string().min(1)]).optional().describe("hint mask: the plate's mask, by 1-based index or name. Default: all of the plate's masks."),
-    hint_quality: z.number().min(0).max(1).optional().describe("How far CorridorKey trusts the hint, 0 to 1. Default 0.95: a rough hand-drawn shape is fine, it still finds the real edge."),
+    hint_quality: z.number().min(0).max(1).optional().describe(`How far CorridorKey trusts the hint, 0 to 1. Default ${HINT_QUALITY_FIRST} for a first-frame hint: only the first frame is hinted, so a rough hand-drawn shape is fine and it still finds the real edge. Default ${HINT_QUALITY_EVERY_FRAME} for a hint on every frame (hint_frames 'all'): the key follows such a hint closely, and higher trust copies its outline (a SAM matte's smooth edge loses the hair). Lower values let the hint go: at 0.5 it no longer keeps other people or props out.`),
     outputs: z.enum(["cutout", "matte", "both"]).default("cutout").describe("cutout: a layer of the keyed subject (straight alpha, despilled) above the plate. matte: a switched-off matte layer, set as the plate's ALPHA track matte (the plate keeps its own picture and colour work). both: both layers."),
     despill: z.number().min(0).max(1).default(0.5).describe("How much green or blue spill is removed from the subject, 0 to 1. Default 0.5."),
     plate: z.enum(["hide", "keep"]).default("hide").describe("With a cutout: 'hide' (default) switches the plate off, as the cutout replaces it; 'keep' leaves it on."),
@@ -1290,7 +1304,7 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
       if (err instanceof PlanarError) return { ok: false, error: err.code, message: `${err.message} Nothing was changed.` };
       throw err;
     }
-    if (hintPrep) hintInfo = { hint: args.hint, what: hintPrep.describe, frames: hintPrep.dir ? plan.n : 1, quality: args.hint_quality ?? 0.95 };
+    if (hintPrep) hintInfo = { hint: args.hint, what: hintPrep.describe, frames: hintPrep.dir ? plan.n : 1, quality: args.hint_quality ?? defaultHintQuality(Boolean(hintPrep.dir)) };
 
     // ---- the run ----
     let runDir: string;
@@ -1353,7 +1367,7 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
       despill: args.despill,
       hintFirst: hintPrep?.first ?? null,
       hintDir: hintPrep?.dir ?? null,
-      hintQuality: args.hint_quality ?? 0.95,
+      hintQuality: args.hint_quality ?? defaultHintQuality(Boolean(hintPrep?.dir)),
       fps: plan.fps,
       temp: path.join(dir, "tmp"),
       lowVram: args.low_vram,

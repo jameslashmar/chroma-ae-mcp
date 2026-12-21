@@ -76,7 +76,13 @@ and the call that waits for it:
 
 ## Hints
 
-A plain screen needs none (`hint: "none"`, the default). Give CorridorKey a rough idea of where the subject is when the first try keys the wrong thing or misses part of it: a small subject, other people or props in front of the screen. The hint is rough on purpose: `hint_quality` (default 0.95) is how far CorridorKey trusts it, and it still finds the real edge.
+A plain screen needs none (`hint: "none"`, the default). Give CorridorKey a rough idea of where the subject is when the first try keys the wrong thing or misses part of it: a small subject, other people or props in front of the screen. `hint_quality` is how far CorridorKey trusts the hint, 0 to 1:
+
+- **A first-frame hint defaults to 0.95.** Only the first frame is hinted and CorridorKey carries its own matte on from there, so the hint can be rough: a box drawn round the subject is enough, and it still finds the real edge (hair included).
+- **A hint on every frame (`hint_frames: "all"`) defaults to 0.75.** It steers every frame, so the key follows its outline: at 0.95 a SAM matte's smooth edge is copied and the hair is lost. Upstream's README gives 0.75 for "rough but useful automated hint".
+- **Lower values let the hint go.** At 0.5 a hint no longer keeps other people or props out.
+
+Measured on PRISM on 2026-12-21 (Tears of Steel 04_5h, 1920x1012 EXR, a SAM 3 matte of the actor on every frame): soft hair pixels 3.5% at 0.95, 13.8% at 0.75; the other person and the lamp at alpha 0 at both, and back (0.44, as with no hint) at 0.5.
 
 - **`first_frame`** with `hint_layer`: the alpha of a layer you name, on the first frame (any layer that shows a white shape or a matte, such as a shape layer drawn round the subject). CorridorKey carries it through the shot. The layer is used as it renders, **its own effects included**: a key or colour effect on it changes the hint.
 - **`sam`** with `hint_layer`: an `ae_segment` `<name> SEG <object>` layer, whose matte on disk is read on the first frame or, with `hint_frames: "all"`, on every frame (a subject that moves a lot, or is not in the first frame). A layer that `ae_segment` did not make (its folder has no marker), a time-remapped or stretched one, one of another size than the comp, one with no matte on the first frame (when only the first frame is used), or one with no matte on any frame of the run (with `"all"`) is refused. With `"all"` a frame the layer has no picture for gets an empty hint, which is fine; the run only needs a matte on some frame.

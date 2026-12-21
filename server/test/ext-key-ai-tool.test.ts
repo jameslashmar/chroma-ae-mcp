@@ -445,6 +445,7 @@ describe("ae_key", () => {
     expect(solo.args).toMatchObject({ copy_id: COPY_ID, keep: [2], layer_name: "Plate", effects_off: true });
     expect(runner.reqs[0].hintFirst).toMatch(/hint_first\.png$/);
     expect(out.hint).toMatchObject({ hint: "mask", frames: 1, quality: 0.95 });
+    expect(runner.reqs[0].hintQuality).toBe(0.95);
   });
 
   it("hint sam: reads an ae_segment layer's PNGs on disk, mapped through its start time; a scaled plate with a hint renders", async () => {
@@ -463,6 +464,9 @@ describe("ae_key", () => {
     expect(runner.reqs[0].hintDir).toMatch(/hint$/);
     expect(runner.reqs[0].hintFirst).toBeNull();
     expect(out.hint).toMatchObject({ hint: "sam", frames: 4 });
+    // a hint on every frame is trusted less by default (0.75), as the key follows it closely
+    expect(out.hint).toMatchObject({ quality: 0.75 });
+    expect(runner.reqs[0].hintQuality).toBe(0.75);
     // a first_frame/sam hint renders the layer as it is: its effects stay (documented), and no masks are soloed
     expect(ae.calls.filter((c) => c.fn === "keyPrepareCopy").every((c) => c.args.effects_off === false && c.args.keep === null)).toBe(true);
 
@@ -471,6 +475,15 @@ describe("ae_key", () => {
     const out2 = (await setup().tool.handler(args(p2.aep, { hint: "sam", hint_layer: { id: 202 }, range: { start: 0.3, end: 0.5 } }), ae2.ctx)) as Out;
     expect(out2.ok).toBe(true);
     expect(out2.input.mode).toBe("render");
+    expect(out2.hint).toMatchObject({ frames: 1, quality: 0.95 });
+
+    // a quality the call sets is used as given, on every frame too
+    const p3 = project();
+    const s3 = setup();
+    const out3 = (await s3.tool.handler(args(p3.aep, { hint: "sam", hint_layer: { id: 202 }, hint_frames: "all", hint_quality: 0.6, range: { start: 0.3, end: 0.6 } }), fakeAe(p3.aep, { layer: layer({ source: { ...layer().source!, file: "C:/clip.mov" } }), hintLayer: hint }).ctx)) as Out;
+    expect(out3.ok).toBe(true);
+    expect(s3.runner.reqs[0].hintQuality).toBe(0.6);
+    expect(out3.hint).toMatchObject({ quality: 0.6 });
   });
 
   it("hint sam refuses a layer that is not ae_segment's", async () => {
