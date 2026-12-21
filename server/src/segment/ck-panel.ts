@@ -7,7 +7,7 @@
  *
  * Install is refused until the request says the person ticked the box; the acceptance (time and licence) is then
  * written to settings.json, which no tool changes. Not offered on a Mac, without an NVIDIA GPU of compute capability
- * 8.0 or newer with 4000 MiB or more, or in a fleet instance: the view's `blocked` says which, and the panel hides the
+ * 8.0 or newer with 8000 MiB or more, or in a fleet instance: the view's `blocked` says which, and the panel hides the
  * row for those. The install itself is ck-install.ts.
  */
 

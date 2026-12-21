@@ -10,7 +10,7 @@ import { createCkPanel, type CkPanel, type CkPanelAnswer, type CkPanelView } fro
 import { readCkState } from "../src/segment/ck-install.js";
 import { SettingsStore } from "../src/settings.js";
 import { waitFor } from "./support/fake-seg-machine.js";
-import { CK_PLATFORM, RTX_20, RTX_SMALL, ckMachine, testManifest, writeLock, type CkMachineOptions } from "./support/fake-ck-install-machine.js";
+import { CK_PLATFORM, RTX_20, RTX_6GB, RTX_SMALL, ckMachine, testManifest, writeLock, type CkMachineOptions } from "./support/fake-ck-install-machine.js";
 
 let tmp: string;
 let home: string;
@@ -75,7 +75,8 @@ describe("the CorridorKey row", () => {
     ["a Mac", { platform: "darwin" as NodeJS.Platform, gpu: null }, "unsupported_platform"],
     ["no GPU", { gpu: null }, "no_gpu"],
     ["a GPU older than 8.0", { gpu: RTX_20 }, "gpu_too_old"],
-    ["a GPU under 4000 MiB", { gpu: RTX_SMALL }, "gpu_too_small"],
+    ["a GPU under 8000 MiB", { gpu: RTX_SMALL }, "gpu_too_small"],
+    ["a 6 GB GPU", { gpu: RTX_6GB }, "gpu_too_small"],
     ["too little disk", { freeBytes: 2e9 }, "disk_space"],
   ])("is blocked on %s (code %s)", async (_n, o, code) => {
     const { ck, m } = panel(o as CkMachineOptions);

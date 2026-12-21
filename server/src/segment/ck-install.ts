@@ -188,7 +188,7 @@ export function ckRunEnv(deps: Pick<InstallDeps, "platform" | "env" | "homedir">
 
 // ---------- GPUs ----------
 
-/** The cards CorridorKey can run on: compute capability 8.0 or newer and 4000 MiB or more. */
+/** The cards CorridorKey can run on: compute capability 8.0 or newer and 8000 MiB or more (CK_GPU_REQUIREMENTS). */
 export function ckEligibleGpus(gpus: GpuInfo[]): GpuInfo[] {
   return rankGpus(gpus.filter((g) => g.compute_capability !== null && Number(g.compute_capability) >= CK_GPU_REQUIREMENTS.min_compute_capability && (g.memory_mb ?? 0) >= CK_GPU_REQUIREMENTS.min_memory_mib));
 }

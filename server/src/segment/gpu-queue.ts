@@ -25,10 +25,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { defaultDataDir } from "../quarantine.js";
+import { CK_GPU_REQUIREMENTS } from "./ck-manifest.js";
 import { defaultDeps, probeGpus, rankGpus, type GpuInfo } from "./install.js";
 
 /** The smallest card CorridorKey is run on (MiB, as nvidia-smi reports it). */
-export const MIN_CARD_MEMORY_MIB = 4000;
+export const MIN_CARD_MEMORY_MIB = CK_GPU_REQUIREMENTS.min_memory_mib;
 /** The oldest architecture it is run on: bf16 autocast in its second stage needs compute capability 8.0 (Ampere). */
 export const MIN_CARD_CC = 8.0;
 

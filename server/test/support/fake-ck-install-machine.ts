@@ -17,6 +17,10 @@ export const GPU_UUID_A = "GPU-11111111-2222-3333-4444-555555555555";
 export const RTX_30: string = `NVIDIA GeForce RTX 3080 Ti, 12288, 8.6, 610.88, ${GPU_UUID_A}`;
 export const RTX_20 = "NVIDIA GeForce RTX 2080, 8192, 7.5, 610.88, GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 export const RTX_SMALL = "NVIDIA GeForce RTX 3050, 3072, 8.6, 610.88, GPU-99999999-8888-7777-6666-555555555555";
+/** 6 GB: above upstream's 4 GB, under the 8 GB floor. */
+export const RTX_6GB = "NVIDIA GeForce RTX 3050, 6144, 8.6, 610.88, GPU-66666666-8888-7777-6666-555555555555";
+/** 8 GB as nvidia-smi reports it (8192 MiB): the smallest card offered. */
+export const RTX_8GB = "NVIDIA GeForce RTX 3070, 8192, 8.6, 610.88, GPU-88888888-8888-7777-6666-555555555555";
 
 export const CODE_URL = "https://example.test/CorridorKey.tar.gz";
 export const UTILS_URL = "https://example.test/utils3d.tar.gz";

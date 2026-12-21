@@ -47,9 +47,15 @@ const peek = async <T>(p: Promise<T>): Promise<"pending" | "resolved" | "rejecte
   Promise.race([p.then(() => "resolved" as const, () => "rejected" as const), settle(30).then(() => "pending" as const)]);
 
 describe("eligibleCards", () => {
-  it("keeps cards with a UUID, 4000 MiB and compute capability 8.0, fastest first", () => {
+  it("keeps cards with a UUID, 8000 MiB and compute capability 8.0, fastest first", () => {
     const cards = eligibleCards([OLD, RTX4090, SMALL, RTX5090, { ...RTX4090, uuid: undefined }]);
     expect(cards.map((c) => c.uuid)).toEqual([U1, U2]);
+  });
+
+  it("drops a 6 GB card and keeps an 8 GB one (8192 MiB)", () => {
+    const six: GpuInfo = { ...SMALL, name: "NVIDIA GeForce RTX 3050 6GB", memory_mb: 6144 };
+    const eight: GpuInfo = { ...SMALL, name: "NVIDIA GeForce RTX 3070", memory_mb: 8192, uuid: U4 };
+    expect(eligibleCards([six, eight]).map((c) => c.uuid)).toEqual([U4]);
   });
 
   it("matches a card by UUID or part of its name, in any case", () => {

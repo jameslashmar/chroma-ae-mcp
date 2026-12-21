@@ -11,7 +11,7 @@ import { CK_FILES, CK_LICENSES, CK_MANIFEST, ckLayout, ckPendingPins } from "../
 import { cancelCkInstall, ckStatus, installCk, planCkInstall, readCkState, removeCk, runningCkInstall, startCkInstall, type CkInstallOptions } from "../src/segment/ck-install.js";
 import { InstallError, install, installStatus, planInstall, removeRuntime, rootLayout, startInstall, cancelInstall } from "../src/segment/install.js";
 import { waitFor } from "./support/fake-seg-machine.js";
-import { CODE_URL, CK_PLATFORM, GPU_UUID_A, RTX_20, RTX_SMALL, ckMachine, sha256, testManifest, writeLock, CONTENT, type CkMachineOptions } from "./support/fake-ck-install-machine.js";
+import { CODE_URL, CK_PLATFORM, GPU_UUID_A, RTX_20, RTX_6GB, RTX_8GB, RTX_SMALL, ckMachine, sha256, testManifest, writeLock, CONTENT, type CkMachineOptions } from "./support/fake-ck-install-machine.js";
 
 let tmp: string;
 let home: string;
@@ -83,7 +83,17 @@ describe("plan refusals (nothing is written)", () => {
     expect(r.code).toBe("gpu_too_old");
     expect(r.message).toMatch(/RTX 3\d-series|RTX 30-series/);
   });
-  it("a GPU with under 4000 MiB", async () => expect((await refused({ gpu: RTX_SMALL })).code).toBe("gpu_too_small"));
+  it("a GPU with under 8000 MiB (3 GB)", async () => expect((await refused({ gpu: RTX_SMALL })).code).toBe("gpu_too_small"));
+  it("a 6 GB GPU (over upstream's 4 GB, under the 8 GB floor), with a message that says 8 GB", async () => {
+    const r = await refused({ gpu: RTX_6GB });
+    expect(r.code).toBe("gpu_too_small");
+    expect(r.message).toMatch(/at least 8 GB/);
+  });
+  it("not an 8 GB GPU (8192 MiB): it is offered", async () => {
+    const { opts } = setup({ gpu: RTX_8GB });
+    const plan = await planCkInstall(root, opts);
+    expect((plan as { refusal?: { code: string } }).refusal?.code).not.toBe("gpu_too_small");
+  });
   it("a fleet instance", async () => {
     const { opts } = setup();
     const env = { ...(opts.deps?.env ?? {}), CHROMA_AE_MCP_INSTANCE: "7", CHROMA_AE_MCP_PORT: "7" };
