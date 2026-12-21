@@ -92,7 +92,7 @@ From 0.14.0 the AI models folder (SAM 2.1, SAM 3, CorridorKey, and the Python ru
 
 **What it does.**
 - **Same drive: rename.** It writes the move record, renames the folder, re-points the links that named the old place, and rebuilds each Python environment beside the old one. When the new environments pass their check, the setting is switched and the leftovers are deleted. A rename itself is instant; the rebuild is meant to take seconds, but it has not been timed on a real install.
-- **Another drive: copy, check, then delete the old one.** It counts what to copy and checks the free space on the target (the files and a margin of 5%, at least 1 GB). It copies only what the installers made, never through a link, a hard-linked file once, every file's size checked afterwards (a file that changed while it was copied stops the move), then rebuilds the environments in the copy and checks them, with every model file hashed against what the install recorded. Only then is the setting switched and the old folder's known entries deleted, its marker last. How long the copy takes depends on both drives: a 10 GB copy has not been timed here. The panel shows bytes done.
+- **Another drive: copy, check, then delete the old one.** It counts what to copy and checks the free space on the target (the files and a margin of 5%, at least 1 GB). It copies only what the installers made, never through a link, a hard-linked file once, every file's size checked afterwards (a file that changed while it was copied stops the move), then rebuilds the environments in the copy and checks them, with every model file hashed against what the install recorded. Only then is the setting switched and the old folder's known entries deleted, its marker last. How long the copy takes depends on both drives: on PRISM 15.4 GB from one NVMe drive to another took 87 s in all (the copy 32 s, the check 37 s), and the way back 98 s. The panel shows bytes done.
 - **The Python environments are rebuilt, not moved.** An environment holds the absolute path of the Python it was made with, so it cannot be carried. It is rebuilt offline from the moved uv, Python and package cache (the same hash-pinned lock the install used; the packages are hard-linked from the cache), which needs no network. If the lock, uv or the cache is missing so that this cannot be done, the move is refused (`env_not_rebuildable`): remove and install again.
 
 **What keeps it safe.**
@@ -106,7 +106,7 @@ From 0.14.0 the AI models folder (SAM 2.1, SAM 3, CorridorKey, and the Python ru
 
 **Open projects are not affected.** Footage in your projects never points into this folder: `ae_segment` and `ae_key` write their sequences beside the project, in `Chroma/MCP/<project> plates/`. Moving the models does not break a project that is open or saved. (Run files in `jobs/` inside the folder, the helper's logs and caches do move with it.)
 
-**Not tested live.** Moving is covered by unit tests with the file system, the programs and the clock replaced by fakes, including the rollbacks and the recovery after a crash. It has not been run on a real install: a real rename and copy on Windows with torch's 10 GB, and a quit mid-move, are still to be tried. `qa/move-check.mjs` makes a real move in a throwaway folder (a tiny runtime built there with uv 0.13.12 and Python 3.12.16): on Windows it passed all 16 checks for this release (a rename, a copy, the venv rebuilt and importing its package with no network, the Python link re-pointed, a cancelled copy leaving the source as it was).
+**Tested live** on PRISM on 2026-12-21 with SAM 3 and CorridorKey installed (15.4 GB): a move from C: to another drive, a cancel at 30% of the copy (undone in 2 s), After Effects killed at 30% of the copy (undone at the next start, the panel saying so), a rename on the same drive (23 s) and **Use the default** back to C:. SAM 3 and CorridorKey ran from each new place. The live run found two bugs, fixed in 0.14.0: a same-drive move to a new folder in a drive's top folder (`D:\AI models 2`) failed with "EPERM ... mkdir 'D:\'", and right after a move the next one was refused for ten minutes because this After Effects' own last job no longer counted as its own. A second After Effects using the folder was stood in for by the record it writes; a real one has not been tried. The unit tests cover the rest, with the file system, the programs and the clock replaced by fakes, and `qa/move-check.mjs` makes a real move in a throwaway folder (16 checks on Windows).
 
 ## SAM 3: text prompts (optional)
 
@@ -261,7 +261,7 @@ picks the right thing in real footage (several hands, a hand holding the phone, 
 blur, a hand partly out of the frame), the scores real objects get there, whether the suppression and the hole
 filling matter on real masks, and the flags on SAM 3's real masks of people. The whole path in After Effects
 (render, the helper, the SEG layers, `needs_choice` in the answer) is run by `qa/segment-sam3-live.mjs` on a
-machine with SAM 3 installed; it has not been run yet.
+machine with SAM 3 installed; it ran on PRISM for 0.13.0 and 0.14.0 (2 of 2 each time).
 
 ## What it needs
 
