@@ -20,6 +20,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { defaultDataDir } from "../quarantine.js";
 import { instanceId } from "../instance.js";
+import { rootUses } from "./activity.js";
 import type { SegmentSettings } from "../settings.js";
 import { locateToolScript } from "../tools/ext/dialogs.js";
 
@@ -212,7 +213,22 @@ export function resolveRuntime(o: RuntimeOptions = {}): RuntimeCheck {
 /** A run's frames, numbered from 0 in render order: f_00000.png ... */
 export const frameName = (i: number): string => `f_${String(i).padStart(5, "0")}.png`;
 
-const JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
+/** The folders of a job that hold frames for the helper, and so are swept when a run left them behind. */
+const FRAME_FOLDERS = ["frames", "input"] as const;
+
+/** A job folder of ae_segment (seg_...) or ae_key (key_...). */
+const JOB_FOLDER = /^(seg|key)_[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * The job ids (seg_..., key_...) this After Effects is running in `root` now, from activity.ts: ae_segment and ae_key
+ * hold a use named after the job for as long as it runs. They are never swept or pruned, however long a run takes or
+ * waits in the GPU queue (another After Effects' runs are spared by STALE_FRAMES_MS, and ae_key touches its input/).
+ */
+function liveJobIds(root: string): string[] {
+  const ids: string[] = [];
+  for (const use of rootUses(root)) for (const m of use.matchAll(/\b(?:seg|key)_[A-Za-z0-9_-]{1,80}/g)) ids.push(m[0]);
+  return ids;
+}
 
 /**
  * How long a job's frames/ may sit unchanged before it counts as left over. A run deletes its frames as soon as the
@@ -238,19 +254,23 @@ export function sweepJobFrames(
   const swept: string[] = [];
   let names: string[] = [];
   try {
-    names = fs.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
+    const spare = [...except, ...liveJobIds(root)];
+    names = fs.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !spare.includes(n));
   } catch {
     return swept;
   }
   for (const name of names) {
-    const frames = path.join(dir, name, "frames");
-    try {
-      const st = fs.lstatSync(frames);
-      if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
-      remove(frames);
-      swept.push(name);
-    } catch {
-      // no frames, or housekeeping that can wait for the next sweep
+    // ae_segment's rendered frames, and ae_key's input frames (linked or rendered)
+    for (const part of FRAME_FOLDERS) {
+      const frames = path.join(dir, name, part);
+      try {
+        const st = fs.lstatSync(frames);
+        if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
+        remove(frames);
+        if (!swept.includes(name)) swept.push(name);
+      } catch {
+        // no frames, or housekeeping that can wait for the next sweep
+      }
     }
   }
   return swept;
@@ -265,10 +285,11 @@ export function sweepJobFrames(
 export function pruneJobs(root: string, keep: number, except: string[] = [], staleMs: number = STALE_FRAMES_MS, now: number = Date.now()): string[] {
   const dir = jobsDir(root);
   const removed: string[] = [];
+  const live = liveJobIds(root);
   try {
     const entries = fs
       .readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name))
+      .filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name) && !live.includes(e.name))
       .map((e) => ({ name: e.name, t: fs.statSync(path.join(dir, e.name)).mtimeMs }))
       .sort((a, b) => b.t - a.t);
     for (const old of entries.slice(keep)) {
@@ -294,7 +315,7 @@ function newestChange(folder: string, own: number): number {
       // gone meanwhile
     }
   };
-  for (const dir of [folder, path.join(folder, "frames")]) {
+  for (const dir of [folder, ...FRAME_FOLDERS.map((n) => path.join(folder, n))]) {
     look(dir);
     try {
       for (const n of fs.readdirSync(dir)) look(path.join(dir, n));

@@ -79,8 +79,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
     ],
   },
   effects: {
-    blurb: "Add, change, remove effects, apply presets, key a green screen, Cryptomatte selections.",
-    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_cryptomatte_list", "ae_cryptomatte_select"],
+    blurb: "Add, change, remove effects, apply presets, key a green screen (Keylight or AI), Cryptomatte.",
+    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_key", "ae_cryptomatte_list", "ae_cryptomatte_select"],
   },
   text: {
     blurb: "Text layers: content and styling, animators, fitting, measuring, backdrops, fonts, legibility.",
@@ -209,6 +209,7 @@ export const SEARCH_HINTS: Record<string, string> = {
   ae_screen_foreground: "hand finger in front of screen keep over insert green screen key light wrap spill",
   ae_occluder_matte: "person walks in front hand over sign occluder foreground matte keep in front difference matte clean plate roto alternative holdout",
   ae_segment: "segment roto matte sam rotoscope mask object track occluder hand person cut out isolate select subject ml ai",
+  ae_key: "key green screen blue screen chroma key corridorkey corridor ai keyer hair motion blur despill cut out subject matte gpu keylight alternative",
   ae_segment_setup: "segment segmentation setup install uninstall remove runtime sam python pytorch torch cuda gpu weights model download helper status",
   ae_track_join: "join merge two tracks reference frames keyframes close-up to wide zoom dolly scale change multiple references",
   ae_photoshop_fill: "photoshop content aware fill clean plate remove sign logo neon letters paint still fill hole inpaint",

@@ -350,15 +350,15 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path86) {
-  if (!path86)
+function getElementAtPath(obj, path92) {
+  if (!path92)
     return obj;
-  return path86.reduce((acc, key) => acc?.[key], obj);
+  return path92.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
-  const promises9 = keys.map((key) => promisesObj[key]);
-  return Promise.all(promises9).then((results) => {
+  const promises10 = keys.map((key) => promisesObj[key]);
+  return Promise.all(promises10).then((results) => {
     const resolvedObj = {};
     for (let i = 0; i < keys.length; i++) {
       resolvedObj[keys[i]] = results[i];
@@ -612,11 +612,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path86, issues) {
+function prefixIssues(path92, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path86);
+    iss.path.unshift(path92);
     return iss;
   });
 }
@@ -1149,16 +1149,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path86 = []) => {
+  const processError = (error63, path92 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path86, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path92, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path86, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path92, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path86, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path92, ...issue2.path]);
       } else {
-        const fullpath = [...path86, ...issue2.path];
+        const fullpath = [...path92, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1197,17 +1197,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path86 = []) => {
+  const processError = (error63, path92 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path86, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path92, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path86, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path92, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path86, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path92, ...issue2.path]);
       } else {
-        const fullpath = [...path86, ...issue2.path];
+        const fullpath = [...path92, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1246,8 +1246,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path86 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path86) {
+  const path92 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path92) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -2258,9 +2258,9 @@ function parseURLObject(trimmed, def) {
 function stripTabAndNewline(value) {
   return value.replace(asciiTabOrNewline, "");
 }
-function urlHostnameOk(url3, hostname3) {
-  hostname3.lastIndex = 0;
-  return hostname3.test(url3.hostname);
+function urlHostnameOk(url3, hostname4) {
+  hostname4.lastIndex = 0;
+  return hostname4.test(url3.hostname);
 }
 function urlProtocolOk(url3, protocol) {
   protocol.lastIndex = 0;
@@ -9096,11 +9096,11 @@ var init_ko = __esm({
 // node_modules/zod/v4/locales/lt.js
 function getUnitTypeFromNumber(number4) {
   const abs = Math.abs(number4);
-  const last = abs % 10;
-  const last2 = abs % 100;
-  if (last2 >= 11 && last2 <= 19 || last === 0)
+  const last2 = abs % 10;
+  const last22 = abs % 100;
+  if (last22 >= 11 && last22 <= 19 || last2 === 0)
     return "many";
-  if (last === 1)
+  if (last2 === 1)
     return "one";
   return "few";
 }
@@ -19279,13 +19279,13 @@ function resolveRef(ref3, ctx) {
   if (!ref3.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path86 = ref3.slice(1).split("/").filter(Boolean);
-  if (path86.length === 0) {
+  const path92 = ref3.slice(1).split("/").filter(Boolean);
+  if (path92.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path86[0] === defsKey) {
-    const key = path86[1] === void 0 ? void 0 : decodeJSONPointerSegment(path86[1]);
+  if (path92[0] === defsKey) {
+    const key = path92[1] === void 0 ? void 0 : decodeJSONPointerSegment(path92[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref3}`);
     }
@@ -20989,7 +20989,7 @@ function statFile(f) {
   }
 }
 function statSample(g) {
-  const pick6 = /* @__PURE__ */ new Set([g[0], ...g.slice(-STAT_LAST_FRAMES)]);
+  const pick7 = /* @__PURE__ */ new Set([g[0], ...g.slice(-STAT_LAST_FRAMES)]);
   let gaps = 0;
   let prev = null;
   for (let i = 0; i < g.length && gaps < STAT_GAPS; i++) {
@@ -20999,8 +20999,8 @@ function statSample(g) {
       continue;
     }
     if (prev !== null && n - prev > 1) {
-      pick6.add(g[i]);
-      pick6.add(g[i - 1]);
+      pick7.add(g[i]);
+      pick7.add(g[i - 1]);
       gaps++;
     }
     prev = n;
@@ -21008,7 +21008,7 @@ function statSample(g) {
   let mtimeMs = 0;
   let arrivedMs = 0;
   let any2 = false;
-  for (const f of pick6) {
+  for (const f of pick7) {
     if (!statFile(f)) continue;
     any2 = true;
     mtimeMs = Math.max(mtimeMs, f.mtimeMs);
@@ -21218,8 +21218,8 @@ function ruleMatches(rule, c) {
   if (m.subfolder_glob !== void 0 && !globToRegExp(m.subfolder_glob).test(c.subfolder.join("/"))) return false;
   return true;
 }
-function resolveInterpret(c, shared, rules) {
-  const out = { ...shared ?? {} };
+function resolveInterpret(c, shared2, rules) {
+  const out = { ...shared2 ?? {} };
   const fromRule = /* @__PURE__ */ new Set();
   for (const rule of rules ?? []) {
     if (!ruleMatches(rule, c)) continue;
@@ -21320,11 +21320,11 @@ var init_assets = __esm({
 });
 
 // src/host.ts
-function nextStepsUnknown(label2, checkpoint) {
+function nextStepsUnknown(label2, checkpoint2) {
   return [
     `Part of "${label2}" may already be in the project. Do not resend it: read the state first (ae_comp_diff, or the read tools for what it touches).`,
     "If it is wrong, one Edit > Undo in After Effects (Ctrl+Z, Cmd+Z on macOS) removes this call's whole undo group; a save, a project open or close, a render and a font replacement have none. Tell the user before doing anything else.",
-    checkpoint ? `The checkpoint taken just before it holds the project as it was: ${checkpoint}` : "The automatic checkpoint taken before the write (ae_status lists it) holds the project as it was."
+    checkpoint2 ? `The checkpoint taken just before it holds the project as it was: ${checkpoint2}` : "The automatic checkpoint taken before the write (ae_status lists it) holds the project as it was."
   ];
 }
 function bridgeErrorFromHost(errObj, opId, opts = {}) {
@@ -21343,9 +21343,9 @@ function bridgeErrorFromHost(errObj, opId, opts = {}) {
     ...outcome ? { outcome, next_steps: outcome === "not_applied" ? NEXT_STEPS_NOT_APPLIED : nextStepsUnknown(opts.label ?? "this write") } : {}
   });
 }
-function withOutcome(err, outcome, label2, checkpoint) {
+function withOutcome(err, outcome, label2, checkpoint2) {
   if (outcome === "unknown" && err.outcome === "not_applied") return err;
-  const steps = outcome === "not_applied" ? NEXT_STEPS_NOT_APPLIED : nextStepsUnknown(label2, checkpoint);
+  const steps = outcome === "not_applied" ? NEXT_STEPS_NOT_APPLIED : nextStepsUnknown(label2, checkpoint2);
   return new BridgeError({ ...err.toJSON(), outcome, next_steps: steps });
 }
 function normalizeErrorKind(kind) {
@@ -22013,18 +22013,18 @@ function schemaUnderPipes(schema) {
   return s;
 }
 function zodToJsonSchema(schema) {
-  let current = schema;
-  while (current instanceof external_exports.ZodPipe || current instanceof external_exports.ZodDefault || current instanceof external_exports.ZodOptional) {
-    if (current instanceof external_exports.ZodPipe) {
-      current = pipeSide(current);
+  let current2 = schema;
+  while (current2 instanceof external_exports.ZodPipe || current2 instanceof external_exports.ZodDefault || current2 instanceof external_exports.ZodOptional) {
+    if (current2 instanceof external_exports.ZodPipe) {
+      current2 = pipeSide(current2);
     } else {
-      current = current.def.innerType;
+      current2 = current2.def.innerType;
     }
   }
-  if (!(current instanceof external_exports.ZodObject)) {
+  if (!(current2 instanceof external_exports.ZodObject)) {
     return { type: "object", properties: {} };
   }
-  const shape = current.shape;
+  const shape = current2.shape;
   const properties = {};
   const required2 = [];
   for (const [key, fieldSchema] of Object.entries(shape)) {
@@ -22045,36 +22045,36 @@ function zodToJsonSchema(schema) {
 }
 function convertFieldSchema(schema) {
   let isOptional = false;
-  let current = schema;
-  let description = current.description;
-  while (current instanceof external_exports.ZodOptional || current instanceof external_exports.ZodDefault || current instanceof external_exports.ZodPipe) {
-    if (!description && current.description) {
-      description = current.description;
+  let current2 = schema;
+  let description = current2.description;
+  while (current2 instanceof external_exports.ZodOptional || current2 instanceof external_exports.ZodDefault || current2 instanceof external_exports.ZodPipe) {
+    if (!description && current2.description) {
+      description = current2.description;
     }
-    if (current instanceof external_exports.ZodOptional || current instanceof external_exports.ZodDefault) {
+    if (current2 instanceof external_exports.ZodOptional || current2 instanceof external_exports.ZodDefault) {
       isOptional = true;
-      current = current.def.innerType;
+      current2 = current2.def.innerType;
     } else {
-      current = pipeSide(current);
+      current2 = pipeSide(current2);
     }
   }
-  if (!description && current.description) {
-    description = current.description;
+  if (!description && current2.description) {
+    description = current2.description;
   }
   let propSchema = {};
-  if (current instanceof external_exports.ZodString) {
+  if (current2 instanceof external_exports.ZodString) {
     propSchema = { type: "string" };
-  } else if (current instanceof external_exports.ZodNumber) {
+  } else if (current2 instanceof external_exports.ZodNumber) {
     propSchema = { type: "number" };
-  } else if (current instanceof external_exports.ZodBoolean) {
+  } else if (current2 instanceof external_exports.ZodBoolean) {
     propSchema = { type: "boolean" };
-  } else if (current instanceof external_exports.ZodEnum) {
-    propSchema = { type: "string", enum: [...current.options] };
-  } else if (current instanceof external_exports.ZodArray) {
-    const elem = convertFieldSchema(current.element);
+  } else if (current2 instanceof external_exports.ZodEnum) {
+    propSchema = { type: "string", enum: [...current2.options] };
+  } else if (current2 instanceof external_exports.ZodArray) {
+    const elem = convertFieldSchema(current2.element);
     propSchema = { type: "array", items: elem.propSchema };
-  } else if (current instanceof external_exports.ZodObject) {
-    propSchema = zodToJsonSchema(current);
+  } else if (current2 instanceof external_exports.ZodObject) {
+    propSchema = zodToJsonSchema(current2);
   } else {
     propSchema = {};
   }
@@ -22991,6 +22991,13 @@ var init_settings = __esm({
         this.saveToDisk();
         return this.get();
       }
+      /** The panel's CorridorKey licence checkbox (segment/ck-panel.ts, on Install). No tool calls this. */
+      recordCkLicenseAcceptance(acceptance) {
+        this.refreshIfChanged();
+        this.settings = { ...this.settings, segment: { ...this.settings.segment, corridorkey_license_accepted: { ...acceptance } } };
+        this.saveToDisk();
+        return this.get();
+      }
       /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
       updateSegment(patch) {
         this.refreshIfChanged();
@@ -23113,6 +23120,10 @@ var init_settings = __esm({
           const lic = sg.sam3_license_accepted;
           if (lic && typeof lic === "object" && typeof lic.license === "string" && typeof lic.url === "string" && typeof lic.accepted_at === "string" && !Number.isNaN(Date.parse(lic.accepted_at))) {
             next.segment.sam3_license_accepted = { license: lic.license, url: lic.url, accepted_at: lic.accepted_at };
+          }
+          const ck = sg.corridorkey_license_accepted;
+          if (ck && typeof ck === "object" && typeof ck.license === "string" && typeof ck.url === "string" && typeof ck.accepted_at === "string" && !Number.isNaN(Date.parse(ck.accepted_at))) {
+            next.segment.corridorkey_license_accepted = { license: ck.license, url: ck.url, accepted_at: ck.accepted_at };
           }
         }
         if (memoryAssetWatch) next.asset_watch = memoryAssetWatch;
@@ -23489,7 +23500,7 @@ function mirrorLevel(w, real, mirror, chain, files) {
     entries2 = [];
   }
   for (const e of entries2) realKids.set(e.name.toLowerCase(), e);
-  const last = chain !== null && chain.length === 0;
+  const last2 = chain !== null && chain.length === 0;
   for (const e of fs9.readdirSync(mirror, { withFileTypes: true })) {
     const mp = path11.join(mirror, e.name);
     const st = lstatOrNull(mp);
@@ -23498,9 +23509,9 @@ function mirrorLevel(w, real, mirror, chain, files) {
     const target = linkTarget(mp);
     const wanted = rk ? path11.join(real, rk.name) : null;
     const needsFolder = chain !== null && chain.length > 0 && sameName(chain[0], e.name);
-    if (last || !rk || needsFolder || target === null || wanted === null || norm(target) !== norm(wanted) || isInside(w.mirrorRoot, wanted)) removeLink(w, mp);
+    if (last2 || !rk || needsFolder || target === null || wanted === null || norm(target) !== norm(wanted) || isInside(w.mirrorRoot, wanted)) removeLink(w, mp);
   }
-  if (last) return;
+  if (last2) return;
   let chainSeen = false;
   for (const e of entries2) {
     const rp = path11.join(real, e.name);
@@ -23828,16 +23839,16 @@ function isDefaultName(name) {
 }
 function templateToRegex(template) {
   let source = "";
-  let last = 0;
+  let last2 = 0;
   const tokenRe = /\{([A-Za-z]+)\}/g;
   let m;
   while ((m = tokenRe.exec(template)) !== null) {
     const token = TEMPLATE_TOKENS[m[1]];
     if (token === void 0) throw new Error(`Unknown token {${m[1]}}. Tokens: ${Object.keys(TEMPLATE_TOKENS).map((t) => `{${t}}`).join(", ")}.`);
-    source += escapeRegex2(template.slice(last, m.index)) + token;
-    last = m.index + m[0].length;
+    source += escapeRegex2(template.slice(last2, m.index)) + token;
+    last2 = m.index + m[0].length;
   }
-  source += escapeRegex2(template.slice(last));
+  source += escapeRegex2(template.slice(last2));
   return new RegExp(`^${source}$`);
 }
 function buildNameChecker(n) {
@@ -25099,10 +25110,10 @@ function dirsOfFiles(files) {
   }
   return out;
 }
-function liveDirsFromJobs(jobs2) {
+function liveDirsFromJobs(jobs3) {
   const files = [];
   try {
-    for (const j of jobs2) {
+    for (const j of jobs3) {
       if (j.state !== "running") continue;
       if (j.output_paths && j.output_paths.length > 0) files.push(...j.output_paths);
       else if (j.output_path) files.push(j.output_path);
@@ -26902,15 +26913,15 @@ var require_sync_inflate = __commonJS({
     function createInflate(opts) {
       return new Inflate(opts);
     }
-    function _close(engine, callback) {
+    function _close(engine2, callback) {
       if (callback) {
         process.nextTick(callback);
       }
-      if (!engine._handle) {
+      if (!engine2._handle) {
         return;
       }
-      engine._handle.close();
-      engine._handle = null;
+      engine2._handle.close();
+      engine2._handle = null;
     }
     Inflate.prototype._processChunk = function(chunk2, flushFlag, asyncCb) {
       if (typeof asyncCb === "function") {
@@ -26991,18 +27002,18 @@ var require_sync_inflate = __commonJS({
       return buf;
     };
     util.inherits(Inflate, zlib2.Inflate);
-    function zlibBufferSync(engine, buffer) {
+    function zlibBufferSync(engine2, buffer) {
       if (typeof buffer === "string") {
         buffer = Buffer.from(buffer);
       }
       if (!(buffer instanceof Buffer)) {
         throw new TypeError("Not a string or buffer");
       }
-      let flushFlag = engine._finishFlushFlag;
+      let flushFlag = engine2._finishFlushFlag;
       if (flushFlag == null) {
         flushFlag = zlib2.Z_FINISH;
       }
-      return engine._processChunk(buffer, flushFlag);
+      return engine2._processChunk(buffer, flushFlag);
     }
     function inflateSync(buffer, opts) {
       return zlibBufferSync(new Inflate(opts), buffer);
@@ -27240,7 +27251,7 @@ var require_png = __commonJS({
     var Parser = require_parser_async();
     var Packer = require_packer_async();
     var PNGSync = require_png_sync();
-    var PNG13 = exports2.PNG = function(options) {
+    var PNG14 = exports2.PNG = function(options) {
       Stream.call(this);
       options = options || {};
       this.width = options.width | 0;
@@ -27269,9 +27280,9 @@ var require_png = __commonJS({
       this._parser.on("close", this._handleClose.bind(this));
       this._packer.on("error", this.emit.bind(this, "error"));
     };
-    util.inherits(PNG13, Stream);
-    PNG13.sync = PNGSync;
-    PNG13.prototype.pack = function() {
+    util.inherits(PNG14, Stream);
+    PNG14.sync = PNGSync;
+    PNG14.prototype.pack = function() {
       if (!this.data || !this.data.length) {
         this.emit("error", "No data provided");
         return this;
@@ -27283,7 +27294,7 @@ var require_png = __commonJS({
       );
       return this;
     };
-    PNG13.prototype.parse = function(data, callback) {
+    PNG14.prototype.parse = function(data, callback) {
       if (callback) {
         let onParsed, onError;
         onParsed = function(parsedData) {
@@ -27301,27 +27312,27 @@ var require_png = __commonJS({
       this.end(data);
       return this;
     };
-    PNG13.prototype.write = function(data) {
+    PNG14.prototype.write = function(data) {
       this._parser.write(data);
       return true;
     };
-    PNG13.prototype.end = function(data) {
+    PNG14.prototype.end = function(data) {
       this._parser.end(data);
     };
-    PNG13.prototype._metadata = function(metadata) {
+    PNG14.prototype._metadata = function(metadata) {
       this.width = metadata.width;
       this.height = metadata.height;
       this.emit("metadata", metadata);
     };
-    PNG13.prototype._gamma = function(gamma) {
+    PNG14.prototype._gamma = function(gamma) {
       this.gamma = gamma;
     };
-    PNG13.prototype._handleClose = function() {
+    PNG14.prototype._handleClose = function() {
       if (!this._parser.writable && !this._packer.readable) {
         this.emit("close");
       }
     };
-    PNG13.bitblt = function(src, dst, srcX, srcY, width, height, deltaX, deltaY) {
+    PNG14.bitblt = function(src, dst, srcX, srcY, width, height, deltaX, deltaY) {
       srcX |= 0;
       srcY |= 0;
       width |= 0;
@@ -27343,11 +27354,11 @@ var require_png = __commonJS({
         );
       }
     };
-    PNG13.prototype.bitblt = function(dst, srcX, srcY, width, height, deltaX, deltaY) {
-      PNG13.bitblt(this, dst, srcX, srcY, width, height, deltaX, deltaY);
+    PNG14.prototype.bitblt = function(dst, srcX, srcY, width, height, deltaX, deltaY) {
+      PNG14.bitblt(this, dst, srcX, srcY, width, height, deltaX, deltaY);
       return this;
     };
-    PNG13.adjustGamma = function(src) {
+    PNG14.adjustGamma = function(src) {
       if (src.gamma) {
         for (let y = 0; y < src.height; y++) {
           for (let x = 0; x < src.width; x++) {
@@ -27362,8 +27373,8 @@ var require_png = __commonJS({
         src.gamma = 0;
       }
     };
-    PNG13.prototype.adjustGamma = function() {
-      PNG13.adjustGamma(this);
+    PNG14.prototype.adjustGamma = function() {
+      PNG14.adjustGamma(this);
     };
   }
 });
@@ -27572,11 +27583,11 @@ function analysePaintedDialog(lines, png, size) {
   const wordHeight = median(rowWords.map((w) => w.h));
   const groups = [];
   for (const w of rowWords) {
-    const last = groups.length > 0 ? groups[groups.length - 1] : null;
-    if (last) {
-      const prev = last[last.length - 1];
+    const last2 = groups.length > 0 ? groups[groups.length - 1] : null;
+    if (last2) {
+      const prev = last2[last2.length - 1];
       if (w.x - (prev.x + prev.w) <= BUTTON_GAP_FACTOR * wordHeight) {
-        last.push(w);
+        last2.push(w);
         continue;
       }
     }
@@ -28459,13 +28470,13 @@ async function respondToDialog(args) {
   } else {
     const psArgs = ["-Mode", "respond", "-Handle", String(args.handle), "-Button", args.button, ...aePidArgs()];
     let early = null;
-    const refuse4 = (error62, message, extra2 = {}) => {
+    const refuse6 = (error62, message, extra2 = {}) => {
       early = { ok: false, error: error62, message: `"${args.button}" was NOT pressed: ${message}`, handle: args.handle, button: args.button, ...extra2 };
     };
     if (meta3?.painted || meta3?.shown?.painted) {
       const seen = meta3.shown;
       if (!seen) {
-        refuse4("dialog_not_listed", "ae_dialogs has not shown this dialog yet. Call ae_dialogs, read it, then answer.");
+        refuse6("dialog_not_listed", "ae_dialogs has not shown this dialog yet. Call ae_dialogs, read it, then answer.");
       } else {
         const fresh = await listDialogsInternal({ screenshots: true });
         if (!fresh.ok) {
@@ -28475,15 +28486,15 @@ async function respondToDialog(args) {
           if (!d) {
             early = { ok: false, error: "dialog_gone", handle: args.handle, button: args.button };
           } else if (d.unattended === void 0) {
-            refuse4("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
+            refuse6("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
           } else {
             shown = d;
             const cancelOnly = labelKey(args.button) === "cancel";
             const sameText3 = textKey(d.text, cancelOnly) === textKey(seen.text, cancelOnly);
             if (d.title !== seen.title || !sameText3 || d.buttons.map((b) => b.name).join("|") !== seen.buttons || (d.default_button ?? null) !== seen.default_button || (d.window_rect ?? "") !== seen.rect) {
-              refuse4("dialog_changed", "this dialog is not the one ae_dialogs showed (its title, text, buttons, default button or position differ now). List the dialogs again.");
+              refuse6("dialog_changed", "this dialog is not the one ae_dialogs showed (its title, text, buttons, default button or position differ now). List the dialogs again.");
             } else if (fresh.dialogs.length > 1 && fresh.dialogs[0].handle !== args.handle) {
-              refuse4("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
+              refuse6("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
             } else {
               const decision = decidePaintedKey(d.buttons, args.button);
               if (decision.action === "refuse") {
@@ -28498,29 +28509,29 @@ async function respondToDialog(args) {
                   ...d.unattended ? { unattended: d.unattended } : {}
                 };
               } else if (args.check) {
-                refuse4("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
+                refuse6("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
               } else if (decision.action === "click" && !d.window_rect) {
-                refuse4("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
+                refuse6("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
               } else if (
                 // The label as read, not only the name asked for: "Deete" asked matches a "De|ete" read as Delete.
                 [d.buttons[decision.index].name, d.buttons[decision.index].raw_name ?? ""].some(isDestructiveButton) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
               ) {
-                refuse4(
+                refuse6(
                   "refused_destructive_button",
                   `its label "${d.buttons[decision.index].name}" reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
                 );
               } else if ((d.buttons.length > 1 || d.other_pill_unread === true) && [args.button, d.buttons[decision.index].name].some((n) => isSaveQuestionAnswer(`${d.title} ${d.text}`, n)) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
-                refuse4(
+                refuse6(
                   "refused_destructive_dialog",
                   `the text of this dialog asks about saving or about changes, so every answer except Cancel and Close ("${d.buttons[decision.index].name}" included) saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
               } else if (decision.action === "click" && !KNOWN_ANSWER.test(labelKey(d.buttons[decision.index].name)) && (args.user_instruction ?? "").trim().length === 0) {
-                refuse4(
+                refuse6(
                   "refused_unverified_button",
                   `on a dialog AE painted itself only OK, Yes, Continue, Cancel, No and Close are clicked without the user. "${d.buttons[decision.index].name}" (another button, the same words in another language, or a label OCR may have misread) is clicked only with a user_instruction quoting the user's pick: ask the user which button (the screenshot shows the dialog), then answer with their words.`
                 );
               } else if ((decision.action === "enter" || decision.action === "click" && OK_LIKE.test(labelKey(args.button))) && (d.buttons.length > 1 || d.other_pill_unread === true) && DESTRUCTIVE_BODY_PATTERN.test(d.text) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
-                refuse4(
+                refuse6(
                   "refused_destructive_dialog",
                   `the text of this dialog talks about replacing, overwriting, deleting, discarding or losing something, so OK on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
@@ -28538,7 +28549,7 @@ async function respondToDialog(args) {
     } else {
       const fresh = await listDialogsInternal({ screenshots: false });
       if (fresh.ok && fresh.dialogs.length > 1 && fresh.dialogs[0].handle !== args.handle && fresh.dialogs.some((x) => x.handle === args.handle)) {
-        refuse4("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
+        refuse6("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
       } else if (args.check) {
         psArgs.push("-Check", args.check);
       }
@@ -29717,7 +29728,7 @@ function cepAutostartCached() {
 function resetCepAutostartCache(value = null) {
   cepAutostartCache = value;
 }
-function cepEngineExitMessage(afterS, cepChildren, attempts, list3, iso2) {
+function cepEngineExitMessage(afterS, cepChildren, attempts, list3, iso3) {
   const others = list3.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   let named = "";
   if (others.length > 0) {
@@ -29726,11 +29737,11 @@ function cepEngineExitMessage(afterS, cepChildren, attempts, list3, iso2) {
   }
   let how;
   let advice;
-  if (iso2?.isolated === true) {
+  if (iso3?.isolated === true) {
     how = `aerender was started with CEP extensions kept out of its engine (cep_isolated: true), and they started in it anyway. `;
     advice = `The isolation did not hold on this machine. To use aerender, turn off the auto-starting CEP extensions you do not need until it renders.`;
   } else {
-    const why = iso2 && !iso2.isolated ? ` (cep_isolated: false: ${iso2.reason})` : "";
+    const why = iso3 && !iso3.isolated ? ` (cep_isolated: false: ${iso3.reason})` : "";
     how = `aerender was started without keeping CEP extensions out of its engine${why}. `;
     advice = `On the machine where this was measured (After Effects 26.2.1), a plainly started aerender rendered when 5 or fewer auto-starting CEP extensions started in its engine and failed with 6 or more; no single extension and no pair caused it. Unless ${PLAIN_ENV_VAR} is set, the tool starts aerender so that they do not load; here that was not the case, so turn off the auto-starting CEP extensions you do not need until it renders.`;
   }
@@ -29738,18 +29749,18 @@ function cepEngineExitMessage(afterS, cepChildren, attempts, list3, iso2) {
 }
 function cepAutostartRefusal(toolName, allow, list3 = cepAutostartCached(), isolation) {
   if (allow === true || list3.length < CEP_AUTOSTART_LIMIT) return null;
-  const iso2 = isolation ? isolation() : { isolated: false, reason: "no isolation was set up" };
-  if (iso2.isolated) return null;
+  const iso3 = isolation ? isolation() : { isolated: false, reason: "no isolation was set up" };
+  if (iso3.isolated) return null;
   const others = list3.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   const shown = others.slice(0, 10).map((e) => e.id).join(", ");
   return {
     ok: false,
     error: "too_many_cep_extensions",
     applied: false,
-    message: `${toolName} did not start aerender: ${list3.length} CEP extensions start by themselves in After Effects on this machine, and the tool could not start aerender with them kept out of its engine (${iso2.reason}). On the machine where this was measured (After Effects 26.2.1), a plainly started aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. Render in After Effects with ae_render_queue_render instead (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true. To use aerender, the user turns off auto-starting extensions they do not need${shown ? ` (${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""})` : ""}; if aerender is known to work here, call again with allow_many_cep_extensions: true.`,
+    message: `${toolName} did not start aerender: ${list3.length} CEP extensions start by themselves in After Effects on this machine, and the tool could not start aerender with them kept out of its engine (${iso3.reason}). On the machine where this was measured (After Effects 26.2.1), a plainly started aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. Render in After Effects with ae_render_queue_render instead (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true. To use aerender, the user turns off auto-starting extensions they do not need${shown ? ` (${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""})` : ""}; if aerender is known to work here, call again with allow_many_cep_extensions: true.`,
     cep_autostart: list3,
     cep_isolated: false,
-    cep_isolation_reason: iso2.reason
+    cep_isolation_reason: iso3.reason
   };
 }
 function defaultGateOptions() {
@@ -29780,10 +29791,10 @@ function defaultGateOptions() {
     }
   };
 }
-function isolationFields(iso2) {
-  if (iso2 === null) return {};
-  if (!iso2.isolated) return { cep_isolated: false, cep_isolation_reason: iso2.reason };
-  return { cep_isolated: true, ...iso2.skipped_files.length > 0 ? { cep_isolation_skipped: iso2.skipped_files } : {} };
+function isolationFields(iso3) {
+  if (iso3 === null) return {};
+  if (!iso3.isolated) return { cep_isolated: false, cep_isolation_reason: iso3.reason };
+  return { cep_isolated: true, ...iso3.skipped_files.length > 0 ? { cep_isolation_skipped: iso3.skipped_files } : {} };
 }
 function normPath2(s) {
   return s.toLowerCase().split(String.fromCharCode(92, 92)).join("/").split(String.fromCharCode(92)).join("/");
@@ -30063,8 +30074,8 @@ function createAerenderTools(options = {}) {
                 aeVersion: statusInfo.aeVersion,
                 existsSync: options.existsSync
               });
-              const launch = (seq) => {
-                const startWarnings = [...rq ? rq.warnings : [], ...seq.warnings];
+              const launch = (seq2) => {
+                const startWarnings = [...rq ? rq.warnings : [], ...seq2.warnings];
                 const initialRecord = launchAerenderJob({
                   registry: registry2,
                   spawn: spawnFn,
@@ -30114,7 +30125,7 @@ function createAerenderTools(options = {}) {
                     ...rq.frame_range ? { frame_range: rq.frame_range } : {}
                   } : {},
                   ...startWarnings.length > 0 ? { warnings: startWarnings } : {},
-                  ...seq.check ? { sequence_check: seq.check } : {},
+                  ...seq2.check ? { sequence_check: seq2.check } : {},
                   ...resourceWarnings2.length > 0 ? { resource_warnings: resourceWarnings2 } : {},
                   ...preflight ? { preflight } : {},
                   ...initialRecord.cep_isolated !== void 0 ? { cep_isolated: initialRecord.cep_isolated } : {},
@@ -30125,11 +30136,11 @@ function createAerenderTools(options = {}) {
             }
           );
           if (typeof ran === "object" && ran !== null && "pendingSequence" in ran) {
-            const seq = ran.prep ? sequenceStepFrom(args.sequence_check, "ae_aerender_start", await finishSequenceCheck(ran.prep, { opId, toolName: "ae_aerender_start", liveDirs: liveDirsFromJobs(registry2.list()) })) : { warnings: [], block: false };
-            if (seq.block && seq.check) {
-              return { ok: false, error: blockCode(seq.check), kind: "sequence", applied: false, message: seq.blockMessage, sequence_check: seq.check };
+            const seq2 = ran.prep ? sequenceStepFrom(args.sequence_check, "ae_aerender_start", await finishSequenceCheck(ran.prep, { opId, toolName: "ae_aerender_start", liveDirs: liveDirsFromJobs(registry2.list()) })) : { warnings: [], block: false };
+            if (seq2.block && seq2.check) {
+              return { ok: false, error: blockCode(seq2.check), kind: "sequence", applied: false, message: seq2.blockMessage, sequence_check: seq2.check };
             }
-            return ran.launch(seq);
+            return ran.launch(seq2);
           }
           return ran;
         } catch (err) {
@@ -30748,9 +30759,9 @@ var init_aerender = __esm({
         if (sample2.list === null) {
           return { text: "could not read the process list to tell whether an AfterFX.com engine of an earlier job is still alive; waiting", unknown: true };
         }
-        const jobs2 = [...this.registry.list(), ...this.registry.foreignJobs().map((f) => f.job)];
+        const jobs3 = [...this.registry.list(), ...this.registry.foreignJobs().map((f) => f.job)];
         for (const e of sample2.list) {
-          for (const j of jobs2) {
+          for (const j of jobs3) {
             if (j.pid !== e.ppid) continue;
             const live2 = this.registry.getProcess(j.job_id) !== void 0;
             if (live2 && j.state === "running") continue;
@@ -30792,10 +30803,10 @@ ${text}
         }
         const stdioConfig = logFd !== null ? ["ignore", logFd, logFd] : "pipe";
         let child;
-        const iso2 = ctl.p.registry.cepIsolation();
-        ctl.iso = iso2;
+        const iso3 = ctl.p.registry.cepIsolation();
+        ctl.iso = iso3;
         try {
-          child = ctl.p.spawn(ctl.p.aerender_path, ctl.cliArgs, { windowsHide: true, detached: true, stdio: stdioConfig, ...iso2.isolated ? { env: iso2.env } : {} });
+          child = ctl.p.spawn(ctl.p.aerender_path, ctl.cliArgs, { windowsHide: true, detached: true, stdio: stdioConfig, ...iso3.isolated ? { env: iso3.env } : {} });
         } finally {
           if (logFd !== null) {
             try {
@@ -30843,10 +30854,10 @@ AERENDER SPAWN ERROR: ${err.message}
 `);
           } catch {
           }
-          const current = registry2.get(jobId);
+          const current2 = registry2.get(jobId);
           registry2.update(jobId, {
             state: "failed",
-            exit_code: current?.exit_code ?? -1,
+            exit_code: current2?.exit_code ?? -1,
             error: err.message,
             finished_at: (/* @__PURE__ */ new Date()).toISOString()
           });
@@ -30857,13 +30868,13 @@ AERENDER SPAWN ERROR: ${err.message}
           if (this.opts.engines_known && typeof exitedPid === "number") {
             this.opts.set_timer(() => this.stopEnginesOf(exitedPid, logPath, "AERENDER EXIT"), ENGINE_EXIT_GRACE_MS);
           }
-          const current = registry2.get(jobId);
-          if (current?.cancelled) {
+          const current2 = registry2.get(jobId);
+          if (current2?.cancelled) {
             registry2.update(jobId, {
               state: "failed",
-              exit_code: code ?? current.exit_code,
-              signal: signal ?? current.signal,
-              finished_at: current.finished_at ?? (/* @__PURE__ */ new Date()).toISOString()
+              exit_code: code ?? current2.exit_code,
+              signal: signal ?? current2.signal,
+              finished_at: current2.finished_at ?? (/* @__PURE__ */ new Date()).toISOString()
             });
             return;
           }
@@ -30876,12 +30887,12 @@ AERENDER SPAWN ERROR: ${err.message}
           }
           const succeeded = code === 0 && logError === null;
           let renamed = null;
-          if (succeeded && current && !current.output_paths?.length && current.rq_index === void 0 && !current.whole_queue) {
-            renamed = findRenamedOutput(current.output_path, Date.parse(current.started_at));
+          if (succeeded && current2 && !current2.output_paths?.length && current2.rq_index === void 0 && !current2.whole_queue) {
+            renamed = findRenamedOutput(current2.output_path, Date.parse(current2.started_at));
           }
           registry2.update(jobId, {
             state: succeeded ? "succeeded" : "failed",
-            ...renamed && current ? { output_path: renamed, requested_output_path: current.output_path } : {},
+            ...renamed && current2 ? { output_path: renamed, requested_output_path: current2.output_path } : {},
             ...logError ? { error: logError } : {},
             exit_code: code,
             signal: signal ?? null,
@@ -32324,7 +32335,7 @@ var init_session = __esm({
               ]
             };
           }
-          const last = t.lastBaseline();
+          const last2 = t.lastBaseline();
           const extra2 = args.comp_ids ?? [];
           const readIds = async (ids) => {
             const res = await ctx.bridge.callHost(
@@ -32346,9 +32357,9 @@ var init_session = __esm({
             const again = await readSnapshotOrNull(readIds, ids);
             if (again) live2 = again;
           }
-          const prev = t.baselineFor(live2.project_path) ?? last;
+          const prev = t.baselineFor(live2.project_path) ?? last2;
           const diff = prev ? diffSnapshots(prev, live2, t.serviceId) : null;
-          const projectSwitched = !!last && !pathsMatchForGuard(last.project_path, live2.project_path);
+          const projectSwitched = !!last2 && !pathsMatchForGuard(last2.project_path, live2.project_path);
           const quarantine = ctx.quarantine.list().map((e) => {
             const project2 = t.projectOfOp(e.op_id);
             return { ...e, project_path: project2, stale: project2 !== null && project2 !== UNKNOWN_PROJECT && !pathsMatchForGuard(project2, live2.project_path) };
@@ -32375,12 +32386,12 @@ var init_session = __esm({
             const { defaultAerenderJobsFilePath: defaultAerenderJobsFilePath2 } = await Promise.resolve().then(() => (init_aerender(), aerender_exports));
             jobsFile = defaultAerenderJobsFilePath2();
           }
-          const jobs2 = readRenderJobs(jobsFile, pidAlive);
+          const jobs3 = readRenderJobs(jobsFile, pidAlive);
           const notes = [REVISION_NOTE];
           if (!prev) notes.push("No write has been recorded yet, so there is nothing to compare. Pass rebase:true to take a baseline now.");
           if (projectSwitched) {
             notes.push(
-              `The open project (${live2.project_path}) is not the one the last write was in (${last.project_path}); the comparison uses the open project's own baseline` + (t.baselineFor(live2.project_path) ? "." : ", and it has none, so nothing is compared.")
+              `The open project (${live2.project_path}) is not the one the last write was in (${last2.project_path}); the comparison uses the open project's own baseline` + (t.baselineFor(live2.project_path) ? "." : ", and it has none, so nothing is compared.")
             );
           }
           if (dropped > 0) notes.push(`${dropped} tracked comp(s) were not read because at most ${MAX_TOUCHED} are read at once (comps_not_read).`);
@@ -32407,7 +32418,7 @@ var init_session = __esm({
               comps: live2.comps
             },
             baseline: prev ? { taken_at: prev.taken_at, op_id: prev.op_id, tool: prev.tool, project_path: prev.project_path } : null,
-            last_write_project: last ? last.project_path : null,
+            last_write_project: last2 ? last2.project_path : null,
             project_switched_since_last_write: projectSwitched,
             comps_not_read: dropped,
             changes: diff,
@@ -32415,7 +32426,7 @@ var init_session = __esm({
             interrupted_ops: interruptedOps,
             acknowledged_interrupted_ops: acknowledgedOps,
             quarantine,
-            render_jobs_running: jobs2,
+            render_jobs_running: jobs3,
             undo_steps: steps,
             rebased: args.rebase === true,
             notes
@@ -32581,10 +32592,10 @@ async function autoCheckpoint(ctx, guard, toolName) {
   }
   const unsaved2 = guard.dirty === false ? {} : { unsaved_changes_not_included: true };
   const key = normalizeGuardPath(projectPath);
-  const last = lastAutoCheckpoint.get(key);
-  if (last && last.size === stat.size && last.mtimeMs === stat.mtimeMs && fs16.existsSync(last.path)) {
-    rememberAutoCheckpoint(key, last);
-    return { status: "reused", path: last.path, ...unsaved2 };
+  const last2 = lastAutoCheckpoint.get(key);
+  if (last2 && last2.size === stat.size && last2.mtimeMs === stat.mtimeMs && fs16.existsSync(last2.path)) {
+    rememberAutoCheckpoint(key, last2);
+    return { status: "reused", path: last2.path, ...unsaved2 };
   }
   const ext2 = path19.extname(projectPath) || ".aep";
   const dir = checkpointDirFor(projectPath);
@@ -32859,8 +32870,8 @@ var init_mutate = __esm({
             return await ctx.queue.run(`ae_run_jsx: ${args.label}`, async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, expect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_run_jsx");
-              const note = { opId, toolName: "ae_run_jsx", label: args.label, expect, checkpoint: checkpoint?.path ?? null };
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_run_jsx");
+              const note = { opId, toolName: "ae_run_jsx", label: args.label, expect, checkpoint: checkpoint2?.path ?? null };
               const sessionFields = await noteBeforeWrite(ctx, note);
               const beforeSnap = await ctx.bridge.evalRaw({
                 id: `${opId}_before`,
@@ -32912,7 +32923,7 @@ var init_mutate = __esm({
                 op_id: opId,
                 applied: true,
                 result: writeResp.result,
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt,
                 ...sessionFields
               };
@@ -32945,8 +32956,8 @@ var init_mutate = __esm({
             return await ctx.queue.run(label2, async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, effectiveExpect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_set_property");
-              const note = { opId, toolName: "ae_set_property", label: label2, expect: effectiveExpect, checkpoint: checkpoint?.path ?? null };
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_set_property");
+              const note = { opId, toolName: "ae_set_property", label: label2, expect: effectiveExpect, checkpoint: checkpoint2?.path ?? null };
               const sessionFields = await noteBeforeWrite(ctx, note);
               const beforeSnap = await ctx.bridge.evalRaw({
                 id: `${opId}_before`,
@@ -33013,7 +33024,7 @@ var init_mutate = __esm({
                   op_id: opId,
                   applied: true,
                   result: writeResp.result,
-                  checkpoint,
+                  checkpoint: checkpoint2,
                   receipt: buildReceipt({ before: beforeSnap.result, after: null, customMismatches: [afterRead.failure] }),
                   ...sessionFields
                 };
@@ -33082,7 +33093,7 @@ var init_mutate = __esm({
                 result: writeResp.result,
                 ...wroteExpression ? { expression_error: expressionError ?? "" } : {},
                 ...fontSubstituted ? { font_substituted: true } : {},
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt,
                 ...sessionFields
               };
@@ -33253,8 +33264,8 @@ async function runGuardedWrite(ctx, spec) {
     return await ctx.queue.run(spec.label, async () => {
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, expect, opId);
-      const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
-      checkpointPath = checkpoint?.path ?? null;
+      const checkpoint2 = await autoCheckpoint(ctx, guard, spec.toolName);
+      checkpointPath = checkpoint2?.path ?? null;
       const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpointPath };
       const sessionFields = await noteBeforeWrite(ctx, note);
       const before = await read4("before");
@@ -33302,7 +33313,7 @@ async function runGuardedWrite(ctx, spec) {
         applied: true,
         outcome: written.no_op === true ? "no_op" : "applied",
         ...shown,
-        checkpoint,
+        checkpoint: checkpoint2,
         receipt,
         ...sessionFields
       };
@@ -33321,8 +33332,8 @@ async function runGuardedWrite(ctx, spec) {
     throw withOutcome(new BridgeError({ kind: "evalscript_error", op_id: opId, message }), sent ? "unknown" : "not_applied", spec.label, checkpointPath);
   }
 }
-function expectThat(mismatches, ok, path86, expected, actual, message) {
-  if (!ok) mismatches.push({ path: path86, expected, actual, message });
+function expectThat(mismatches, ok, path92, expected, actual, message) {
+  if (!ok) mismatches.push({ path: path92, expected, actual, message });
 }
 var init_write_runner = __esm({
   "src/tools/ext/write-runner.ts"() {
@@ -33433,9 +33444,9 @@ function renderQueueFindings2(read4) {
   }
   return out;
 }
-function mergeInterpret(shared, override) {
+function mergeInterpret(shared2, override) {
   const out = {};
-  for (const k of INTERPRET_KEYS) if (shared[k] !== void 0) out[k] = shared[k];
+  for (const k of INTERPRET_KEYS) if (shared2[k] !== void 0) out[k] = shared2[k];
   if (override) {
     for (const k of INTERPRET_KEYS) if (override[k] !== void 0) out[k] = override[k];
   }
@@ -33881,11 +33892,11 @@ async function importAssetFiles(ctx, projectPath, bin, fresh, toolName, options 
     return await ctx.queue.run(`${toolName}: import ${fresh.length}`, async () => {
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, expect, opId);
-      const current = await readFootagePaths(ctx, `${toolName} (footage, recheck)`, toolName);
-      const have = new Set((current.paths ?? []).map(normPath));
+      const current2 = await readFootagePaths(ctx, `${toolName} (footage, recheck)`, toolName);
+      const have = new Set((current2.paths ?? []).map(normPath));
       const todo = fresh.filter((c) => !have.has(normPath(c.path)));
       if (todo.length === 0) return noop;
-      const checkpoint = await autoCheckpoint(ctx, guard, toolName);
+      const checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
       const before = await readBin("before", todo.map((c) => c.path));
       const write = await ctx.bridge.evalRaw({
         id: opId,
@@ -33944,7 +33955,7 @@ async function importAssetFiles(ctx, projectPath, bin, fresh, toolName, options 
         not_attempted: write.result.not_attempted ?? 0,
         not_attempted_paths: write.result.not_attempted_paths ?? [],
         folder_id: folderId,
-        checkpoint,
+        checkpoint: checkpoint2,
         receipt: buildReceipt({ before: before.result, after, customMismatches: mismatches })
       };
     });
@@ -34145,8 +34156,8 @@ var init_assets2 = __esm({
         description: `Import staged assets: files in the asset folder (${DEFAULT_ASSET_FOLDER}/ in the open .aep's folder unless \`folder\` says otherwise), or exactly the files in \`paths\`, that are not in the project yet go into the ${DEFAULT_ASSET_BIN} bin (\`bin\`, or an existing project folder by \`target_folder_id\`), with subfolders mirrored and numbered stills (shot_0001.png ...; at least 3 frames, 3-7 digits, not v002-style versions) as one sequence, which waits until 10 s after its newest frame so a render in progress is not imported half-done. Save generated or delivered files (images, renders, voice-overs) there, then call this; files already in the project are skipped, and files still being written wait. \`interpret\` (alpha, field separation, pulldown, conform_frame_rate, loop, pixel_aspect) and \`rules\` (by name pattern, extension, sequence or subfolder) set each file's interpretation in the same undo step: a setting a file can't take (alpha on a file without alpha, a frame rate on a still) is skipped and listed on its row, and a failed interpretation never fails the import. Footage colour profiles are not scriptable; the project's working space is in ae_project_settings. More than 200 new files (frames of a sequence count as one) are refused with a report: use a subfolder as \`folder\`, or \`paths\`. A tree with more than 100000 importable files is cut by the scan; the folders it cut are left out and listed under incomplete_folders. \`max_seconds\` (default 45) is checked between files: a long batch stops there, may be two undo steps, and lists the rest under not_attempted_paths; call again to continue (imported files are skipped). A file that throws is listed under failed with its stage (import or interpret) and the files before it stay imported in the same undo step. The lists are capped at 100 rows with totals. A sequence with frames missing between its first and last frame is left out and listed under missing_frames with the ranges, because After Effects would stop the import with a modal warning (missing_frames: "import" imports it anyway). After Effects dialogs are never suppressed: read them with ae_dialogs. \`watch: true\` turns on auto-import: files that arrive in ${DEFAULT_ASSET_FOLDER}/ in the folder of whichever project is open are imported within seconds, until \`watch: false\` (turn it on only when the user wants it; it imports without interpretation). The import is one undo group guarded by \`expect\`, with an auto checkpoint, and the bin and each applied setting are read back in separate evalScripts. ` + AGENT_SAFETY_GUIDANCE,
         schema: AeImportAssetsSchema,
         handler: async (args, ctx) => {
-          const current = await readFootagePaths(ctx, "ae_import_assets (footage)", "ae_import_assets");
-          const projectPath = current.project_path;
+          const current2 = await readFootagePaths(ctx, "ae_import_assets (footage)", "ae_import_assets");
+          const projectPath = current2.project_path;
           if (normalizeGuardPath(args.expect.project_path) !== normalizeGuardPath(projectPath)) {
             return { ok: false, error: "guard", message: `The open project is ${projectPath}, not ${args.expect.project_path}. Re-read state; nothing was imported.` };
           }
@@ -34195,13 +34206,13 @@ var init_assets2 = __esm({
           }
           const settle2 = args.paths && args.allow_writing === true ? Number.NEGATIVE_INFINITY : assetDeps.settleMs;
           const sequenceSettle = args.paths && args.allow_writing === true ? Number.NEGATIVE_INFINITY : SEQUENCE_SETTLE_MS;
-          const picked = pickNewAssets(candidates, current.paths, Date.now(), settle2, sequenceSettle);
+          const picked = pickNewAssets(candidates, current2.paths, Date.now(), settle2, sequenceSettle);
           const { already, settling } = picked;
-          const shared = args.interpret;
+          const shared2 = args.interpret;
           const rules = args.rules;
           const gapped = args.missing_frames === "import" ? [] : picked.fresh.filter((c) => c.missing);
           const fresh = picked.fresh.filter((c) => gapped.indexOf(c) === -1).map((c) => {
-            const interpret = interpretWanted ? resolveInterpret(c, shared, rules) : void 0;
+            const interpret = interpretWanted ? resolveInterpret(c, shared2, rules) : void 0;
             return interpret ? { ...c, interpret } : c;
           });
           const gapRows = gapped.slice(0, LIST_ROWS).map((c) => ({
@@ -34795,20 +34806,20 @@ function addNote(st, msg) {
 function isEnumValue(v) {
   return typeof v === "string" || typeof v === "boolean" || v === null || typeof v === "number" && Number.isFinite(v);
 }
-function checkNode(node2, path86, depth, st) {
+function checkNode(node2, path92, depth, st) {
   if (st.stopped) return;
   if (depth > SCHEMA_MAX_DEPTH) {
-    addProblem(st, `${path86}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
+    addProblem(st, `${path92}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
     return;
   }
   st.nodes += 1;
   if (st.nodes > SCHEMA_MAX_NODES) {
     st.stopped = true;
-    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path86}`);
+    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path92}`);
     return;
   }
   if (!isPlainObject3(node2)) {
-    addProblem(st, `${path86}: must be an object (a JSON schema)`);
+    addProblem(st, `${path92}: must be an object (a JSON schema)`);
     return;
   }
   for (const key of Object.keys(node2)) {
@@ -34816,21 +34827,21 @@ function checkNode(node2, path86, depth, st) {
     switch (key) {
       case "type": {
         if (typeof val === "string") {
-          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path86}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
+          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path92}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
         } else if (Array.isArray(val)) {
-          if (val.length === 0) addProblem(st, `${path86}.type: must not be an empty array`);
+          if (val.length === 0) addProblem(st, `${path92}.type: must not be an empty array`);
           else if (val.length > TYPE_NAMES.length || val.some((t) => typeof t !== "string" || !TYPE_NAMES.includes(t))) {
-            addProblem(st, `${path86}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
+            addProblem(st, `${path92}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
           }
         } else {
-          addProblem(st, `${path86}.type: must be a string or a list of strings`);
+          addProblem(st, `${path92}.type: must be a string or a list of strings`);
         }
         break;
       }
       case "enum": {
-        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path86}.enum: must be a non-empty array`);
-        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path86}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
-        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path86}.enum: every value must be a string, number, boolean or null`);
+        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path92}.enum: must be a non-empty array`);
+        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path92}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
+        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path92}.enum: every value must be a string, number, boolean or null`);
         break;
       }
       case "minimum":
@@ -34840,66 +34851,66 @@ function checkNode(node2, path86, depth, st) {
         if (typeof val !== "number" || !Number.isFinite(val)) {
           addProblem(
             st,
-            typeof val === "boolean" ? `${path86}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path86}.${key}: must be a finite number`
+            typeof val === "boolean" ? `${path92}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path92}.${key}: must be a finite number`
           );
         }
         break;
       }
       case "items": {
-        if (Array.isArray(val)) addProblem(st, `${path86}.items: must be one schema object, not an array`);
-        else checkNode(val, `${path86}.items`, depth + 1, st);
+        if (Array.isArray(val)) addProblem(st, `${path92}.items: must be one schema object, not an array`);
+        else checkNode(val, `${path92}.items`, depth + 1, st);
         break;
       }
       case "properties": {
         if (!isPlainObject3(val)) {
-          addProblem(st, `${path86}.properties: must be an object of schemas`);
+          addProblem(st, `${path92}.properties: must be an object of schemas`);
           break;
         }
         for (const pk of Object.keys(val)) {
           if (pk === "__proto__") {
-            addProblem(st, `${path86}.properties: the key "__proto__" is not allowed`);
+            addProblem(st, `${path92}.properties: the key "__proto__" is not allowed`);
             continue;
           }
-          checkNode(val[pk], `${path86}.properties.${safeText(pk)}`, depth + 1, st);
+          checkNode(val[pk], `${path92}.properties.${safeText(pk)}`, depth + 1, st);
           if (st.stopped) break;
         }
         break;
       }
       case "required": {
         if (!Array.isArray(val) || val.some((r) => typeof r !== "string")) {
-          addProblem(st, `${path86}.required: must be an array of strings`);
+          addProblem(st, `${path92}.required: must be an array of strings`);
         } else if (new Set(val).size !== val.length) {
-          addProblem(st, `${path86}.required: names must be unique`);
+          addProblem(st, `${path92}.required: names must be unique`);
         }
         break;
       }
       case "additionalProperties": {
-        if (typeof val !== "boolean") checkNode(val, `${path86}.additionalProperties`, depth + 1, st);
+        if (typeof val !== "boolean") checkNode(val, `${path92}.additionalProperties`, depth + 1, st);
         break;
       }
       case "description":
       case "title": {
-        if (typeof val !== "string") addProblem(st, `${path86}.${key}: must be a string`);
+        if (typeof val !== "string") addProblem(st, `${path92}.${key}: must be a string`);
         break;
       }
       default: {
         if (SUPPORTED_KEYWORDS.has(key) || ANNOTATION_KEYWORDS.has(key)) break;
-        addNote(st, `${path86}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
+        addNote(st, `${path92}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
       }
     }
   }
 }
-function checkInputSchema(schema, path86 = "input_schema") {
+function checkInputSchema(schema, path92 = "input_schema") {
   const st = { problems: [], notes: [], nodes: 0, stopped: false };
   try {
     if (!isPlainObject3(schema)) {
-      addProblem(st, `${path86}: must be an object (a JSON schema)`);
+      addProblem(st, `${path92}: must be an object (a JSON schema)`);
     } else {
-      if (schema.type !== "object") addProblem(st, `${path86}.type: the root must have type "object"`);
-      checkNode(schema, path86, 0, st);
+      if (schema.type !== "object") addProblem(st, `${path92}.type: the root must have type "object"`);
+      checkNode(schema, path92, 0, st);
     }
   } catch {
-    addProblem(st, `${path86}: could not be checked`);
+    addProblem(st, `${path92}: could not be checked`);
   }
   return { problems: st.problems, notes: st.notes };
 }
@@ -37151,12 +37162,12 @@ function keyExtrasMismatches(extras, keys, afterSnapshot) {
   const kfs = afterSnapshot?.keyframes ?? [];
   const truncated = afterSnapshot?.truncated === true;
   const compare = (key, field, want, got, same) => {
-    const path86 = `keyframes[${key}].${field}`;
+    const path92 = `keyframes[${key}].${field}`;
     if (same === void 0 || got === void 0) {
-      unverified.push(path86);
+      unverified.push(path92);
       return;
     }
-    if (!same) mismatches.push({ path: path86, expected: want, actual: got, message: `Expected ${path86} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
+    if (!same) mismatches.push({ path: path92, expected: want, actual: got, message: `Expected ${path92} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
   };
   const flags = [
     ["spatial_continuous", "spatialContinuous"],
@@ -37196,9 +37207,9 @@ function keyExtrasMismatches(extras, keys, afterSnapshot) {
   }
   return { mismatches, unverified };
 }
-function resolveTargetKeys(keys, snapshot) {
+function resolveTargetKeys(keys, snapshot2) {
   if (keys !== "selected") return { keys };
-  const kfs = snapshot?.keyframes ?? [];
+  const kfs = snapshot2?.keyframes ?? [];
   if (!kfs.some((k) => typeof k.selected === "boolean")) {
     return { error: "This After Effects did not report which keys are selected (Property.selectedKeys); give the key numbers in `keys`." };
   }
@@ -37234,8 +37245,8 @@ function pathLength(from, outTangent, inTangent, to) {
   }
   return length;
 }
-function curveToSides(snapshot, keys, curve) {
-  const snap = snapshot;
+function curveToSides(snapshot2, keys, curve) {
+  const snap = snapshot2;
   if (!snap || !Array.isArray(snap.keyframes)) {
     throw new Error("Could not read the property's keyframes");
   }
@@ -37319,14 +37330,14 @@ function curveEaseMismatches(sides, afterSnapshot) {
       if (!expected) continue;
       const actualList = which === "in" ? kf?.easeIn : kf?.easeOut;
       const interp = which === "in" ? kf?.inInterp : kf?.outInterp;
-      const path86 = `keyframes[${side2.key}].${which === "in" ? "easeIn" : "easeOut"}`;
+      const path92 = `keyframes[${side2.key}].${which === "in" ? "easeIn" : "easeOut"}`;
       const ok = interp === "bezier" && expected.every((e, d) => easeMatches(e, actualList?.[d]));
       if (!ok) {
         mismatches.push({
-          path: path86,
+          path: path92,
           expected: { interp: "bezier", ease: expected },
           actual: { interp, ease: actualList },
-          message: `Expected ${path86} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
+          message: `Expected ${path92} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
         });
       }
     }
@@ -37357,13 +37368,13 @@ function typedTextChecks(set3, justify, afterObj, coveredPaths = []) {
   for (const group of ["typography", "paragraph", "box"]) {
     const got = afterObj[group] ?? {};
     for (const [key, value] of Object.entries(want[group])) {
-      const path86 = `${group}.${key}`;
-      if (coveredPaths.includes(path86) || mixed.includes(path86) || got[key] === void 0) {
-        unverified.push(path86);
+      const path92 = `${group}.${key}`;
+      if (coveredPaths.includes(path92) || mixed.includes(path92) || got[key] === void 0) {
+        unverified.push(path92);
         continue;
       }
-      expected[path86] = value;
-      actual[path86] = got[key];
+      expected[path92] = value;
+      actual[path92] = got[key];
     }
   }
   return { expected, actual, unverified };
@@ -37442,7 +37453,7 @@ async function reloadFootage(args, ctx) {
     return await ctx.queue.run(label2, async () => {
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, args.expect, opId);
-      const checkpoint = await autoCheckpoint(ctx, guard, "ae_replace_footage");
+      const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_replace_footage");
       const beforeSnap = await ctx.bridge.evalRaw({
         id: `${opId}_before`,
         script: buildJsxCall("animateReloadTargets", { ...targets, reloadable_only: true }),
@@ -37476,7 +37487,7 @@ async function reloadFootage(args, ctx) {
           ...base,
           changed_items: [],
           result: writeResp.result,
-          checkpoint,
+          checkpoint: checkpoint2,
           receipt: buildReceipt({ before: beforeSnap.result, after: beforeSnap.result })
         };
       }
@@ -37496,7 +37507,7 @@ async function reloadFootage(args, ctx) {
           applied: true,
           ...base,
           result: writeResp.result,
-          checkpoint,
+          checkpoint: checkpoint2,
           receipt: buildReceipt({ before: beforeSnap.result, after: null, customMismatches: [afterRead.failure] })
         };
       }
@@ -37537,7 +37548,7 @@ async function reloadFootage(args, ctx) {
         changed_items: outcome.changed,
         ...beforePartial ? { changed_partial: true } : { unchanged_count: Math.max(0, reloaded.length - outcome.changed.length) },
         result: writeResp.result,
-        checkpoint,
+        checkpoint: checkpoint2,
         receipt: buildReceipt({ before: beforeSnap.result, after: afterSnap.result, customMismatches: outcome.mismatches })
       };
     });
@@ -37926,7 +37937,7 @@ var init_animate = __esm({
             return await ctx.queue.run(label2, async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, effectiveExpect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_set_keyframe_ease");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_set_keyframe_ease");
               const beforeSnap = await ctx.bridge.evalRaw({
                 id: `${opId}_before`,
                 script: buildJsxCall("getKeyframeEase", {
@@ -38006,7 +38017,7 @@ var init_animate = __esm({
                     segments: curvePlan.segments,
                     ...curvePlan.warnings.length > 0 ? { warnings: curvePlan.warnings } : {}
                   } : {},
-                  checkpoint,
+                  checkpoint: checkpoint2,
                   receipt: buildReceipt({ before: beforeSnap.result, after: null, customMismatches: [afterRead.failure] })
                 };
               }
@@ -38054,7 +38065,7 @@ var init_animate = __esm({
                 ...args.keys === "selected" ? { keys_resolved: targetKeys } : {},
                 ...extrasCheck.unverified.length > 0 ? { unverified: extrasCheck.unverified } : {},
                 ...notes.length > 0 ? { notes } : {},
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt
               };
             });
@@ -38087,7 +38098,7 @@ var init_animate = __esm({
             return await ctx.queue.run(label2, async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, effectiveExpect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_set_text");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_set_text");
               const beforeSnap = await ctx.bridge.evalRaw({
                 id: `${opId}_before`,
                 script: buildJsxCall("getTextDocument", {
@@ -38138,7 +38149,7 @@ var init_animate = __esm({
                   op_id: opId,
                   applied: true,
                   result: writeResp.result,
-                  checkpoint,
+                  checkpoint: checkpoint2,
                   receipt: buildReceipt({ before: beforeSnap.result, after: null, customMismatches: [afterRead.failure] })
                 };
               }
@@ -38242,7 +38253,7 @@ var init_animate = __esm({
                 op_id: opId,
                 applied: true,
                 result: writeResp.result,
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt,
                 ...unverifiedRanges > 0 ? { unverified_ranges: unverifiedRanges } : {},
                 ...typed.unverified.length > 0 ? { unverified: typed.unverified } : {},
@@ -38275,7 +38286,7 @@ var init_animate = __esm({
             return await ctx.queue.run(label2, async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, args.expect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_import_footage");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_import_footage");
               const beforeSnap = await ctx.bridge.evalRaw({
                 id: `${opId}_before`,
                 script: buildJsxCall("getFootageItems", {}),
@@ -38325,7 +38336,7 @@ var init_animate = __esm({
                   items: Array.isArray(writeResp.result?.items) ? writeResp.result.items : [],
                   ...createdExtras,
                   result: writeResp.result,
-                  checkpoint,
+                  checkpoint: checkpoint2,
                   receipt: buildReceipt({ before: beforeSnap.result, after: null, customMismatches: [afterRead.failure] })
                 };
               }
@@ -38350,7 +38361,7 @@ var init_animate = __esm({
                 items: Array.isArray(writeResp.result?.items) ? writeResp.result.items : [],
                 ...createdExtras,
                 result: writeResp.result,
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt
               };
             });
@@ -38379,7 +38390,7 @@ var init_animate = __esm({
             return await ctx.queue.run(label2, async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, args.expect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_replace_footage");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_replace_footage");
               const beforeSnap = await ctx.bridge.evalRaw({
                 id: `${opId}_before`,
                 script: buildJsxCall("getFootageItem", {
@@ -38420,7 +38431,7 @@ var init_animate = __esm({
                   applied: true,
                   item_id: args.item_id,
                   result: writeResp.result,
-                  checkpoint,
+                  checkpoint: checkpoint2,
                   receipt: buildReceipt({ before: beforeSnap.result, after: null, customMismatches: [afterRead.failure] })
                 };
               }
@@ -38455,7 +38466,7 @@ var init_animate = __esm({
                 before_footage_missing: beforeMissing,
                 footageMissing: afterMissing,
                 result: writeResp.result,
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt
               };
             });
@@ -39082,7 +39093,7 @@ function readingNeed(c, S) {
   return { dur, rule };
 }
 function endFor(c, next, S) {
-  const last = lastWord(c);
+  const last2 = lastWord(c);
   let want = Math.max(c.rawLastEnd + S.linger, c.rawStart + S.minDur);
   if (S.std && S.fix) want = Math.max(want, c.start + readingNeed(c, S).dur + S.frame * 0.5);
   let limit = Infinity;
@@ -39091,7 +39102,7 @@ function endFor(c, next, S) {
   let end = Math.min(want, limit);
   if (end < c.rawLastEnd) end = Math.min(c.rawLastEnd, next ? next.start : Infinity);
   end = S.snap(end);
-  if (end <= last.start) end = S.snap(last.start + S.frame);
+  if (end <= last2.start) end = S.snap(last2.start + S.frame);
   return end;
 }
 function settleEnds(caps, S) {
@@ -39169,8 +39180,8 @@ function cutOutTimes(caps, S, rec) {
   for (let i = 0; i < caps.length; i++) {
     const c = caps[i];
     const next = caps[i + 1];
-    const last = lastWord(c);
-    const floor = S.snap(last.start + S.frame);
+    const last2 = lastWord(c);
+    const floor = S.snap(last2.start + S.frame);
     for (const cut of S.cuts) {
       if (cut <= c.start + EPS) continue;
       if (c.end <= cut + EPS) {
@@ -39186,7 +39197,7 @@ function cutOutTimes(caps, S, rec) {
         break;
       }
       const from = c.end;
-      if (last.end <= cut + EPS) {
+      if (last2.end <= cut + EPS) {
         c.end = Math.max(floor, S.snap(cut - gapT));
         rec.add(c, "shot_change", "moved_out", `out-time moved from ${r3(from)} s to ${r3(c.end)} s, before the cut at ${r3(cut)} s`);
         if (c.end <= cut + EPS) break;
@@ -39244,7 +39255,7 @@ function mergePass(caps, S, rec) {
     if (c.locked || c.kind === "sound") continue;
     const issues = issuesOf(c, caps[i + 1]);
     if (!issues.length) continue;
-    const pick6 = (wordLimit) => {
+    const pick7 = (wordLimit) => {
       let best2;
       for (const j of [i, i - 1]) {
         if (j < 0 || j + 1 >= caps.length) continue;
@@ -39266,9 +39277,9 @@ function mergePass(caps, S, rec) {
       return best2;
     };
     let over = false;
-    let best = pick6(void 0);
+    let best = pick7(void 0);
     if (!best && S.maxWords) {
-      best = pick6(2 * S.maxWords);
+      best = pick7(2 * S.maxWords);
       over = best !== void 0;
     }
     if (!best) continue;
@@ -39980,12 +39991,12 @@ function buildCaptions(segments, opts = {}) {
       const g = groups[i];
       if (g.kind === "sound") continue;
       while (g.words.length < 3 && i + 1 < groups.length) {
-        const last = g.words[g.words.length - 1];
+        const last2 = g.words[g.words.length - 1];
         const nxt = groups[i + 1];
-        if (nxt.kind !== g.kind || nxt.label || nxt.words[0].speaker !== last.speaker || nxt.words[0].cue_start) break;
-        if (nxt.words[0].start - last.end > pause || isSentEnd(last)) break;
-        const isShort = last.end - last.start < shortT - 1e-9;
-        const joined = breakPenalty(gramOf(last), gramOf(nxt.words[0]), "line") >= 8;
+        if (nxt.kind !== g.kind || nxt.label || nxt.words[0].speaker !== last2.speaker || nxt.words[0].cue_start) break;
+        if (nxt.words[0].start - last2.end > pause || isSentEnd(last2)) break;
+        const isShort = last2.end - last2.start < shortT - 1e-9;
+        const joined = breakPenalty(gramOf(last2), gramOf(nxt.words[0]), "line") >= 8;
         if (!isShort && !joined) break;
         if (!joined) {
           const after = groups[i + 2];
@@ -39995,7 +40006,7 @@ function buildCaptions(segments, opts = {}) {
         g.notes.push({
           rule: "single_word",
           action: "merged",
-          detail: isShort ? `"${last.text}" is under 8 frames, so it shows with "${nxt.words[0].text}"` : `"${last.text} ${nxt.words[0].text}" stay together`
+          detail: isShort ? `"${last2.text}" is under 8 frames, so it shows with "${nxt.words[0].text}"` : `"${last2.text} ${nxt.words[0].text}" stay together`
         });
         g.words = [...g.words, ...nxt.words];
         groups.splice(i + 1, 1);
@@ -40267,33 +40278,33 @@ function resolveMotionSpec(spec) {
   const register = s.register ?? "brand_film";
   const d = REGISTER_DEFAULTS[register];
   const from = [];
-  const pick6 = (k) => {
+  const pick7 = (k) => {
     if (s[k] !== void 0) from.push(k);
     return s[k];
   };
-  const ease = pick6("signature_ease");
-  const durations = pick6("durations_ms");
-  const stagger2 = pick6("stagger_ms");
-  const reading = pick6("reading");
-  const entrancePattern = pick6("entrance_pattern");
-  const transitions = pick6("transitions");
+  const ease = pick7("signature_ease");
+  const durations = pick7("durations_ms");
+  const stagger2 = pick7("stagger_ms");
+  const reading = pick7("reading");
+  const entrancePattern = pick7("entrance_pattern");
+  const transitions = pick7("transitions");
   if (s.register !== void 0) from.push("register");
   return {
     register,
     signature_ease: ease === void 0 ? d.signature_ease : typeof ease === "string" ? NAMED_EASES[ease] : ease,
     durations_ms: { ...d.durations_ms, ...durations ?? {} },
     stagger_ms: { ...d.stagger_ms, ...stagger2 ?? {} },
-    overshoot_max_pct: pick6("overshoot_max_pct") ?? d.overshoot_max_pct,
-    exit_ratio: pick6("exit_ratio") ?? d.exit_ratio,
-    max_same_ease: pick6("max_same_ease") ?? d.max_same_ease,
-    platform: pick6("platform") ?? d.platform,
-    min_text_pct: pick6("min_text_pct") ?? d.min_text_pct,
+    overshoot_max_pct: pick7("overshoot_max_pct") ?? d.overshoot_max_pct,
+    exit_ratio: pick7("exit_ratio") ?? d.exit_ratio,
+    max_same_ease: pick7("max_same_ease") ?? d.max_same_ease,
+    platform: pick7("platform") ?? d.platform,
+    min_text_pct: pick7("min_text_pct") ?? d.min_text_pct,
     reading: { ...d.reading, ...reading ?? {} },
-    dead_stretch_s: pick6("dead_stretch_s") ?? d.dead_stretch_s,
+    dead_stretch_s: pick7("dead_stretch_s") ?? d.dead_stretch_s,
     long_tween_s: d.long_tween_s,
-    facts: pick6("facts") ?? [],
-    banned: pick6("banned") ?? [],
-    beats: pick6("beats") ?? [],
+    facts: pick7("facts") ?? [],
+    banned: pick7("banned") ?? [],
+    beats: pick7("beats") ?? [],
     ...entrancePattern !== void 0 ? { entrance_pattern: entrancePattern } : {},
     ...transitions !== void 0 ? { transitions } : {},
     from_brief: from
@@ -40564,7 +40575,7 @@ var init_reframe = __esm({
             return await ctx.queue.run("ae_reframe", async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, expect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_reframe");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_reframe");
               const before = await projectSnapshot("before");
               const write = await ctx.bridge.evalRaw({
                 id: opId,
@@ -40616,7 +40627,7 @@ var init_reframe = __esm({
                   outside_safe: reportRead.failure ? null : reportComps[i]?.outside_safe ?? []
                 })),
                 next: "Check each new comp with ae_contact_sheet; nudge anything in outside_safe with ae_set_property.",
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt: buildReceipt({ before: before.result, after: after?.result ?? null, customMismatches: mismatches })
               };
             });
@@ -40791,8 +40802,8 @@ function captionsMismatches(args, removeStale, captions, afterRaw, written) {
       }
     });
     if (removeStale && !capped3) {
-      const last = first + captions.length - 1;
-      const left = after.captions.filter((e) => e.number > last).map((e) => e.name);
+      const last2 = first + captions.length - 1;
+      const left = after.captions.filter((e) => e.number > last2).map((e) => e.name);
       if (after.beyond_count !== void 0) {
         expectThat(m, left.length === 0 && after.beyond_count === 0, "stale", [], left.length ? left : `${after.beyond_count} caption layer(s)`, "Caption layers past the new captions are still there");
       } else {
@@ -40954,7 +40965,7 @@ async function fitCaptions(ctx, args, f) {
     return out;
   };
   const refit = [];
-  let current = f.measured;
+  let current2 = f.measured;
   let latest = null;
   let passes2 = 0;
   let receiptsOk = true;
@@ -40970,7 +40981,7 @@ async function fitCaptions(ctx, args, f) {
         args: {
           comp_id: compId,
           mode,
-          ...mode === "single" ? { layer_id: current.captions[0]?.id } : {},
+          ...mode === "single" ? { layer_id: current2.captions[0]?.id } : {},
           items,
           layout: args.layout,
           default_margins: CAPTION_DEFAULT_MARGINS,
@@ -40989,7 +41000,7 @@ async function fitCaptions(ctx, args, f) {
     const r = res;
     if (r.receipt && r.receipt.ok === false) receiptsOk = false;
     const read4 = readOf2(latest);
-    if (read4) current = read4;
+    if (read4) current2 = read4;
     const skipped = res.skipped ?? [];
     if (skipped.length) warnings.push(`fit skipped paragraph-text caption${skipped.length === 1 ? "" : "s"} ${skipped.join(", ")} (box text wraps itself)`);
     return !!read4;
@@ -40998,10 +41009,10 @@ async function fitCaptions(ctx, args, f) {
     if (fitMode !== "shrink") {
       const items = [];
       const entries2 = [];
-      for (const { c, item } of candidatesOf(current)) {
-        if (!isTooWide(c, areaOf(current))) continue;
+      for (const { c, item } of candidatesOf(current2)) {
+        if (!isTooWide(c, areaOf(current2))) continue;
         if (args.look === "fill_sweep") continue;
-        const lines = rebreakLines(c, areaOf(current), maxLines);
+        const lines = rebreakLines(c, areaOf(current2), maxLines);
         if (!lines) continue;
         items.push({ ...item, lines });
         entries2.push({ name: c.name, action: "rebreak", from: c.lines, to: lines });
@@ -41012,9 +41023,9 @@ async function fitCaptions(ctx, args, f) {
       const items = [];
       const entries2 = [];
       let floored = 0;
-      for (const { c, item } of candidatesOf(current)) {
-        if (!isTooWide(c, areaOf(current))) continue;
-        const s = shrinkSize(c, areaOf(current), baseSize || c.font_size);
+      for (const { c, item } of candidatesOf(current2)) {
+        if (!isTooWide(c, areaOf(current2))) continue;
+        const s = shrinkSize(c, areaOf(current2), baseSize || c.font_size);
         if (!s) continue;
         if (!s.fits) floored++;
         items.push({ ...item, font_size: s.font_size });
@@ -41026,14 +41037,14 @@ async function fitCaptions(ctx, args, f) {
   } catch (err) {
     warnings.push(`fit stopped: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const finalArea = areaOf(current);
-  const outside2 = outsideOf(current).map((o) => {
+  const finalArea = areaOf(current2);
+  const outside2 = outsideOf(current2).map((o) => {
     const cand = o.width !== void 0 ? outsideReason({ width: o.width }, finalArea) : void 0;
     return cand ? { ...o, reason: cand } : o;
   });
   const kept = warnings.filter((w) => !/outside the safe area; /.test(w));
   if (outside2.length) kept.push(`${outside2.length} caption${outside2.length === 1 ? " runs" : "s run"} outside the safe area${refit.length ? " even after fit" : ""}; re-run with a smaller max_chars_per_line or font_size.`);
-  const rail = (current.captions ?? []).filter((e) => e.rail_overlap === true).map((e) => e.name);
+  const rail = (current2.captions ?? []).filter((e) => e.rail_overlap === true).map((e) => e.name);
   const result = {
     ...f.written,
     outside_safe: outside2,
@@ -41562,10 +41573,10 @@ async function lookupElevenLabsKey(deps = {}) {
     const text = (deps.readFile ?? defaultReadFile)(path25.join(deps.home ?? os3.homedir(), ".zprofile"));
     if (text) {
       const re = new RegExp(`^\\s*export\\s+${ELEVENLABS_KEY_VAR}=(.*)$`, "gm");
-      let last;
-      for (let m = re.exec(text); m; m = re.exec(text)) last = m[1];
-      if (last !== void 0) {
-        let v = last.trim();
+      let last2;
+      for (let m = re.exec(text); m; m = re.exec(text)) last2 = m[1];
+      if (last2 !== void 0) {
+        let v = last2.trim();
         const q = /^(["'])(.*?)\1/.exec(v);
         v = q ? q[2] : v.replace(/\s+#.*$/, "");
         if (v) return v;
@@ -42034,7 +42045,7 @@ function pickPeaks(env, frameRate, delta) {
   const postMax = 1;
   const avg = Math.max(1, Math.round(0.1 * frameRate));
   const wait = Math.max(1, Math.round(0.05 * frameRate));
-  let last = -Infinity;
+  let last2 = -Infinity;
   for (let t = 0; t < env.length; t++) {
     const v = env[t];
     if (v <= 0) continue;
@@ -42053,9 +42064,9 @@ function pickPeaks(env, frameRate, delta) {
       count++;
     }
     if (v < sum / count + delta) continue;
-    if (t - last < wait) continue;
+    if (t - last2 < wait) continue;
     peaks.push(t);
-    last = t;
+    last2 = t;
   }
   return peaks;
 }
@@ -42185,9 +42196,9 @@ async function analyzeAudio(mono, sampleRate, opts = {}) {
   const est = onsets.length >= 4 ? estimatePeriod(norm5, frameRate, opts.min_bpm ?? 60, opts.max_bpm ?? 200) : null;
   if (est) {
     const first = onsets[0].time;
-    const last = onsets[onsets.length - 1].time;
+    const last2 = onsets[onsets.length - 1].time;
     const periodSec = est.period / frameRate;
-    beats = (await trackBeats(norm5, est.period)).map((t) => t * hop / sampleRate).filter((t) => t >= first - periodSec / 2 && t <= last + periodSec / 2).map(round32);
+    beats = (await trackBeats(norm5, est.period)).map((t) => t * hop / sampleRate).filter((t) => t >= first - periodSec / 2 && t <= last2 + periodSec / 2).map(round32);
     const near11 = beats.filter((b) => onsets.some((o) => Math.abs(o.time - b) <= 0.07)).length;
     tempo = {
       bpm: Math.round(60 / periodSec * 10) / 10,
@@ -42256,19 +42267,19 @@ function planCueKeys(times, opts) {
   const sorted = [...times].sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] >= gap);
   const base = opts.base ?? null;
   const keys = [];
-  let last = -Infinity;
+  let last2 = -Infinity;
   sorted.forEach((t, i) => {
     const pre = t - Math.max(opts.attack, opts.frame);
-    if (pre >= 0 && pre > last + gap) keys.push({ time: round4(pre), value: base, kind: "pre" });
-    else if (pre < 0 && last === -Infinity && t >= gap) keys.push({ time: 0, value: base, kind: "pre" });
+    if (pre >= 0 && pre > last2 + gap) keys.push({ time: round4(pre), value: base, kind: "pre" });
+    else if (pre < 0 && last2 === -Infinity && t >= gap) keys.push({ time: 0, value: base, kind: "pre" });
     keys.push({ time: round4(t), value: opts.peak, kind: "peak" });
-    last = t;
+    last2 = t;
     const next = sorted[i + 1];
     const post = t + Math.max(opts.decay, opts.frame);
     const nextPre = next === void 0 ? Infinity : next - Math.max(opts.attack, opts.frame);
     if (post < nextPre - gap) {
       keys.push({ time: round4(post), value: base, kind: "post" });
-      last = post;
+      last2 = post;
     }
   });
   return keys;
@@ -42347,9 +42358,9 @@ function createAudioTools(options = {}) {
   const getJob = options.getJob ?? ((id) => getDefaultAerenderRegistry().get(id));
   const rendersDir = options.rendersDir ?? (() => getDefaultAerenderRegistry().rendersDir);
   const pollMs = options.pollMs ?? 250;
-  const jobs2 = /* @__PURE__ */ new Map();
+  const jobs3 = /* @__PURE__ */ new Map();
   const metaFor = (jobId) => {
-    const known = jobs2.get(jobId);
+    const known = jobs3.get(jobId);
     if (known) return known;
     const job = getJob(jobId);
     if (!job) return void 0;
@@ -42458,7 +42469,7 @@ function createAudioTools(options = {}) {
         if (!started?.job_id) return { ok: false, error: "render_not_started", detail: started };
         const renderStart = Math.round(start * info.fps) / info.fps;
         const meta3 = { comp_id: info.comp_id, comp_name: info.name, offset: renderStart, fps: info.fps, output_path: outputPath };
-        jobs2.set(started.job_id, meta3);
+        jobs3.set(started.job_id, meta3);
         try {
           fs23.writeFileSync(`${outputPath}.json`, JSON.stringify(meta3));
         } catch {
@@ -42488,13 +42499,13 @@ function createAudioTools(options = {}) {
         });
         if (args.dry_run) return { ok: true, dry_run: true, count: planned.length, keys: planned };
         const range = [planned[0].time, planned[planned.length - 1].time];
-        const snapshot = () => ({ host: "keysSnapshot", args: { comp_id: args.comp_id, layer: args.layer, path: args.path, start: range[0], end: range[1], max: MAX_SNAPSHOT_KEYS } });
+        const snapshot2 = () => ({ host: "keysSnapshot", args: { comp_id: args.comp_id, layer: args.layer, path: args.path, start: range[0], end: range[1], max: MAX_SNAPSHOT_KEYS } });
         return runGuardedWrite(ctx, {
           toolName: "ae_cue_keys",
           label: `ae_cue_keys(${args.times.length} cues)`,
           expect: args.expect,
           compId: args.comp_id,
-          read: snapshot,
+          read: snapshot2,
           write: {
             host: "cueKeys",
             args: {
@@ -42663,11 +42674,11 @@ function createTranscribeTools(options = {}) {
   const rendersDir = options.rendersDir ?? (() => getDefaultAerenderRegistry().rendersDir);
   const pollMs = options.pollMs ?? 250;
   const maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
-  const jobs2 = /* @__PURE__ */ new Map();
-  let seq = 0;
-  const sleep4 = (ms) => new Promise((r) => setTimeout(r, ms));
+  const jobs3 = /* @__PURE__ */ new Map();
+  let seq2 = 0;
+  const sleep5 = (ms) => new Promise((r) => setTimeout(r, ms));
   function newJob(init, run2, id) {
-    const job = { ...init, id: id ?? `tr_${stamp()}_${++seq}`, state: "rendering", done: Promise.resolve() };
+    const job = { ...init, id: id ?? `tr_${stamp()}_${++seq2}`, state: "rendering", done: Promise.resolve() };
     job.done = (async () => {
       try {
         job.result = await run2(job);
@@ -42677,11 +42688,11 @@ function createTranscribeTools(options = {}) {
         job.result = err instanceof TranscribeError ? fail(err.code, err.message, err.status !== void 0 ? { http_status: err.status } : {}) : fail("upload_failed", redactKey(err instanceof Error ? err.message : String(err)));
       }
     })();
-    jobs2.set(job.id, job);
-    if (jobs2.size > MAX_JOBS) {
-      for (const [k, j] of jobs2) {
-        if (jobs2.size <= MAX_JOBS) break;
-        if (j.state === "done" || j.state === "failed") jobs2.delete(k);
+    jobs3.set(job.id, job);
+    if (jobs3.size > MAX_JOBS) {
+      for (const [k, j] of jobs3) {
+        if (jobs3.size <= MAX_JOBS) break;
+        if (j.state === "done" || j.state === "failed") jobs3.delete(k);
       }
     }
     return job;
@@ -42690,8 +42701,8 @@ function createTranscribeTools(options = {}) {
     const size = fs24.statSync(file2).size;
     if (size > maxBytes) return fail("too_large", `${file2} is ${Math.round(size / 1048576)} MB; the limit is ${Math.round(maxBytes / 1048576)} MB`);
     job.state = "uploading";
-    const engine = engines[job.engine];
-    const res = await engine.transcribe(file2, {
+    const engine2 = engines[job.engine];
+    const res = await engine2.transcribe(file2, {
       model: job.model,
       language: args.language,
       diarize: args.diarize ?? true,
@@ -42752,7 +42763,7 @@ function createTranscribeTools(options = {}) {
       handler: async (args, ctx) => {
         const wait = args.wait_s ?? 20;
         if (args.job_id !== void 0) {
-          const job2 = jobs2.get(args.job_id);
+          const job2 = jobs3.get(args.job_id);
           if (!job2) return fail("unknown_job", `No transcription job ${args.job_id} (jobs live in memory until the server restarts)`);
           return respond2(job2, wait);
         }
@@ -42826,7 +42837,7 @@ function createTranscribeTools(options = {}) {
             let r = getJob(renderId);
             const limit = Date.now() + 2 * 60 * 60 * 1e3;
             while (r?.state === "running" && Date.now() < limit) {
-              await sleep4(pollMs);
+              await sleep5(pollMs);
               r = getJob(renderId);
             }
             if (!r) return fail("render_failed", `The render job ${renderId} is gone`);
@@ -44383,14 +44394,14 @@ function paramMatchName(effectMatchName, index2) {
 }
 function planParams(effect) {
   const out = [];
-  const walk = (list3, path86) => {
+  const walk = (list3, path92) => {
     for (const c of list3) {
       if (c.type === "group" || c.type === "label") {
-        out.push({ index: out.length + 1, role: "group_start", control: c, path: path86 });
-        if (c.type === "group") walk(c.controls, [...path86, c.name]);
-        out.push({ index: out.length + 1, role: "group_end", control: c, path: path86 });
+        out.push({ index: out.length + 1, role: "group_start", control: c, path: path92 });
+        if (c.type === "group") walk(c.controls, [...path92, c.name]);
+        out.push({ index: out.length + 1, role: "group_end", control: c, path: path92 });
       } else {
-        out.push({ index: out.length + 1, role: "value", control: c, path: path86 });
+        out.push({ index: out.length + 1, role: "value", control: c, path: path92 });
       }
     }
   };
@@ -45403,8 +45414,8 @@ function layoutByPath(params) {
     if (p.group || p.no_value || typeof p.name !== "string" || p.name === "") continue;
     let here = root;
     for (const g of p.path ?? []) {
-      const last = here[here.length - 1];
-      if (last && last.type === "group" && last.name === g) here = last.controls;
+      const last2 = here[here.length - 1];
+      if (last2 && last2.type === "group" && last2.name === g) here = last2.controls;
       else {
         const inner = [];
         here.push({ type: "group", name: g, controls: inner });
@@ -46342,8 +46353,8 @@ function lineFlags(c, maxLines) {
   const count = c.line_count ?? lines.length;
   let widow = false;
   if (count >= 2 && !c.truncated && lines.length === count) {
-    const last = (lines[lines.length - 1].text ?? "").trim();
-    widow = last.length > 0 && last.split(/\s+/).length === 1;
+    const last2 = (lines[lines.length - 1].text ?? "").trim();
+    widow = last2.length > 0 && last2.split(/\s+/).length === 1;
   }
   return { single_word_last_line: widow, over_max_lines: maxLines !== void 0 && count > maxLines, ...maxLines !== void 0 ? { max_lines: maxLines } : {} };
 }
@@ -46646,14 +46657,14 @@ var init_fittext = __esm({
           const used = /* @__PURE__ */ new Map();
           const stalled = /* @__PURE__ */ new Set();
           const hostSkip = /* @__PURE__ */ new Map();
-          let current = first.layers;
-          let plans = current.map((l) => planFit(l, opts));
+          let current2 = first.layers;
+          let plans = current2.map((l) => planFit(l, opts));
           if (args.dry_run) {
             return {
               ok: true,
               dry_run: true,
               region,
-              layers: current.map((l, i) => ({ id: l.id, name: l.name, font_size: l.fontSize, bounds: l.bounds, overflow: l.boxOverflow, plan: plans[i] })),
+              layers: current2.map((l, i) => ({ id: l.id, name: l.name, font_size: l.fontSize, bounds: l.bounds, overflow: l.boxOverflow, plan: plans[i] })),
               skipped: first.skipped
             };
           }
@@ -46661,7 +46672,7 @@ var init_fittext = __esm({
           let passError;
           for (let pass = 1; pass <= maxPasses; pass++) {
             const items = [];
-            current.forEach((l, i) => {
+            current2.forEach((l, i) => {
               const p = plans[i];
               if (p.status === "resize" && !stalled.has(l.id) && !hostSkip.has(l.id) && (used.get(l.id) ?? 0) < passCap(l, maxPasses)) {
                 items.push({ id: l.id, name: l.name, factor: p.factor, from: p.from, to: p.to, expect_size: p.from });
@@ -46704,7 +46715,7 @@ var init_fittext = __esm({
                 break;
               }
             }
-            const before = current;
+            const before = current2;
             const wroteSkipped = out.skipped ?? [];
             for (const sk of wroteSkipped) hostSkip.set(sk.id, sk.reason ?? "the host would not write it");
             for (const it of items) if (!hostSkip.has(it.id)) used.set(it.id, (used.get(it.id) ?? 0) + 1);
@@ -46712,18 +46723,18 @@ var init_fittext = __esm({
             passes2.push({ pass, op_id: out.op_id, checkpoint: out.checkpoint, changes: out.changes, receipt: out.receipt, ...wroteNothing ? { wrote_nothing: true } : {} });
             const measured = out.measured;
             if (!measured) break;
-            current = current.map((l) => measured.layers.find((n) => n.id === l.id) ?? l);
+            current2 = current2.map((l) => measured.layers.find((n) => n.id === l.id) ?? l);
             for (const it of items) {
               const was = before.find((l) => l.id === it.id);
-              const now = current.find((l) => l.id === it.id);
+              const now = current2.find((l) => l.id === it.id);
               if (!was || !now) continue;
               const same = (a, b) => Math.abs(a - b) <= Math.abs(a) * 5e-3 + 0.01;
               if (same(was.bounds.width, now.bounds.width) && same(was.bounds.height, now.bounds.height) && now.boxOverflow !== true) stalled.add(it.id);
             }
-            plans = current.map((l) => planFit(l, opts));
+            plans = current2.map((l) => planFit(l, opts));
             if (!out.receipt.matches) break;
           }
-          const final = current.map((l, i) => {
+          const final = current2.map((l, i) => {
             const p = plans[i];
             const n = used.get(l.id) ?? 0;
             let status;
@@ -47264,16 +47275,16 @@ function integrateRamp(points, anchorIndex, anchorValue) {
 }
 function rampSourceAt(points, values, t) {
   if (t <= points[0].time) return values[0];
-  const last = points.length - 1;
-  if (t >= points[last].time) return values[last];
-  for (let i = 0; i < last; i++) {
+  const last2 = points.length - 1;
+  if (t >= points[last2].time) return values[last2];
+  for (let i = 0; i < last2; i++) {
     if (t <= points[i + 1].time) {
       const T = points[i + 1].time - points[i].time;
       const u = t - points[i].time;
       return values[i] + points[i].speed * u + (points[i + 1].speed - points[i].speed) / (2 * T) * u * u;
     }
   }
-  return values[last];
+  return values[last2];
 }
 function rampExtremes(points, values, tEnd = Infinity) {
   let min = Infinity;
@@ -48841,16 +48852,16 @@ function batchSummary(b) {
   };
 }
 function resolveOptions(a, aerenderPath, base) {
-  const pick6 = (v, fallback) => v === void 0 ? fallback : v;
+  const pick7 = (v, fallback) => v === void 0 ? fallback : v;
   return {
-    concurrency: pick6(a.concurrency, base?.concurrency ?? 1),
-    max_cpu_percent: pick6(a.max_cpu_percent, base?.max_cpu_percent ?? 50),
-    on_error: pick6(a.on_error, base?.on_error ?? "stop"),
-    stall_minutes: pick6(a.stall_minutes, base?.stall_minutes ?? 15),
-    if_output_exists: pick6(a.if_output_exists, base?.if_output_exists ?? "protect_recent"),
-    protect_recent_minutes: pick6(a.protect_recent_minutes, base?.protect_recent_minutes ?? 60),
-    min_free_gb: pick6(a.min_free_gb, base?.min_free_gb ?? 2),
-    on_unknown_space: pick6(a.on_unknown_space, base?.on_unknown_space ?? "continue"),
+    concurrency: pick7(a.concurrency, base?.concurrency ?? 1),
+    max_cpu_percent: pick7(a.max_cpu_percent, base?.max_cpu_percent ?? 50),
+    on_error: pick7(a.on_error, base?.on_error ?? "stop"),
+    stall_minutes: pick7(a.stall_minutes, base?.stall_minutes ?? 15),
+    if_output_exists: pick7(a.if_output_exists, base?.if_output_exists ?? "protect_recent"),
+    protect_recent_minutes: pick7(a.protect_recent_minutes, base?.protect_recent_minutes ?? 60),
+    min_free_gb: pick7(a.min_free_gb, base?.min_free_gb ?? 2),
+    on_unknown_space: pick7(a.on_unknown_space, base?.on_unknown_space ?? "continue"),
     aerender_path: aerenderPath
   };
 }
@@ -49051,10 +49062,10 @@ function createRenderbatch(options = {}) {
         if (!ready.ok) return ready;
         let sequenceCheck;
         if (ready.sequence_prep) {
-          const seq = sequenceStepFrom(args.sequence_check, "ae_render_batch", await finishSequenceCheck(ready.sequence_prep, { opId, toolName: "ae_render_batch", liveDirs: liveDirsFromJobs(getRegistry().list()) }));
-          if (seq.block && seq.check) return { ok: false, error: blockCode(seq.check), applied: false, message: seq.blockMessage, sequence_check: seq.check };
-          ready.warnings.push(...seq.warnings);
-          sequenceCheck = seq.check;
+          const seq2 = sequenceStepFrom(args.sequence_check, "ae_render_batch", await finishSequenceCheck(ready.sequence_prep, { opId, toolName: "ae_render_batch", liveDirs: liveDirsFromJobs(getRegistry().list()) }));
+          if (seq2.block && seq2.check) return { ok: false, error: blockCode(seq2.check), applied: false, message: seq2.blockMessage, sequence_check: seq2.check };
+          ready.warnings.push(...seq2.warnings);
+          sequenceCheck = seq2.check;
         }
         const store = getStore();
         const batchId = store.newId();
@@ -52116,14 +52127,14 @@ var init_rqrender = __esm({
               };
             }
             const pendingExtra = pendingRestoresOut(waiting);
-            const seq = await runSequenceCheck(ctx, args.sequence_check, { opId, toolName: "ae_render_queue_render", liveDirs: dirsOfFiles(live2.map((l) => l.file)) });
-            if (seq.block && seq.check) {
+            const seq2 = await runSequenceCheck(ctx, args.sequence_check, { opId, toolName: "ae_render_queue_render", liveDirs: dirsOfFiles(live2.map((l) => l.file)) });
+            if (seq2.block && seq2.check) {
               return {
                 ok: false,
                 started: false,
-                refused: [{ code: blockCode(seq.check), message: sequenceBlockMessage("ae_render_queue_render", seq.check) }],
-                sequence_check: seq.check,
-                message: seq.check.with_gaps > 0 ? 'Nothing was started. Fix the missing frames, or call again with sequence_check "warn" or "off".' : 'Nothing was started. The sequence check could not finish; try again, or call again with sequence_check "warn" or "off".'
+                refused: [{ code: blockCode(seq2.check), message: sequenceBlockMessage("ae_render_queue_render", seq2.check) }],
+                sequence_check: seq2.check,
+                message: seq2.check.with_gaps > 0 ? 'Nothing was started. Fix the missing frames, or call again with sequence_check "warn" or "off".' : 'Nothing was started. The sequence check could not finish; try again, or call again with sequence_check "warn" or "off".'
               };
             }
             if (viaAme) {
@@ -52208,8 +52219,8 @@ var init_rqrender = __esm({
                 held_back: plan2.hold,
                 held_back_note: `Only the item(s) above render. ${plan2.hold.length} other QUEUED item(s) are unchecked now and checked again when the render ends, also if it fails or is stopped; if After Effects cannot be asked then (unknown or lost outcome) they stay unchecked and ae_render_queue_render_status gives pending_restores / restore_how. ae_render_queue_render_status reports what was restored.`
               } : {},
-              ...plan2.warnings.length > 0 || seq.warnings.length > 0 ? { warnings: [...plan2.warnings, ...seq.warnings] } : {},
-              ...seq.check ? { sequence_check: seq.check } : {},
+              ...plan2.warnings.length > 0 || seq2.warnings.length > 0 ? { warnings: [...plan2.warnings, ...seq2.warnings] } : {},
+              ...seq2.check ? { sequence_check: seq2.check } : {},
               ...resourceWarnings2.length > 0 ? { resource_warnings: resourceWarnings2 } : {},
               ...pendingExtra,
               note: "The render runs in After Effects in the background of this call. After Effects is busy until it ends and the user cannot work in it; every other AE tool is refused meanwhile. Poll ae_render_queue_render_status (it never touches AE). " + STOP_TEXT
@@ -52255,11 +52266,11 @@ var init_rqrender = __esm({
             };
           }
           const waited = await waitForJob(store, rec.job_id, args.wait_seconds);
-          const current = store.get(rec.job_id) ?? rec;
-          const described = await describeJob(ctx, store, current, args.include_dialogs !== false);
+          const current2 = store.get(rec.job_id) ?? rec;
+          const described = await describeJob(ctx, store, current2, args.include_dialogs !== false);
           if (waited) described.waited_ms = waited.waited_ms;
           if (args.job_id) return described;
-          const others = store.pendingRestores().filter((p) => p.job_id !== current.job_id);
+          const others = store.pendingRestores().filter((p) => p.job_id !== current2.job_id);
           return { ...described, ...pendingRestoresOut(others) };
         }
       }
@@ -52377,16 +52388,16 @@ async function followQueue(ctx, status, toolName, firstError) {
       }
     };
   }
-  const last = followState.lastRead;
-  if (!last) return null;
-  const ageSeconds = Math.max(0, Math.round((nowMs - last.at) / 1e3));
+  const last2 = followState.lastRead;
+  if (!last2) return null;
+  const ageSeconds = Math.max(0, Math.round((nowMs - last2.at) / 1e3));
   return {
     read_now: false,
     follow: {
-      items: statFollow(last.sources, nowMs),
+      items: statFollow(last2.sources, nowMs),
       from_earlier_read: true,
       earlier_read_seconds_ago: ageSeconds,
-      ...last.truncated ? { truncated: true } : {},
+      ...last2.truncated ? { truncated: true } : {},
       note: `${problemKind === "queued" ? "After Effects was not asked" : "After Effects did not answer in time"}${problem ? ` (${problemKind ? problemKind + ": " : ""}${problem})` : ""}; it may be busy rendering. The item list and statuses are from the last successful read ${ageSeconds} s ago and may be out of date; the file facts (exists, bytes, mtime, grew_since_last_check) were taken from disk just now.`
     }
   };
@@ -53244,13 +53255,13 @@ function pngComplete(filePath) {
 }
 async function waitForFreshPng(filePath, requestStartMs, timeoutMs = pngWaitDeps.timeoutMs, intervalMs = pngWaitDeps.intervalMs) {
   const deadline = Date.now() + timeoutMs;
-  let last = isFreshPngFile(filePath, requestStartMs);
+  let last2 = isFreshPngFile(filePath, requestStartMs);
   for (; ; ) {
-    if (Date.now() >= deadline) return last;
+    if (Date.now() >= deadline) return last2;
     await new Promise((r) => setTimeout(r, intervalMs));
     const next = isFreshPngFile(filePath, requestStartMs);
-    if (next.fresh && last.fresh && next.size === last.size && pngComplete(filePath)) return next;
-    last = next;
+    if (next.fresh && last2.fresh && next.size === last2.size && pngComplete(filePath)) return next;
+    last2 = next;
   }
 }
 function stillWriting(filePath, before) {
@@ -53333,14 +53344,14 @@ function snapshotOutput(fullPath, check2, scale, maxSize, hostResult) {
   };
 }
 async function saveChosenFrames(args, ctx, framesDir, opId) {
-  const refuse4 = (error62, message) => ({ ok: false, error: error62, message });
-  if (!args.save_to) return refuse4("save_to_required", "`frames` and `times` are for `save_to: { folder }`. Nothing was rendered.");
-  if (args.frames === void 0 === (args.times === void 0)) return refuse4("frames_or_times", "Pass either `frames` or `times` with `save_to`, not both and not neither. Nothing was rendered.");
-  if (args.time !== void 0) return refuse4("time_with_save_to", "`time` is for one snapshot; with `save_to` pass `frames` or `times`. Nothing was rendered.");
+  const refuse6 = (error62, message) => ({ ok: false, error: error62, message });
+  if (!args.save_to) return refuse6("save_to_required", "`frames` and `times` are for `save_to: { folder }`. Nothing was rendered.");
+  if (args.frames === void 0 === (args.times === void 0)) return refuse6("frames_or_times", "Pass either `frames` or `times` with `save_to`, not both and not neither. Nothing was rendered.");
+  if (args.time !== void 0) return refuse6("time_with_save_to", "`time` is for one snapshot; with `save_to` pass `frames` or `times`. Nothing was rendered.");
   const { folder } = args.save_to;
   const overwrite = args.save_to.overwrite === true;
   const folderProblem = checkSaveFolder(folder);
-  if (folderProblem) return refuse4(folderProblem.code, folderProblem.message);
+  if (folderProblem) return refuse6(folderProblem.code, folderProblem.message);
   fs35.mkdirSync(framesDir, { recursive: true });
   try {
     return await ctx.queue.run(`ae_snapshot_frame(${args.comp_id} save_to)`, async () => {
@@ -53354,17 +53365,17 @@ async function saveChosenFrames(args, ctx, framesDir, opId) {
       const comp = info.result ?? {};
       const fps = typeof comp.fps === "number" && comp.fps > 0 ? comp.fps : 0;
       const duration3 = typeof comp.duration === "number" ? comp.duration : 0;
-      if (fps === 0 || duration3 <= 0) return refuse4("comp_unreadable", `Could not read the frame rate and duration of comp ${args.comp_id}. Nothing was rendered.`);
+      if (fps === 0 || duration3 <= 0) return refuse6("comp_unreadable", `Could not read the frame rate and duration of comp ${args.comp_id}. Nothing was rendered.`);
       const compName = typeof comp.name === "string" ? comp.name : `comp${args.comp_id}`;
       const plan2 = planFrames({ frames: args.frames, times: args.times }, fps, duration3);
-      if (plan2.problem) return refuse4(plan2.problem.code, plan2.problem.message);
+      if (plan2.problem) return refuse6(plan2.problem.code, plan2.problem.message);
       const lastFrame = Math.max(0, Math.round(duration3 * fps) - 1);
       const targets = plan2.picks.map((p) => ({ ...p, dest: path36.join(folder, savedFrameName(compName, p.frame, lastFrame)) }));
       if (!overwrite) {
         const taken = targets.filter((t) => fs35.existsSync(t.dest)).map((t) => t.dest);
         if (taken.length > 0) {
           return {
-            ...refuse4("file_exists", `${taken.length} file(s) already exist and overwrite is not set; nothing was rendered or written: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}.`),
+            ...refuse6("file_exists", `${taken.length} file(s) already exist and overwrite is not set; nothing was rendered or written: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}.`),
             existing: taken.slice(0, 50)
           };
         }
@@ -53660,7 +53671,7 @@ var init_render = __esm({
                   if (gate.blocked) return preflightRefusal("ae_render_queue_add", gate.summary);
                   preflight = gate.summary;
                 }
-                const checkpoint = await autoCheckpoint(ctx, guard, "ae_render_queue_add");
+                const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_render_queue_add");
                 const beforeRq = await ctx.bridge.evalRaw({
                   id: `${opId}_before`,
                   script: buildJsxCall("rqStatus", {}),
@@ -53708,7 +53719,7 @@ var init_render = __esm({
                   applied: true,
                   index: rqIndex,
                   result: addResp.result,
-                  checkpoint,
+                  checkpoint: checkpoint2,
                   ...preflight ? { preflight } : {},
                   ...adjusted ? { output_path_adjusted: adjusted } : {},
                   receipt
@@ -54459,10 +54470,10 @@ function zoomFromLens(compWidth, lens) {
 function angleOfViewFromZoom(compWidth, zoom) {
   return 2 * Math.atan(compWidth / 2 / zoom) * 180 / Math.PI;
 }
-function expectSpan(m, path86, l, duration3) {
-  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path86}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
+function expectSpan(m, path92, l, duration3) {
+  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path92}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
   if (typeof l.out_point === "number" && typeof duration3 === "number") {
-    expectThat(m, l.out_point >= duration3 - 0.05, `${path86}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
+    expectThat(m, l.out_point >= duration3 - 0.05, `${path92}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
   }
 }
 function cameraRigMismatches(args, beforeRaw, afterRaw, w) {
@@ -54557,28 +54568,28 @@ function cameraRetuneMismatches(beforeRaw, afterRaw, w) {
     return typeof want === "number" && close3(got, want);
   };
   for (const c of w.changes) {
-    const path86 = `camera.${c.key}`;
+    const path92 = `camera.${c.key}`;
     if (c.key === "depth_of_field") {
-      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path86, c.value === 1, cam.dof, "Depth of field is not as asked");
+      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path92, c.value === 1, cam.dof, "Depth of field is not as asked");
     } else if (c.key === "focus_expression") {
-      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path86, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
+      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path92, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
     } else if (c.key === "nodes") {
-      expectThat(m, cam.two_node === (c.value === "two"), path86, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
+      expectThat(m, cam.two_node === (c.value === "two"), path92, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
     } else if (c.keyed) {
       const field = keyField[c.key];
       const nowKeys = field ? cam.num_keys?.[field] : void 0;
       const wasKeys = field && was ? was.num_keys?.[field] : void 0;
       if (typeof nowKeys === "number" && typeof wasKeys === "number") {
         const want = wasKeys + (c.replaced_key ? 0 : 1);
-        expectThat(m, nowKeys === want, `${path86}.num_keys`, want, nowKeys, "The new keyframe is not there");
+        expectThat(m, nowKeys === want, `${path92}.num_keys`, want, nowKeys, "The new keyframe is not there");
       }
       const keyedV = field ? cam.values_at?.[field] : void 0;
       if (typeof c.value === "number" || Array.isArray(c.value)) {
-        expectThat(m, sameValue2(keyedV, c.value), `${path86}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
+        expectThat(m, sameValue2(keyedV, c.value), `${path92}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
       }
     } else {
       const got = valueOf[c.key];
-      expectThat(m, sameValue2(got, c.value), path86, c.value, got, `${c.key} differs from what was asked`);
+      expectThat(m, sameValue2(got, c.value), path92, c.value, got, `${c.key} differs from what was asked`);
     }
     if (c.key === "focus_distance" && !c.keyed) {
       expectThat(m, cam.expressions.focus_distance === void 0, "camera.expressions.focus_distance", "no expression", cam.expressions.focus_distance, "Focus Distance still has an expression");
@@ -55114,8 +55125,8 @@ var init_explain = __esm({
                 mutates: false,
                 toolName
               });
-              const checkpoint = await autoCheckpoint(ctx, guard, toolName);
-              const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+              const checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+              const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint2?.path ?? null };
               const sessionFields = await noteBeforeWrite(ctx, note);
               const before = await read4("before");
               fs37.mkdirSync(framesDir, { recursive: true });
@@ -55222,7 +55233,7 @@ var init_explain = __esm({
                 },
                 verdict: verdict2.verdict,
                 explanation: verdict2.explanation,
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt,
                 ...sessionFields
               };
@@ -55370,8 +55381,8 @@ function readBrief(file2) {
     return null;
   }
 }
-function mergeBrief(current, patch, now) {
-  const next = { ...current ?? {} };
+function mergeBrief(current2, patch, now) {
+  const next = { ...current2 ?? {} };
   for (const [k, v] of Object.entries(patch)) {
     if (v === void 0) continue;
     if (isEmpty(v)) delete next[k];
@@ -55701,8 +55712,8 @@ function influence(list3) {
 }
 function passesThrough(a, b, keyAt) {
   if (a.to_key !== b.from_key) return false;
-  const moving = (g) => g.profile !== "hold" && g.profile !== "static" && g.peak_speed > 0;
-  if (!moving(a) || !moving(b)) return false;
+  const moving2 = (g) => g.profile !== "hold" && g.profile !== "static" && g.peak_speed > 0;
+  if (!moving2(a) || !moving2(b)) return false;
   if (a.end_speed < 0.5 * a.peak_speed || b.start_speed < 0.5 * b.peak_speed) return false;
   const hi = Math.max(a.end_speed, b.start_speed);
   const lo = Math.min(a.end_speed, b.start_speed);
@@ -56016,9 +56027,9 @@ function density(tweens, input2, infos, spec, frame) {
     for (const at of gt.map((t) => t.start + frame / 2)) {
       const onScreen = group.filter((l) => (l.in_point === null || l.in_point <= at + 1e-6) && (l.out_point === null || l.out_point > at));
       if (onScreen.length < 3) continue;
-      const moving = [...new Set(gt.filter((t) => t.start <= at && t.end > at).map(elem))];
-      if (moving.length / onScreen.length > 1 / 3 && moving.length >= 2 && (!worst || moving.length / onScreen.length > worst.moving.length / worst.onScreen)) {
-        worst = { t: at, moving, onScreen: onScreen.length };
+      const moving2 = [...new Set(gt.filter((t) => t.start <= at && t.end > at).map(elem))];
+      if (moving2.length / onScreen.length > 1 / 3 && moving2.length >= 2 && (!worst || moving2.length / onScreen.length > worst.moving.length / worst.onScreen)) {
+        worst = { t: at, moving: moving2, onScreen: onScreen.length };
       }
     }
     if (!worst) continue;
@@ -56415,14 +56426,14 @@ function fixEase(taste) {
     name: "Your preferred ease"
   };
 }
-function reviewProperty(s, analysis, speeds, path86, target, taste, choreo) {
+function reviewProperty(s, analysis, speeds, path92, target, taste, choreo) {
   const findings = [];
   const motion = MOTION_MATCH_NAMES.has(s.property.matchName);
   const timingOk = !motion && taste?.allow_linear_non_motion === true;
   const unit = s.property.spatial ? "px/s" : "/s";
   const base = {
     layer: s.layer,
-    property: { name: s.property.name, path: path86 }
+    property: { name: s.property.name, path: path92 }
   };
   const { ease: easeArg, name: easeName } = fixEase(taste);
   const fix2 = (keys, extra2 = {}) => ({
@@ -56430,7 +56441,7 @@ function reviewProperty(s, analysis, speeds, path86, target, taste, choreo) {
     args: {
       comp_id: target.comp_id,
       layer: { id: s.layer.id },
-      path: path86,
+      path: path92,
       keys,
       ease: easeArg,
       ...extra2,
@@ -56614,11 +56625,11 @@ function restTimes(props, fps, ancestors = []) {
   const transform2 = props.filter((p) => TRANSFORM_MATCH_NAMES.has(p.samples.property.matchName));
   if (!transform2.length) return [];
   const candidates = [];
-  const moving = [];
+  const moving2 = [];
   for (const p of transform2) {
     for (const g of p.analysis.segments) {
       if (g.profile === "hold" || g.profile === "static") candidates.push((g.start + g.end) / 2);
-      else moving.push([g.start, g.end]);
+      else moving2.push([g.start, g.end]);
     }
     const keys = p.samples.keys;
     if (keys.length && !p.samples.property.expression) candidates.push(keys[keys.length - 1].time);
@@ -56635,7 +56646,7 @@ function restTimes(props, fps, ancestors = []) {
         const mid = (g.start + g.end) / 2;
         if (mid > ownLast) candidates.push(mid);
       } else {
-        moving.push([g.start, g.end]);
+        moving2.push([g.start, g.end]);
       }
     }
     const k = p.samples.keys;
@@ -56645,7 +56656,7 @@ function restTimes(props, fps, ancestors = []) {
     }
   }
   const eps = 0.5 / (fps > 0 ? fps : 25);
-  const still = candidates.filter((t) => !moving.some(([a, b]) => t > a + eps && t < b - eps)).sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 2 * eps);
+  const still = candidates.filter((t) => !moving2.some(([a, b]) => t > a + eps && t < b - eps)).sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 2 * eps);
   return still.slice(-10).map((t) => r34(t));
 }
 function shiftInto(rect, box) {
@@ -57154,11 +57165,11 @@ function countsText(counts) {
 function stackRuns(layers) {
   const runs = [];
   for (const l of layers) {
-    const last = runs[runs.length - 1];
-    if (last && last.role === l.role && l.index === last.to + 1) {
-      last.to = l.index;
-      last.count++;
-      if (last.names.length < 4) last.names.push(l.name);
+    const last2 = runs[runs.length - 1];
+    if (last2 && last2.role === l.role && l.index === last2.to + 1) {
+      last2.to = l.index;
+      last2.count++;
+      if (last2.names.length < 4) last2.names.push(l.name);
     } else {
       runs.push({ role: l.role, from: l.index, to: l.index, count: 1, names: [l.name] });
     }
@@ -57817,9 +57828,9 @@ function createVerifyTools(options = {}) {
                 outputs: checked.outputs
               };
             }
-            const pick6 = args.output_index ?? 1;
-            if (pick6 > job.output_paths.length) return { ok: false, error: "bad_args", message: `output_index ${pick6} is past the job's ${job.output_paths.length} output(s).` };
-            outputPath = job.output_paths[pick6 - 1];
+            const pick7 = args.output_index ?? 1;
+            if (pick7 > job.output_paths.length) return { ok: false, error: "bad_args", message: `output_index ${pick7} is past the job's ${job.output_paths.length} output(s).` };
+            outputPath = job.output_paths[pick7 - 1];
             jobCompId = job.comp_id ?? job.item_comp_id;
             renderQueue = { ...job.rq_index !== void 0 ? { rq_index: job.rq_index, item_comp_id: job.item_comp_id } : {}, ...job.whole_queue ? { whole_queue: true } : {} };
           }
@@ -57849,7 +57860,7 @@ function createVerifyTools(options = {}) {
             ctx.quarantine.assertClear();
             const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id };
             const guard = await verifyTargetGuard(ctx, expect, opId);
-            const checkpoint = await autoCheckpoint(ctx, guard, "ae_verify_render");
+            const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_verify_render");
             const comp = (await call2("comp", "verifyCompInfo", { comp_id: args.comp_id ?? jobCompId, comp_name: compName }, false)).result;
             const imported = (await call2("import", "verifyImport", { path: jsxPath, sequence, fps: sequence ? comp.fps : void 0, expect, label: "Verify render: import" }, true)).result;
             const problems = [];
@@ -57895,7 +57906,7 @@ function createVerifyTools(options = {}) {
                 imported_item: leftover,
                 imported_item_state: itemState,
                 project_changed: true,
-                checkpoint
+                checkpoint: checkpoint2
               };
             }
             const checks = renderChecks(render, comp, jobFrames, sequence);
@@ -57911,7 +57922,7 @@ function createVerifyTools(options = {}) {
               imported_item_state: itemState,
               ...problems.length ? { problems } : {},
               project_changed: true,
-              checkpoint
+              checkpoint: checkpoint2
             };
           });
         } catch (err) {
@@ -57993,10 +58004,10 @@ function sequenceGaps2(names, firstName) {
   if (have.size === 0) return null;
   const nums = [...have];
   const first = Math.min(...nums);
-  const last = Math.max(...nums);
+  const last2 = Math.max(...nums);
   const missing = [];
   let truncated = false;
-  for (let i = first; i <= last; i++) {
+  for (let i = first; i <= last2; i++) {
     if (have.has(i)) continue;
     if (missing.length >= MAX_LIST2) {
       truncated = true;
@@ -58004,7 +58015,7 @@ function sequenceGaps2(names, firstName) {
     }
     missing.push(i);
   }
-  return { pattern: `${m[1]}${"#".repeat(m[2].length)}${m[3]}`, first, last, present: have.size, missing, truncated };
+  return { pattern: `${m[1]}${"#".repeat(m[2].length)}${m[3]}`, first, last: last2, present: have.size, missing, truncated };
 }
 function describeRanges(nums) {
   const parts = [];
@@ -58155,52 +58166,52 @@ function analyzePairs(pairs2, ctx) {
   const rangeLen = Math.max(fd, ctx.rangeEnd - ctx.rangeStart);
   for (const run2 of runsOf(pairs2, pairKind)) {
     const first = pairs2[run2.from];
-    const last = pairs2[run2.to];
+    const last2 = pairs2[run2.to];
     const atEnd = run2.from === 0 || run2.to === n - 1;
     const count = run2.to - run2.from + 1;
     let severity2;
     const whole = run2.from === 0 && run2.to === n - 1;
-    const span = last.b_time + fd - first.a_time;
+    const span = last2.b_time + fd - first.a_time;
     if (run2.key === "blank") severity2 = atEnd ? "warn" : "info";
     else if (!atEnd) severity2 = "warn";
     else if (whole) severity2 = "fail";
     else if (run2.from === 0 && run2.key === "transparent") severity2 = "warn";
     else severity2 = span >= th.black_min_seconds ? "fail" : "warn";
-    let where = `from ${secs2(first.a_time)} to ${secs2(last.b_time)}`;
+    let where = `from ${secs2(first.a_time)} to ${secs2(last2.b_time)}`;
     if (whole) where = "across the whole checked range";
     else if (run2.to === n - 1) where = `from ${secs2(first.a_time)} to the end of the range`;
-    else if (run2.from === 0) where = `from the start of the range to ${secs2(last.b_time)}`;
+    else if (run2.from === 0) where = `from the start of the range to ${secs2(last2.b_time)}`;
     out.push({
       kind: run2.key,
       severity: severity2,
       time: first.a_time,
-      end_time: last.b_time + fd,
+      end_time: last2.b_time + fd,
       message: `Frames are ${KIND_TEXT[run2.key]} ${where} (${count} sample point${count === 1 ? "" : "s"}).`,
-      tiles: [first.a_pos, last.b_pos]
+      tiles: [first.a_pos, last2.b_pos]
     });
   }
   const frozenHash = (p) => pairKind(p) === null && p.a.hash === p.b.hash ? p.a.hash : null;
   for (const run2 of runsOf(pairs2, frozenHash)) {
     if (run2.to === run2.from) continue;
     const first = pairs2[run2.from];
-    const last = pairs2[run2.to];
-    const span = last.b_time + fd - first.a_time;
+    const last2 = pairs2[run2.to];
+    const span = last2.b_time + fd - first.a_time;
     if (span < th.frozen_min_seconds) continue;
     const toEnd = run2.to === n - 1;
     const whole = span >= 0.9 * rangeLen;
     let severity2 = "info";
     if (toEnd || whole) severity2 = "warn";
-    let where = `from ${secs2(first.a_time)} to ${secs2(last.b_time + fd)}`;
+    let where = `from ${secs2(first.a_time)} to ${secs2(last2.b_time + fd)}`;
     if (whole) where = "across almost the whole checked range";
     else if (toEnd) where = `from ${secs2(first.a_time)} to the end of the range`;
     out.push({
       kind: "frozen",
       severity: severity2,
       time: first.a_time,
-      end_time: last.b_time + fd,
+      end_time: last2.b_time + fd,
       value: Math.round(span * 100) / 100,
       message: `The picture does not change ${where} (${secs2(span)}). A deliberate hold is fine; a render that stopped is not.`,
-      tiles: [first.a_pos, last.b_pos]
+      tiles: [first.a_pos, last2.b_pos]
     });
   }
   const eligible = pairs2.filter((p) => !nearCut(p, ctx.cuts, fd));
@@ -58580,7 +58591,7 @@ async function scrubFile(args, ctx) {
   const run2 = await runQueued3(ctx, "ae_scrub_check", opId, async () => {
     ctx.quarantine.assertClear();
     const guard = await verifyTargetGuard(ctx, expect, opId);
-    const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_scrub_check");
+    const checkpoint3 = await autoCheckpoint(ctx, guard, "ae_scrub_check");
     const imported2 = (await call2("import", "scrubImport", { path: jsxPath, sequence, fps: args.fps, expect, label: "Scrub check: import" }, true)).result;
     const problems2 = [];
     const notesOut2 = [];
@@ -58658,9 +58669,9 @@ async function scrubFile(args, ctx) {
         problems2.push(readBackMismatch(opId, "the check that the temporary comp and the imported render are gone failed", err));
       }
     }
-    return { checkpoint: checkpoint2, imported: imported2, problems: problems2, plan: plan3, cap: cap3, range: range2, state: state2, timing: timing2, notesOut: notesOut2 };
+    return { checkpoint: checkpoint3, imported: imported2, problems: problems2, plan: plan3, cap: cap3, range: range2, state: state2, timing: timing2, notesOut: notesOut2 };
   });
-  const { checkpoint, imported, problems, plan: plan2, cap: cap2, range, state, timing, notesOut } = run2;
+  const { checkpoint: checkpoint2, imported, problems, plan: plan2, cap: cap2, range, state, timing, notesOut } = run2;
   let leftover = null;
   if (state === "kept_in_use") leftover = { item_id: imported.item_id };
   else if (state !== "removed") leftover = { item_id: imported.item_id, comp_id: imported.comp_id };
@@ -58668,7 +58679,7 @@ async function scrubFile(args, ctx) {
     project_changed: true,
     imported_state: state,
     left_in_project: leftover,
-    checkpoint,
+    checkpoint: checkpoint2,
     ...problems.length ? { problems } : {},
     ...notesOut.length ? { notes: notesOut } : {}
   };
@@ -58807,11 +58818,11 @@ function pictureFirst(result) {
 }
 function withPicture(result, picture, reportToUser, opts = {}) {
   if (result.ok === false) return pictureFirst(result);
-  const checkpoint = result.checkpoint;
-  let undo = result.undo !== void 0 ? result.undo : checkpoint !== void 0 ? { checkpoint } : void 0;
+  const checkpoint2 = result.checkpoint;
+  let undo = result.undo !== void 0 ? result.undo : checkpoint2 !== void 0 ? { checkpoint: checkpoint2 } : void 0;
   if (opts.undoLabel) {
     const own2 = undo && typeof undo === "object" && !Array.isArray(undo) ? undo : {};
-    undo = { ...own2, ...own2.checkpoint === void 0 && checkpoint !== void 0 ? { checkpoint } : {}, entry: opts.undoLabel };
+    undo = { ...own2, ...own2.checkpoint === void 0 && checkpoint2 !== void 0 ? { checkpoint: checkpoint2 } : {}, entry: opts.undoLabel };
   }
   const base = { ...result, picture, report_to_user: reportToUser };
   if (undo !== void 0) base.undo = undo;
@@ -59201,9 +59212,9 @@ function makeWarpedTemplate(ref3, cx, cy, size, affine2x3) {
 function trackTimes(start, end, fps, maxFrames) {
   const times = [];
   const first = Math.round(start * fps);
-  const last = Math.round(end * fps);
-  const step3 = last >= first ? 1 : -1;
-  for (let f = first; step3 > 0 ? f <= last : f >= last; f += step3) {
+  const last2 = Math.round(end * fps);
+  const step3 = last2 >= first ? 1 : -1;
+  for (let f = first; step3 > 0 ? f <= last2 : f >= last2; f += step3) {
     times.push(f / fps);
     if (times.length >= maxFrames) break;
   }
@@ -59329,36 +59340,36 @@ var init_track = __esm({
         const py = predicted ? predicted.y : this.last.y + this.velocity.y;
         const r = this.opts.searchRadius;
         const main = template ?? this.first;
-        let pick6 = matchTemplate(frame, main, px, py, r);
+        let pick7 = matchTemplate(frame, main, px, py, r);
         let adapted = false;
-        if (!pick6 || pick6.score < this.opts.adaptBelow) {
+        if (!pick7 || pick7.score < this.opts.adaptBelow) {
           const alt = this.current === main ? null : matchTemplate(frame, this.current, px, py, r);
-          if (alt && (!pick6 || alt.score > pick6.score)) {
-            pick6 = alt;
+          if (alt && (!pick7 || alt.score > pick7.score)) {
+            pick7 = alt;
             adapted = true;
           }
         }
-        this.lastScore = pick6 ? pick6.score : 0;
+        this.lastScore = pick7 ? pick7.score : 0;
         this.lastFb = null;
-        if (!pick6 || pick6.score < this.opts.minConfidence) return null;
+        if (!pick7 || pick7.score < this.opts.minConfidence) return null;
         let fb;
         if (this.opts.fbMaxPx && this.opts.fbMaxPx > 0) {
-          const d = this.backward(frame, pick6.x, pick6.y, px - this.last.x, py - this.last.y, Math.hypot(pick6.x - px, pick6.y - py));
+          const d = this.backward(frame, pick7.x, pick7.y, px - this.last.x, py - this.last.y, Math.hypot(pick7.x - px, pick7.y - py));
           if (d !== null) {
             fb = d;
             this.lastFb = d;
             if (d > this.opts.fbMaxPx) return null;
           }
         }
-        this.velocity = { x: pick6.x - this.last.x, y: pick6.y - this.last.y };
-        this.last = { x: pick6.x, y: pick6.y };
+        this.velocity = { x: pick7.x - this.last.x, y: pick7.y - this.last.y };
+        this.last = { x: pick7.x, y: pick7.y };
         this.lastFrame = frame;
-        const next = extractPatch(frame, pick6.x, pick6.y, this.opts.patchSize);
-        if (next && pick6.score < this.opts.adaptBelow) {
+        const next = extractPatch(frame, pick7.x, pick7.y, this.opts.patchSize);
+        if (next && pick7.score < this.opts.adaptBelow) {
           const t = makeTemplate2(next);
           if (t.std >= MIN_PATTERN_STD) this.current = t;
         }
-        return { x: pick6.x, y: pick6.y, confidence: pick6.score, adapted, ...fb !== void 0 ? { fb_px: fb } : {} };
+        return { x: pick7.x, y: pick7.y, confidence: pick7.score, adapted, ...fb !== void 0 ? { fb_px: fb } : {} };
       }
     };
     MIN_PATTERN_ISOTROPY = 0.1;
@@ -59506,7 +59517,7 @@ var init_track = __esm({
           const values = points.map((p) => [p.x, p.y]);
           const write = await queued(ctx, `${label2} apply`, opId, async () => {
             const guard = await verifyTargetGuard(ctx, expect, opId);
-            const checkpoint = await autoCheckpoint(ctx, guard, "ae_track_point");
+            const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_track_point");
             const made = await ctx.bridge.evalRaw({
               id: `${opId}_null`,
               script: buildJsxCall("createTrackNull", { comp_id: args.comp_id, name: args.apply.null_name, times, values, expect }),
@@ -59528,7 +59539,7 @@ var init_track = __esm({
                 toolName: "ae_track_point"
               })
             );
-            return { checkpoint, made: made.result, after: afterRead.value?.result ?? null, failure: afterRead.failure };
+            return { checkpoint: checkpoint2, made: made.result, after: afterRead.value?.result ?? null, failure: afterRead.failure };
           });
           const mismatches = write.failure ? [write.failure] : [];
           const backward = times.length > 1 && times[0] > times[times.length - 1];
@@ -59585,9 +59596,9 @@ function invertHomography(h) {
   const det = a * A + b * D + c * G;
   if (!Number.isFinite(det) || Math.abs(det) < 1e-18) return null;
   const adj = [A, B, C, D, E, F, G, H, I];
-  const last = adj[8];
-  if (Math.abs(last) < 1e-18) return null;
-  return [adj[0] / last, adj[1] / last, adj[2] / last, adj[3] / last, adj[4] / last, adj[5] / last, adj[6] / last, adj[7] / last];
+  const last2 = adj[8];
+  if (Math.abs(last2) < 1e-18) return null;
+  return [adj[0] / last2, adj[1] / last2, adj[2] / last2, adj[3] / last2, adj[4] / last2, adj[5] / last2, adj[6] / last2, adj[7] / last2];
 }
 function boxPath(kind, box) {
   const [l, t, w, h] = box;
@@ -60005,9 +60016,9 @@ function flatten(p) {
     const c = controlPoints(p, i);
     for (let s = 1; s <= FLATTEN_STEPS; s++) {
       const q = bezierAt(c, s / FLATTEN_STEPS);
-      const last = points[points.length - 1];
+      const last2 = points[points.length - 1];
       points.push(q);
-      cum.push(cum[cum.length - 1] + Math.hypot(q[0] - last[0], q[1] - last[1]));
+      cum.push(cum[cum.length - 1] + Math.hypot(q[0] - last2[0], q[1] - last2[1]));
     }
   }
   return { points, cum, length: cum[cum.length - 1] };
@@ -60015,8 +60026,8 @@ function flatten(p) {
 function pointAtLength(f, d) {
   if (d <= 0) return [f.points[0][0], f.points[0][1]];
   if (d >= f.length) {
-    const last = f.points[f.points.length - 1];
-    return [last[0], last[1]];
+    const last2 = f.points[f.points.length - 1];
+    return [last2[0], last2[1]];
   }
   let lo = 0;
   let hi = f.cum.length - 1;
@@ -60137,12 +60148,12 @@ function pathChecksum(p) {
   }
   return Math.round(sum * 1e3) / 1e3;
 }
-function comparePoints(expected, actual, path86, m) {
+function comparePoints(expected, actual, path92, m) {
   for (let i = 0; i < expected.length; i++) {
     const a = actual[i];
     const e = expected[i];
     if (!a || Math.abs(a[0] - e[0]) > PATH_TOLERANCE || Math.abs(a[1] - e[1]) > PATH_TOLERANCE) {
-      m.push({ path: `${path86}[${i}]`, expected: e, actual: a, message: `${path86} differs from what was written at vertex ${i + 1}` });
+      m.push({ path: `${path92}[${i}]`, expected: e, actual: a, message: `${path92} differs from what was written at vertex ${i + 1}` });
       return;
     }
   }
@@ -60172,18 +60183,18 @@ function pathWriteMismatches(expected, afterRaw, args, written) {
 function describeWrite(args) {
   return args.time === void 0 ? args.operation : `${args.operation}@${args.time}s`;
 }
-function applyPathOperation(args, current) {
+function applyPathOperation(args, current2) {
   switch (args.operation) {
     case "set":
       return toPathData(args.path);
     case "resample":
-      return resamplePath(current, args.resample);
+      return resamplePath(current2, args.resample);
     case "smooth":
-      return smoothPath(current, args.smooth);
+      return smoothPath(current2, args.smooth);
     case "mirror":
-      return mirrorPath(current, args.mirror);
+      return mirrorPath(current2, args.mirror);
     case "reverse":
-      return reversePath(current);
+      return reversePath(current2);
   }
 }
 function repeaterChild(item, field) {
@@ -60656,14 +60667,14 @@ var init_paths = __esm({
         description: "Read one path as JSON: a mask path or a free path ('ADBE Vector Shape - Group') in a shape layer's top-level group, with vertices, inTangents, outTangents and closed (up to 500 vertices, `truncated` says if more), its keyframe times, expression state, feather-point count (masks) and path direction (shapes). include_operators also lists the group's Trim Paths, Offset Paths and Repeater values and keys. Rectangles, ellipses and stars have no vertices and are refused. Read-only: never changes the time, selection or anything else in the project. " + AGENT_SAFETY_GUIDANCE,
         schema: AePathReadSchema,
         handler: async (args, ctx) => {
-          const path86 = await readPath(ctx, "ae_path_read", args);
-          if (!args.include_operators || !args.target.shape || !path86) return path86;
+          const path92 = await readPath(ctx, "ae_path_read", args);
+          if (!args.include_operators || !args.target.shape || !path92) return path92;
           const ops = await ctx.bridge.callHost(
             "pathsOperators",
-            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path86.group?.index } },
+            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path92.group?.index } },
             readOpts("ae_path_read", `ae_path_read(${args.comp_id}) operators`)
           );
-          return { ...path86, operators: ops.result };
+          return { ...path92, operators: ops.result };
         }
       },
       {
@@ -60671,27 +60682,27 @@ var init_paths = __esm({
         description: "Coordinates of operation 'set': layer pixels (a mask's own pixels, origin at the layer's top-left; the group's space for a shape path) unless `space` is \"comp\". A picture from ae_snapshot_frame is a picture of the COMP at the result's `scale` (0.5 by default; `width` and `height` are the picture's size): a coordinate read off it is a comp pixel at that scale (divide by `scale`), not a layer pixel, and on a scaled, moved, rotated or parented layer the two differ. For coordinates read off a picture use space \"comp\" (mask targets): the path is converted to layer pixels inside After Effects, in the write's own undo group, with the layer's transform at `time` (default the comp's current time), checked by converting each point back (0.5 px). Refused before anything is written (not_applied): a layer with Collapse Transformations on, a 3D layer turned nearly edge-on, a failed round trip, a shape-layer target. After a mask write the comp is rendered at that time with the read-back outline drawn on it: `picture`, `proof_path`, an image, `max_dev_px` (comp space), `outline_comp`, `transform_animated`. A deviation over 1.5 px, an area under 4 px squared or an outline entirely outside the frame is picture_check_failed in space \"comp\" (the write is kept: do not retry, tell the user), a warn in space \"layer\". With an animated layer or parent transform the key matches the input at `time` only (`transform_animated: true`). Write a path back into a mask or a free shape path (a Shape round trip), as a value or, with `time`, as a key. operation 'set' writes the given vertices and tangents; 'resample' (even arc-length spacing, by count or spacing), 'smooth' (chaikin or catmull_rom), 'mirror' (across x or y) and 'reverse' compute the new path here from the path as it is now. dry_run returns the computed path without writing. Refused before anything is written when: the path is keyframed and no `time` is given; an expression is on the path; a key would get another vertex count than the path's other keys (allow_vertex_count_change); a mask with feather points would change vertex count or order (allow_feather_loss); the path changed since it was read. Replacing an existing key keeps its interpolation and ease where AE allows (the result says if it was restored). In one undo group guarded by `expect`; the read-back (a separate evalScript) checks vertex count, closed flag, every vertex and tangent. " + AGENT_SAFETY_GUIDANCE,
         schema: AePathWriteSchema,
         handler: async (args, ctx) => {
-          let current = null;
-          let path86;
+          let current2 = null;
+          let path92;
           try {
             if (args.operation === "set") {
-              path86 = toPathData(args.path);
+              path92 = toPathData(args.path);
             } else {
-              current = await readPath(ctx, "ae_path_write", args);
-              if (!current) return badArgs2("The path could not be read.");
-              if (current.path.truncated) return badArgs2(`The path has ${current.path.vertexCount} vertices; only paths of up to ${MAX_PATH_VERTICES2} can be changed here.`);
-              if (current.numKeys > 0 && args.time === void 0) return badArgs2(`The path is keyframed (${current.numKeys} keys); give \`time\` to write a key at that time.`);
-              if (current.expression.enabled) return badArgs2("The path has an expression, which overrides any value written here; remove it first (ae_path_link with unlink).");
-              path86 = applyPathOperation(args, toData(current));
+              current2 = await readPath(ctx, "ae_path_write", args);
+              if (!current2) return badArgs2("The path could not be read.");
+              if (current2.path.truncated) return badArgs2(`The path has ${current2.path.vertexCount} vertices; only paths of up to ${MAX_PATH_VERTICES2} can be changed here.`);
+              if (current2.numKeys > 0 && args.time === void 0) return badArgs2(`The path is keyframed (${current2.numKeys} keys); give \`time\` to write a key at that time.`);
+              if (current2.expression.enabled) return badArgs2("The path has an expression, which overrides any value written here; remove it first (ae_path_link with unlink).");
+              path92 = applyPathOperation(args, toData(current2));
             }
           } catch (err) {
             if (err instanceof PathMathError) return badArgs2(err.message);
             throw err;
           }
           if (args.dry_run) {
-            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path86.vertices.length, path: path86, source: current?.path };
+            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path92.vertices.length, path: path92, source: current2?.path };
           }
-          const base = current && { count: current.path.vertexCount, checksum: pathChecksum(current.path) };
+          const base = current2 && { count: current2.path.vertexCount, checksum: pathChecksum(current2.path) };
           const result = await runGuardedWrite(ctx, {
             toolName: "ae_path_write",
             label: `ae_path_write(${describeWrite(args)})`,
@@ -60703,7 +60714,7 @@ var init_paths = __esm({
               args: {
                 comp_id: args.comp_id,
                 target: args.target,
-                path: path86,
+                path: path92,
                 time: args.time,
                 base,
                 allow_vertex_count_change: args.allow_vertex_count_change,
@@ -60714,10 +60725,10 @@ var init_paths = __esm({
                 label: `Path ${args.operation}`
               }
             },
-            check: (_before, after, w) => pathWriteMismatches(convertedPath(w) ?? path86, after, args, w),
+            check: (_before, after, w) => pathWriteMismatches(convertedPath(w) ?? path92, after, args, w),
             present: (_before, after, w) => ({ ...w, path: asReadout(after)?.path, numKeys: asReadout(after)?.numKeys })
           });
-          return pathProof(ctx, args, result, path86);
+          return pathProof(ctx, args, result, path92);
         }
       },
       {
@@ -60926,7 +60937,7 @@ async function runPurge(args, ctx) {
     return await ctx.queue.run(label2, async () => {
       ctx.quarantine.assertClear();
       await verifyTargetGuard(ctx, expect, opId);
-      const checkpoint = { status: "skipped", reason: "A cache purge changes no project data, so it takes no checkpoint." };
+      const checkpoint2 = { status: "skipped", reason: "A cache purge changes no project data, so it takes no checkpoint." };
       const note = { opId, toolName, label: label2, expect, checkpoint: null };
       const sessionFields = await noteBeforeWrite(ctx, note);
       const before = await readOnce("before");
@@ -60980,7 +60991,7 @@ async function runPurge(args, ctx) {
         }
       }
       const receipt = buildReceipt({ before, after, customMismatches: custom2 });
-      return { op_id: opId, applied: true, ...shown, checkpoint, receipt, ...sessionFields };
+      return { op_id: opId, applied: true, ...shown, checkpoint: checkpoint2, receipt, ...sessionFields };
     });
   } catch (err) {
     if (err instanceof QueueWaitError) {
@@ -61151,7 +61162,7 @@ async function resolveSource(file2, sequence) {
         return { files: [], error: `a frame could not be read: ${err instanceof Error ? err.message : String(err)}` };
       }
       const first = frames[0].number;
-      const last = frames[frames.length - 1].number;
+      const last2 = frames[frames.length - 1].number;
       const distinct = new Set(frames.map((f) => f.number)).size;
       const numbers2 = [...new Set(frames.map((f) => f.number))];
       const where = missingRanges(numbers2, MAX_GAP_RANGES);
@@ -61159,7 +61170,7 @@ async function resolveSource(file2, sequence) {
       const digits = own2 && own2.digits.length > 1 && own2.digits.startsWith("0") ? own2.digits.length : 0;
       const res = {
         files,
-        frames: { count: frames.length, first, last, gaps: Math.max(0, last - first + 1 - distinct), missing_ranges: where.ranges, ranges_truncated: where.truncated, digits }
+        frames: { count: frames.length, first, last: last2, gaps: Math.max(0, last2 - first + 1 - distinct), missing_ranges: where.ranges, ranges_truncated: where.truncated, digits }
       };
       if (files.length === 1) res.warning = `${path45.basename(file2)} is an image sequence in AE but only one frame was found next to it: one file is collected`;
       return res;
@@ -62421,9 +62432,9 @@ async function relinkHandler(args, ctx) {
   const removeUnused = args.remove_unused ?? manifest.options.only_used;
   const trimmed = removeUnused || !!reduceTo;
   const opId = ctx.bridge.newOpId();
-  let seq = 0;
+  let seq2 = 0;
   const host = (fn, a, mutates, mustSend = false) => ctx.bridge.evalRaw({
-    id: `${opId}_${++seq}`,
+    id: `${opId}_${++seq2}`,
     script: buildJsxCall(fn, a),
     label: `${tool} (${fn})`,
     // A close and open of a big project is slow: wait, never abort an evalScript in flight.
@@ -63541,7 +63552,7 @@ async function execute(env, st, tool) {
     return;
   }
   if (def.kind === "render" && outcome.status !== "blocked") {
-    const jobs2 = extractJobIds(raw);
+    const jobs3 = extractJobIds(raw);
     const outs = extractOutputs(raw);
     const batchId = extractBatchId(raw);
     if (batchId !== void 0) {
@@ -63550,12 +63561,12 @@ async function execute(env, st, tool) {
       st.live = true;
       st.summary = `started render batch ${batchId}`;
       env.run.outputs = [];
-    } else if (jobs2.length > 0) {
+    } else if (jobs3.length > 0) {
       st.status = "running";
-      st.job_ids = jobs2;
+      st.job_ids = jobs3;
       st.live = true;
-      st.summary = `started ${jobs2.length} render job${jobs2.length === 1 ? "" : "s"}`;
-      env.run.outputs = jobs2.map((j) => outs.find((o) => o.job_id === j) ?? { job_id: j });
+      st.summary = `started ${jobs3.length} render job${jobs3.length === 1 ? "" : "s"}`;
+      env.run.outputs = jobs3.map((j) => outs.find((o) => o.job_id === j) ?? { job_id: j });
     } else if (outs.length > 0) {
       env.run.outputs = outs;
     } else {
@@ -64042,10 +64053,10 @@ async function deliverStep(args, ctx) {
     return await drive(env, maxStages);
   }
   if (args.action === "retry") {
-    const current = store.recipes.find((r) => r.name === run2.recipe)?.stages.find((d) => d.id === stopped.id && d.kind === stopped.kind);
-    if (current) {
-      stopped.def = JSON.parse(JSON.stringify(current));
-      stopped.tool = current.tool;
+    const current2 = store.recipes.find((r) => r.name === run2.recipe)?.stages.find((d) => d.id === stopped.id && d.kind === stopped.kind);
+    if (current2) {
+      stopped.def = JSON.parse(JSON.stringify(current2));
+      stopped.tool = current2.tool;
     }
     stopped.status = "pending";
   }
@@ -64747,9 +64758,9 @@ function createLoudnessTools(options = {}) {
   const getJob = options.getJob ?? ((id) => getDefaultAerenderRegistry().get(id));
   const rendersDir = options.rendersDir ?? (() => getDefaultAerenderRegistry().rendersDir);
   const pollMs = options.pollMs ?? 250;
-  const jobs2 = /* @__PURE__ */ new Map();
+  const jobs3 = /* @__PURE__ */ new Map();
   const metaFor = (jobId) => {
-    const known = jobs2.get(jobId);
+    const known = jobs3.get(jobId);
     if (known) return known;
     const job = getJob(jobId);
     if (!job) return void 0;
@@ -64860,7 +64871,7 @@ function createLoudnessTools(options = {}) {
         if (!started?.job_id) return { ok: false, error: "render_not_started", detail: started };
         const renderStart = Math.round(start * info.fps) / info.fps;
         const meta3 = { comp_id: info.comp_id, comp_name: info.name, offset: renderStart, fps: info.fps, output_path: outputPath };
-        jobs2.set(started.job_id, meta3);
+        jobs3.set(started.job_id, meta3);
         try {
           fs48.writeFileSync(`${outputPath}.json`, JSON.stringify(meta3));
         } catch {
@@ -65379,14 +65390,14 @@ function suggestFixes(a) {
   const black = [0, 0, 0];
   const wShare = failShareWith(white, a.analysis.bg, a.required);
   const bShare = failShareWith(black, a.analysis.bg, a.required);
-  const pick6 = wShare <= bShare ? white : black;
+  const pick7 = wShare <= bShare ? white : black;
   const share = Math.min(wShare, bShare);
   fixes.push({
     kind: "text_colour",
-    summary: `Make the text ${pick6 === white ? "white" : "black"} (${hex4(pick6)}): ${r35(share * 100)}% of its pixels would still miss ${a.required}:1${share <= a.tolerance ? ", within the tolerance" : ", so a colour change alone is not enough"}.`,
+    summary: `Make the text ${pick7 === white ? "white" : "black"} (${hex4(pick7)}): ${r35(share * 100)}% of its pixels would still miss ${a.required}:1${share <= a.tolerance ? ", within the tolerance" : ", so a colour change alone is not enough"}.`,
     reaches_ratio: share <= a.tolerance,
-    rgb: [pick6[0] / 255, pick6[1] / 255, pick6[2] / 255],
-    hex: hex4(pick6),
+    rgb: [pick7[0] / 255, pick7[1] / 255, pick7[2] / 255],
+    hex: hex4(pick7),
     expected_fail_share: r35(share)
   });
   const options = [black, white].map((s) => ({ s, pct: scrimOpacityOver(a.textRgb, a.analysis.bg, s, a.required, a.tolerance) })).filter((o) => o.pct !== null).sort((x, y) => x.pct - y.pct);
@@ -65866,8 +65877,8 @@ async function checkHandler(args, ctx) {
         };
       }
       const guard = await verifyTargetGuard(ctx, expect, opId);
-      const checkpoint = await autoCheckpoint(ctx, guard, toolName);
-      const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+      const checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+      const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint2?.path ?? null };
       const sessionFields = await noteBeforeWrite(ctx, note);
       proofLayerIds = tested.map((l) => l.id);
       const before = await state("before");
@@ -66030,7 +66041,7 @@ async function checkHandler(args, ctx) {
           ...olderCopies > 0 ? [`The project already had ${olderCopies} comp(s) named 'chroma-legibility-copy ...' before this run (left by an earlier run, or made by hand). They were not touched; delete them if they are not wanted.`] : [],
           ...NOTES_COMMON
         ],
-        checkpoint,
+        checkpoint: checkpoint2,
         receipt,
         ...sessionFields
       };
@@ -66214,9 +66225,9 @@ function mergeIntervals(list3, gap = EPS3) {
   const s = list3.filter((i) => i[1] >= i[0]).map((i) => [i[0], i[1]]).sort((a, b) => a[0] - b[0]);
   const out = [];
   for (const i of s) {
-    const last = out[out.length - 1];
-    if (last && i[0] <= last[1] + gap) {
-      if (i[1] > last[1]) last[1] = i[1];
+    const last2 = out[out.length - 1];
+    if (last2 && i[0] <= last2[1] + gap) {
+      if (i[1] > last2[1]) last2[1] = i[1];
     } else out.push(i);
   }
   return out;
@@ -66236,14 +66247,14 @@ function opacityAt(o, t) {
   const ks = o.keys;
   if (!ks || ks.length === 0) return o.value;
   if (t <= ks[0].t) return ks[0].v;
-  const last = ks[ks.length - 1];
-  if (t >= last.t) return last.v;
+  const last2 = ks[ks.length - 1];
+  if (t >= last2.t) return last2.v;
   for (let i = 0; i + 1 < ks.length; i++) {
     const a = ks[i];
     const b = ks[i + 1];
     if (t >= a.t && t <= b.t) return b.t === a.t ? b.v : a.v + (b.v - a.v) * (t - a.t) / (b.t - a.t);
   }
-  return last.v;
+  return last2.v;
 }
 function opacityVisible(o, a, b) {
   if (b <= a) return [];
@@ -66307,13 +66318,13 @@ function textLines(layers, soloAny) {
 }
 function readingReport(lines, spec, range, fps) {
   const inRange = lines.filter((x) => x.end_s > range[0] + EPS3 && x.start_s < range[1] - EPS3);
-  let last = null;
+  let last2 = null;
   for (const x of inRange) {
-    if (!last || x.end_s > last.end_s + EPS3 || Math.abs(x.end_s - last.end_s) <= EPS3 && x.start_s > last.start_s) last = x;
+    if (!last2 || x.end_s > last2.end_s + EPS3 || Math.abs(x.end_s - last2.end_s) <= EPS3 && x.start_s > last2.start_s) last2 = x;
   }
   const tol = 0.5 / Math.max(fps, 1);
   return inRange.map((x) => {
-    const isLast = x === last;
+    const isLast = x === last2;
     const needed = readingTimeS(x.text, spec.reading, isLast);
     return {
       layer: ref2(x.layer),
@@ -68079,31 +68090,31 @@ function newBaselineId(ledger) {
   return `base_${Date.now().toString(36)}_${n}`;
 }
 async function baselineHandler(args, ctx) {
-  const snapshot = await readComp(ctx, "ae_taste_baseline", args.comp_id, { layers: args.layers });
+  const snapshot2 = await readComp(ctx, "ae_taste_baseline", args.comp_id, { layers: args.layers });
   const file2 = ledgerPath(ctx);
   const ledger = loadLedger(file2);
-  const key = baselineKey(snapshot.project_path, snapshot.comp_id);
+  const key = baselineKey(snapshot2.project_path, snapshot2.comp_id);
   const baseline = {
     id: newBaselineId(ledger),
     key,
     taken_at: (/* @__PURE__ */ new Date()).toISOString(),
     ...args.note ? { note: args.note } : {},
-    tracked_ids: args.layers && args.layers.length > 0 ? snapshot.layers.map((l) => l.id) : null,
-    snapshot
+    tracked_ids: args.layers && args.layers.length > 0 ? snapshot2.layers.map((l) => l.id) : null,
+    snapshot: snapshot2
   };
   ledger.baselines = [...ledger.baselines.filter((b) => b.key !== key), baseline].slice(-MAX_BASELINES);
   saveLedger(file2, ledger);
-  const keyed = snapshot.layers.reduce((n, l) => n + Object.values(l.props).filter((p) => p.keys.length > 0).length, 0);
+  const keyed = snapshot2.layers.reduce((n, l) => n + Object.values(l.props).filter((p) => p.keys.length > 0).length, 0);
   return {
     ok: true,
     baseline_id: baseline.id,
-    comp_id: snapshot.comp_id,
-    comp_name: snapshot.name,
-    project_path: snapshot.project_path,
-    layers: snapshot.layers.length,
+    comp_id: snapshot2.comp_id,
+    comp_name: snapshot2.name,
+    project_path: snapshot2.project_path,
+    layers: snapshot2.layers.length,
     animated_properties: keyed,
     tracked: baseline.tracked_ids ? "the layers you named" : "every layer",
-    truncated: snapshot.truncated,
+    truncated: snapshot2.truncated,
     ledger_path: file2,
     next: "Hand the comp back to the user. When they say they have edited it, call ae_learn_taste for this comp."
   };
@@ -68266,11 +68277,11 @@ async function rulesHandler(args, ctx) {
   }
   const file2 = ledgerPath(ctx);
   const ledger = loadLedger(file2);
-  const current = ctx.settings.get().taste.rules ?? [];
+  const current2 = ctx.settings.get().taste.rules ?? [];
   if (args.action === "list") {
     return {
       ok: true,
-      saved: current,
+      saved: current2,
       proposals: Object.values(ledger.proposals),
       baselines: ledger.baselines.length,
       ledger_path: file2,
@@ -68279,14 +68290,14 @@ async function rulesHandler(args, ctx) {
   }
   const ids = [...new Set(args.rule_ids ?? [])];
   if (args.action === "forget") {
-    const known = new Set(current.map((r) => r.id));
+    const known = new Set(current2.map((r) => r.id));
     const unknown2 = ids.filter((id) => !known.has(id));
-    const patch2 = { rules: current.filter((r) => !ids.includes(r.id)) };
+    const patch2 = { rules: current2.filter((r) => !ids.includes(r.id)) };
     const cleared = [];
     const taste2 = ctx.settings.get().taste;
     const handChanged = { ease: false };
     if (known.has("ease_influence") && ids.includes("ease_influence")) {
-      const ruleValue = current.find((r) => r.id === "ease_influence")?.value;
+      const ruleValue = current2.find((r) => r.id === "ease_influence")?.value;
       const set3 = ledger.applied.ease_influence?.set ?? (Array.isArray(ruleValue) ? ruleValue : null);
       if (set3 && taste2.preferred_ease && JSON.stringify(taste2.preferred_ease) === JSON.stringify(set3)) {
         patch2.preferred_ease = ledger.applied.ease_influence?.previous ?? null;
@@ -68352,7 +68363,7 @@ async function rulesHandler(args, ctx) {
     }
   }
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const byId3 = new Map(current.map((r) => [r.id, r]));
+  const byId3 = new Map(current2.map((r) => [r.id, r]));
   for (const id of ids) byId3.set(id, toTasteRule(ledger.proposals[id], now));
   const taste = ctx.settings.get().taste;
   let rules = [...byId3.values()];
@@ -69495,12 +69506,12 @@ function ransacModel(model2, from, to, opts) {
   const rand = mulberry322(opts.seed);
   let best = null;
   for (let it = 0; it < opts.iterations; it++) {
-    const pick6 = [];
-    while (pick6.length < m) {
+    const pick7 = [];
+    while (pick7.length < m) {
       const k = Math.floor(rand() * n);
-      if (!pick6.includes(k)) pick6.push(k);
+      if (!pick7.includes(k)) pick7.push(k);
     }
-    const s = solveModel(model2, pick6.map((k) => from[k]), pick6.map((k) => to[k]));
+    const s = solveModel(model2, pick7.map((k) => from[k]), pick7.map((k) => to[k]));
     if (!s) continue;
     const err2 = reprojectionErrors(s.H, from, to);
     if (!err2) continue;
@@ -70122,8 +70133,8 @@ function checkPaths(samples, opts = {}) {
   const fastRanges = [];
   for (let i = 0; i < n; i++) {
     if (!fast[i]) continue;
-    const last = fastRanges[fastRanges.length - 1];
-    if (last && f[i] - last[1] <= 1) last[1] = f[i];
+    const last2 = fastRanges[fastRanges.length - 1];
+    if (last2 && f[i] - last2[1] <= 1) last2[1] = f[i];
     else fastRanges.push([f[i], f[i]]);
   }
   let wWorst = 0;
@@ -70204,8 +70215,8 @@ function pyrDown(img) {
     const r15 = refl(c - 1, h) * ow;
     const r223 = refl(c, h) * ow;
     const r314 = refl(c + 1, h) * ow;
-    const r420 = refl(c + 2, h) * ow;
-    for (let x = 0; x < ow; x++) out[y * ow + x] = (tmp[r0 + x] + 4 * tmp[r15 + x] + 6 * tmp[r223 + x] + 4 * tmp[r314 + x] + tmp[r420 + x]) / 16;
+    const r421 = refl(c + 2, h) * ow;
+    for (let x = 0; x < ow; x++) out[y * ow + x] = (tmp[r0 + x] + 4 * tmp[r15 + x] + 6 * tmp[r223 + x] + 4 * tmp[r314 + x] + tmp[r421 + x]) / 16;
   }
   return { width: ow, height: oh, data: out };
 }
@@ -71244,9 +71255,9 @@ var init_region_track = __esm({
       /** How far off (image px) the surface's own points were on the last frame they judged, when that was over the limit. */
       marksOffPx = null;
       /** `marksOffPx`: the points were this far off (image px) on the last frame they judged, over the limit. */
-      restore(last, prev, marksOffPx = null) {
-        this.Hprev = last.slice();
-        this.Hprev2 = (prev ?? last).slice();
+      restore(last2, prev, marksOffPx = null) {
+        this.Hprev = last2.slice();
+        this.Hprev2 = (prev ?? last2).slice();
         this.prior = null;
         this.misses = 0;
         this.marksOffPx = marksOffPx;
@@ -71491,16 +71502,16 @@ function scanSide(gr, a, b, outward, o) {
       if (prof[j] > prof[j - 1] && prof[j] >= prof[j + 1] && prof[j] >= 0.6 * top && prof[j] >= MIN_EDGE) peaks.push(j);
     }
     if (peaks.length === 0) continue;
-    let pick6 = peaks[0];
-    if (o.prefer === "outer") pick6 = peaks[peaks.length - 1];
-    else if (o.prefer === "nearest") pick6 = peaks.reduce((best, j) => Math.abs(-S + j * step3) < Math.abs(-S + best * step3) ? j : best, peaks[0]);
-    if (peaks.some((j) => Math.abs(j - pick6) * step3 > 3)) competing++;
-    const l = prof[pick6 - 1];
-    const c = prof[pick6];
-    const r = prof[pick6 + 1];
+    let pick7 = peaks[0];
+    if (o.prefer === "outer") pick7 = peaks[peaks.length - 1];
+    else if (o.prefer === "nearest") pick7 = peaks.reduce((best, j) => Math.abs(-S + j * step3) < Math.abs(-S + best * step3) ? j : best, peaks[0]);
+    if (peaks.some((j) => Math.abs(j - pick7) * step3 > 3)) competing++;
+    const l = prof[pick7 - 1];
+    const c = prof[pick7];
+    const r = prof[pick7 + 1];
     const den = l - 2 * c + r;
     const off = den < 0 ? clamp2(0.5 * (l - r) / den, -0.5, 0.5) : 0;
-    const d = -S + (pick6 + off) * step3;
+    const d = -S + (pick7 + off) * step3;
     points.push([px + outward[0] * d, py + outward[1] * d]);
     strengths.push(c);
   }
@@ -72193,19 +72204,19 @@ function outlinePolygon(model2, scale, tolPx = 0.25) {
       }
       return null;
     };
-    let last = firstValid;
+    let last2 = firstValid;
     for (let step3 = 1; step3 <= n; step3++) {
       const k = (firstValid + step3) % n;
       if (!valid[k]) continue;
-      const gap = (k - last + n) % n;
+      const gap = (k - last2 + n) % n;
       if (gap > 1) {
-        const P0 = model2.pts[last];
+        const P0 = model2.pts[last2];
         const P1 = model2.pts[k];
-        const d0 = stepDir(last, 1);
+        const d0 = stepDir(last2, 1);
         const d1 = stepDir(k, -1);
         for (let j = 1; j < gap; j++) {
           const t = j / gap;
-          const i = (last + j) % n;
+          const i = (last2 + j) % n;
           if (!d0 || !d1) {
             pts[i] = [P0[0] + (P1[0] - P0[0]) * t, P0[1] + (P1[1] - P0[1]) * t];
             continue;
@@ -72222,7 +72233,7 @@ function outlinePolygon(model2, scale, tolPx = 0.25) {
           ];
         }
       }
-      last = k;
+      last2 = k;
     }
   }
   const comp = pts.map((p) => [(p[0] + 0.5) / scale, (p[1] + 0.5) / scale]);
@@ -72297,8 +72308,8 @@ var init_outline_track = __esm({
       get prevH() {
         return this.H2 ? imgToCompH(this.H2, this.scale) : null;
       }
-      restore(last, prev) {
-        this.H = compToImgH(last, this.scale);
+      restore(last2, prev) {
+        this.H = compToImgH(last2, this.scale);
         this.H2 = prev ? compToImgH(prev, this.scale) : null;
       }
       predict() {
@@ -73184,9 +73195,9 @@ function flagPathJumps(track) {
   const rmsVals = outline ? track.frames.filter((f) => f.ok && typeof f.rms_px === "number").map((f) => f.rms_px).sort((a, b) => a - b) : [];
   const typical = rmsVals.length ? rmsVals[rmsVals.length >> 1] : null;
   const region = method === "region";
-  const median13 = (v) => v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : null;
-  const nccTypical = region ? median13(track.frames.filter((f) => f.ok && typeof f.ncc === "number").map((f) => f.ncc)) : null;
-  const covTypical = region ? median13(track.frames.filter((f) => f.ok && typeof f.coverage === "number").map((f) => f.coverage)) : null;
+  const median14 = (v) => v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : null;
+  const nccTypical = region ? median14(track.frames.filter((f) => f.ok && typeof f.ncc === "number").map((f) => f.ncc)) : null;
+  const covTypical = region ? median14(track.frames.filter((f) => f.ok && typeof f.coverage === "number").map((f) => f.coverage)) : null;
   const offKept = [];
   for (const f of track.frames) {
     if (!f.ok || Math.abs(f.time - track.ref_time) < 1e-6) continue;
@@ -73221,19 +73232,19 @@ function slidingPoints(track) {
       if (p && q) per[k].push(Math.hypot(p[0] - q[0], p[1] - q[1]));
     });
   }
-  const median13 = (xs) => {
+  const median14 = (xs) => {
     const v = xs.slice().sort((a, b) => a - b);
     return v.length ? v[Math.floor(v.length / 2)] : 0;
   };
   const all = per.flat();
-  const noise = Math.max(0.15, median13(all) * 1.4826);
+  const noise = Math.max(0.15, median14(all) * 1.4826);
   const limit = Math.max(1.5, 5 * noise);
   const out = [];
   per.forEach((res, k) => {
     if (res.length < 5) return;
     const late = res.slice(Math.floor(res.length / 2));
     const off = res.filter((e) => e > limit).length;
-    if (median13(late) > limit || off >= Math.max(3, res.length * 0.25)) out.push({ index: k, median_px: r27(median13(res)), frames_off_plane: off, frames: res.length });
+    if (median14(late) > limit || off >= Math.max(3, res.length * 0.25)) out.push({ index: k, median_px: r27(median14(res)), frames_off_plane: off, frames: res.length });
   });
   return out;
 }
@@ -73242,10 +73253,10 @@ function cornerJitter(track, quad) {
   if (frames.length < 8) return null;
   let worst = 0;
   for (const corner of quad) {
-    const path86 = frames.map((f) => applyH(f.H, corner));
+    const path92 = frames.map((f) => applyH(f.H, corner));
     const d3 = [];
-    for (let i = 3; i < path86.length; i++) {
-      const [a, b, c, d] = [path86[i - 3], path86[i - 2], path86[i - 1], path86[i]];
+    for (let i = 3; i < path92.length; i++) {
+      const [a, b, c, d] = [path92[i - 3], path92[i - 2], path92[i - 1], path92[i]];
       if (!a || !b || !c || !d) continue;
       d3.push(Math.hypot(d[0] - 3 * c[0] + 3 * b[0] - a[0], d[1] - 3 * c[1] + 3 * b[1] - a[1]));
     }
@@ -73489,7 +73500,7 @@ function trackQuality(track, range) {
   const scale = Math.max(1, (track.comp_size?.[1] ?? 1080) / 1080);
   const frames = framesInRange2(track, range);
   const rows = [];
-  const verdictOf2 = (v, warn, refuse4) => v > refuse4 ? "refuse" : warn !== null && v > warn ? "warn" : "pass";
+  const verdictOf2 = (v, warn, refuse6) => v > refuse6 ? "refuse" : warn !== null && v > warn ? "warn" : "pass";
   const ok = frames.filter((f) => f.ok);
   if (frames.length > 0) {
     const firstOk = frames.findIndex((f) => f.ok);
@@ -74153,7 +74164,7 @@ async function trackMulti(ctx, args) {
     const lightRadius = o.method === "outline" ? 0 : o.normalize_light ?? 0;
     const prep = (png) => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), lightRadius * png.height / 1080);
     let note;
-    let checkpoint = null;
+    let checkpoint2 = null;
     let sessionFields = {};
     let showLayers = null;
     let matteLayers = null;
@@ -74177,8 +74188,8 @@ async function trackMulti(ctx, args) {
     if ((isolate || holdout) && expect) {
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, expect, opId);
-      checkpoint = await autoCheckpoint(ctx, guard, toolName);
-      note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+      checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+      note = { opId, toolName, label: label2, expect, checkpoint: checkpoint2?.path ?? null };
       sessionFields = await noteBeforeWrite(ctx, note);
     }
     let rebuildRenders = 0;
@@ -74590,7 +74601,7 @@ async function trackMulti(ctx, args) {
           error: err instanceof PlanarError ? err.code : "failed",
           message: errMessage6(err),
           temp: merge2(made),
-          checkpoint,
+          checkpoint: checkpoint2,
           sessionFields
         }
       };
@@ -74602,7 +74613,7 @@ async function trackMulti(ctx, args) {
       temp = merge2(made);
       await noteAfterWrite(ctx, note, { addStep: true });
     }
-    return { ...value, temp, checkpoint, sessionFields, fps, rendersUsed: budget.used.renders, rebuildRenders };
+    return { ...value, temp, checkpoint: checkpoint2, sessionFields, fps, rendersUsed: budget.used.renders, rebuildRenders };
   });
   if ("failure" in ran && ran.failure) {
     const f = ran.failure;
@@ -75079,8 +75090,8 @@ var init_planar = __esm({
         return imgToCompH(this.rt.Hprev2, this.scale);
       }
       /** `marksOffPx` (comp px): the surface's own marks were this far off on the last frame they judged, over the limit. */
-      restore(last, prev, marksOffPx = null) {
-        this.rt.restore(compToImgH(last, this.scale), prev ? compToImgH(prev, this.scale) : null, marksOffPx === null ? null : marksOffPx * this.scale);
+      restore(last2, prev, marksOffPx = null) {
+        this.rt.restore(compToImgH(last2, this.scale), prev ? compToImgH(prev, this.scale) : null, marksOffPx === null ? null : marksOffPx * this.scale);
       }
       step(gray, time3, rgba, matte) {
         const r = this.rt.step(this.channels(gray, rgba), rgba, matte);
@@ -75240,11 +75251,11 @@ var init_planar = __esm({
               if (args.preview) {
                 try {
                   const okFrames = track.frames.filter((f) => f.ok);
-                  const pick6 = [okFrames[0], frameAt(track, track.ref_time), okFrames[okFrames.length - 1]].filter((f) => !!f);
+                  const pick7 = [okFrames[0], frameAt(track, track.ref_time), okFrames[okFrames.length - 1]].filter((f) => !!f);
                   const seen = /* @__PURE__ */ new Set();
                   const tiles = [];
                   let i = 0;
-                  for (const f of pick6) {
+                  for (const f of pick7) {
                     if (seen.has(f.time)) continue;
                     seen.add(f.time);
                     const s = await captureCompFrame({ ctx, opId, compId: args.comp_id, time: f.time, frameIndex: i++, framesDir, toolName });
@@ -75797,16 +75808,16 @@ function maskedStats(img, mask, threshold = 0.5, opts = {}) {
   if (pixels === 0) return { ...EMPTY_STATS };
   const mean3 = (c) => sum[c] / pixels / 255;
   const std = (c) => Math.sqrt(Math.max(0, sq[c] / pixels - (sum[c] / pixels) ** 2)) / 255;
-  const pick6 = (p) => [percentile(hist[0], pixels, p), percentile(hist[1], pixels, p), percentile(hist[2], pixels, p)];
+  const pick7 = (p) => [percentile(hist[0], pixels, p), percentile(hist[1], pixels, p), percentile(hist[2], pixels, p)];
   const lumaMean = lumaSum / pixels;
   return {
     pixels,
     visible_share: opaque / pixels,
     mean_rgb: [mean3(0), mean3(1), mean3(2)],
     std_rgb: [std(0), std(1), std(2)],
-    p05_rgb: pick6(0.05),
-    p50_rgb: pick6(0.5),
-    p95_rgb: pick6(0.95),
+    p05_rgb: pick7(0.05),
+    p50_rgb: pick7(0.5),
+    p95_rgb: pick7(0.95),
     luma_mean: lumaMean,
     luma_std: Math.sqrt(Math.max(0, lumaSq / pixels - lumaMean * lumaMean)),
     clipped_low: low / pixels,
@@ -76049,17 +76060,17 @@ function seamScore(gray, poly, ringPx) {
   let ctrlSum = 0;
   let count = 0;
   let from = null;
-  let last = null;
+  let last2 = null;
   let best = -1;
   let bestSeg = null;
   let chunks = 0;
   const flush = () => {
-    if (count >= CHUNK / 2 && from && last) {
+    if (count >= CHUNK / 2 && from && last2) {
       const score = edgeSum / count / (ctrlSum / count + FLOOR);
       chunks++;
       if (score > best) {
         best = score;
-        bestSeg = { from, to: last, score };
+        bestSeg = { from, to: last2, score };
       }
     }
     edgeSum = 0;
@@ -76107,7 +76118,7 @@ function seamScore(gray, poly, ringPx) {
       if (Number.isNaN(edge) || ctrlN === 0) continue;
       const ctrl = ctrlTotal / ctrlN;
       if (!from) from = [px, py];
-      last = [px, py];
+      last2 = [px, py];
       edgeSum += edge;
       ctrlSum += ctrl;
       count++;
@@ -76201,11 +76212,11 @@ function edgeSpread(gray, mask, o = {}) {
     }
   }
   cand.sort((p, q) => mag[q] - mag[p]);
-  const pick6 = cand.length > SPREAD_MAX_EDGES * 3 ? cand.filter((_, j) => j % Math.ceil(cand.length / (SPREAD_MAX_EDGES * 3)) === 0) : cand;
+  const pick7 = cand.length > SPREAD_MAX_EDGES * 3 ? cand.filter((_, j) => j % Math.ceil(cand.length / (SPREAD_MAX_EDGES * 3)) === 0) : cand;
   const sigmas = [];
   const steps = 4 * R + 1;
   const prof = new Float32Array(steps);
-  for (const k of pick6) {
+  for (const k of pick7) {
     if (sigmas.length >= SPREAD_MAX_EDGES) break;
     const x = k % w;
     const y = (k - x) / w;
@@ -76335,8 +76346,8 @@ function cappedNote(plan2) {
 }
 function planSamples2(o) {
   const fps = o.fps > 0 ? o.fps : 24;
-  const last = Math.max(0, Math.round(o.duration * fps) - 1);
-  const clampF = (f) => Math.max(0, Math.min(last, f));
+  const last2 = Math.max(0, Math.round(o.duration * fps) - 1);
+  const clampF = (f) => Math.max(0, Math.min(last2, f));
   const wf0 = clampF(Math.round(o.workStart * fps));
   const wf1 = Math.max(wf0, clampF(Math.round((o.workStart + o.workDuration) * fps) - 1));
   const f0 = o.start !== void 0 ? clampF(Math.round(o.start * fps)) : wf0;
@@ -77120,8 +77131,8 @@ function judgePatch(frames, slip, o) {
     } else checks.push(none("pops", "Needs at least 2 usable sampled frames."));
     checks.push(none("drift", why));
   } else {
-    const perChannel = (pick6) => Object.fromEntries(allSeries.map((x) => [x.name, r43(pick6(x.stats))]));
-    const worstBy = (pick6) => allSeries.reduce((a, b) => pick6(b.stats) > pick6(a.stats) ? b : a);
+    const perChannel = (pick7) => Object.fromEntries(allSeries.map((x) => [x.name, r43(pick7(x.stats))]));
+    const worstBy = (pick7) => allSeries.reduce((a, b) => pick7(b.stats) > pick7(a.stats) ? b : a);
     const flickerOf = (s) => s.flicker;
     const wf = worstBy(flickerOf);
     let flickerV = "ok";
@@ -77461,8 +77472,8 @@ async function runWithPlateCopy(ctx, spec) {
     const prepared = await spec.prepare(opId);
     if ("refuse" in prepared) return { refused: prepared.refuse };
     const guard = await verifyTargetGuard(ctx, expect, opId);
-    const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
-    const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint?.path ?? null };
+    const checkpoint2 = await autoCheckpoint(ctx, guard, spec.toolName);
+    const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint2?.path ?? null };
     const sessionFields = await noteBeforeWrite(ctx, note);
     proofIds = prepared.layers.map((l) => l.id);
     const before = await state("before");
@@ -77523,7 +77534,7 @@ async function runWithPlateCopy(ctx, spec) {
       begun,
       removed,
       olderCopies: before?.temp_comps ?? 0,
-      checkpoint,
+      checkpoint: checkpoint2,
       receipt,
       sessionFields
     };
@@ -79124,13 +79135,13 @@ var init_mattecheck = __esm({
             const request3 = [...matteSel, ...args.plate ? [args.plate] : []];
             let show3 = null;
             let plateShow = null;
-            let checkpoint = null;
+            let checkpoint2 = null;
             let layerIn;
             let layerOut;
             if (request3.length > 0) {
               const planar = (await ctx.bridge.evalRaw({ id: `${opId}_layers`, script: buildJsxCall("planarComp", { comp_id: args.comp_id, layers: request3 }), label: `${label2} layers`, mutates: false, toolName })).result;
-              const pick6 = (sel2) => planar.layers.find((l) => sel2.id !== void 0 ? l.id === sel2.id : sel2.index !== void 0 ? l.index === sel2.index : l.name === sel2.name);
-              const wanted = request3.map(pick6);
+              const pick7 = (sel2) => planar.layers.find((l) => sel2.id !== void 0 ? l.id === sel2.id : sel2.index !== void 0 ? l.index === sel2.index : l.name === sel2.name);
+              const wanted = request3.map(pick7);
               if (wanted.some((l) => !l)) return { ok: false, error: "not_found", message: "A layer in `layer`, `with_layers` or `plate` was not found." };
               const picked = wanted.map((l) => ({ index: l.index, id: l.id }));
               if (args.layer) show3 = picked.slice(0, matteSel.length);
@@ -79142,7 +79153,7 @@ var init_mattecheck = __esm({
               }
               {
                 const guard = await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
-                checkpoint = await autoCheckpoint(ctx, guard, toolName);
+                checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
               }
             }
             const workStart = Number(comp.workAreaStart);
@@ -79303,7 +79314,7 @@ var init_mattecheck = __esm({
               frames,
               edge_width_px: { min: Math.min(...frames.map((f) => f.edge_width_px)), max: maxOf((f) => f.edge_width_px) },
               findings,
-              ...run2.temp ? { temp_comp: { copy_removed: run2.temp.removed, ...run2.temp.error ? { error: run2.temp.error } : {} }, checkpoint } : {},
+              ...run2.temp ? { temp_comp: { copy_removed: run2.temp.removed, ...run2.temp.error ? { error: run2.temp.error } : {} }, checkpoint: checkpoint2 } : {},
               notes: [
                 "Measured on the 8-bit alpha AE renders. Holes are see-through pieces the subject surrounds; garbage is separate solid pieces; both ignore pieces under min_hole_px.",
                 "The edge check compares the 50% alpha contour with the picture's gradient (see picture); a matte check writes nothing, so `ok` stays true when the check ran and the verdict is in `picture`.",
@@ -79382,13 +79393,13 @@ function smoothWithMirror(track, sigmaFrames) {
     return { time: time3, ok: true, H: sol.H, points: [], confidence: [], rms_px: 0, inliers: 0 };
   };
   const first = track.frames[0];
-  const last = track.frames[n - 1];
+  const last2 = track.frames[n - 1];
   const aFirst = moved(first);
-  const aLast = moved(last);
+  const aLast = moved(last2);
   const head3 = [];
   for (let k = pad2; k >= 1; k--) head3.push(mirror(track.frames[k], aFirst, first.time - k * dt));
   const tail = [];
-  for (let k = 1; k <= pad2; k++) tail.push(mirror(track.frames[n - 1 - k], aLast, last.time + k * dt));
+  for (let k = 1; k <= pad2; k++) tail.push(mirror(track.frames[n - 1 - k], aLast, last2.time + k * dt));
   const smoothed = smoothFrames({ ...track, frames: [...head3, ...track.frames, ...tail] }, sigmaFrames);
   return { ...smoothed, frames: smoothed.frames.slice(pad2, pad2 + n) };
 }
@@ -80176,7 +80187,7 @@ function planRig(track, ins, a) {
       size: [W, Hh]
     });
     const common2 = inner.times.filter((t) => outer.times.some((u) => Math.abs(u - t) < 1e-9));
-    const take = (keys, pick7) => pick7(keys).filter((_, i) => common2.some((t) => Math.abs(t - keys.times[i]) < 1e-9));
+    const take = (keys, pick8) => pick8(keys).filter((_, i) => common2.some((t) => Math.abs(t - keys.times[i]) < 1e-9));
     const trim = (k) => ({
       ...k,
       times: common2,
@@ -80219,7 +80230,7 @@ function planRig(track, ins, a) {
   const ok = buildLayerKeys({ mode: "corner_pin", frames: outerFrames, ref: outerSample, samples: outerFrames.map(() => outerSample), size: [W, Hh] });
   const common = ik.times.filter((t) => ok.times.some((u) => Math.abs(u - t) < 1e-9));
   if (common.length === 0) throw new PlanarError("bad_args", "No frame could be turned into Corner Pin rig keys (every frame was degenerate).");
-  const pick6 = (keys, role) => keys.pin[role].filter((_, i) => common.some((t) => Math.abs(t - keys.times[i]) < 1e-9));
+  const pick7 = (keys, role) => keys.pin[role].filter((_, i) => common.some((t) => Math.abs(t - keys.times[i]) < 1e-9));
   notes.push(`The ${track.model} track needs two Corner Pins (one steadying the plate copy, one putting the motion back), so a patch is resampled twice and gets no layer motion blur.`);
   return {
     pad: p,
@@ -80227,8 +80238,8 @@ function planRig(track, ins, a) {
     kind: "corner_pin",
     frames: corr.frames.map((f) => ({ time: f.time, H: f.H })),
     not_ok: corr.not_ok,
-    inner: { target: "corner_pin", times: common, values: { ul: pick6(ik, "ul"), ur: pick6(ik, "ur"), ll: pick6(ik, "ll"), lr: pick6(ik, "lr") }, static_transform: innerStatic },
-    outer: { target: "corner_pin", times: common, values: { ul: pick6(ok, "ul"), ur: pick6(ok, "ur"), ll: pick6(ok, "ll"), lr: pick6(ok, "lr") }, static_transform: outerStatic },
+    inner: { target: "corner_pin", times: common, values: { ul: pick7(ik, "ul"), ur: pick7(ik, "ur"), ll: pick7(ik, "ll"), lr: pick7(ik, "lr") }, static_transform: innerStatic },
+    outer: { target: "corner_pin", times: common, values: { ul: pick7(ok, "ul"), ur: pick7(ok, "ur"), ll: pick7(ok, "ll"), lr: pick7(ok, "lr") }, static_transform: outerStatic },
     roundtrip_error_px: null,
     max_fit_px: 0,
     skipped: uniqSorted([...ik.skipped, ...ok.skipped, ...corr.degenerate]),
@@ -80880,12 +80891,12 @@ function medianSample(samples, size) {
   }
   return out;
 }
-function medianDistance(sample2, median13, mask) {
+function medianDistance(sample2, median14, mask) {
   let sum = 0;
   let n = 0;
   for (let i = 0; i < sample2.length; i++) {
-    if (mask[i] < 0.5 || !Number.isFinite(sample2[i]) || !Number.isFinite(median13[i])) continue;
-    sum += Math.abs(sample2[i] - median13[i]);
+    if (mask[i] < 0.5 || !Number.isFinite(sample2[i]) || !Number.isFinite(median14[i])) continue;
+    sum += Math.abs(sample2[i] - median14[i]);
     n++;
   }
   return n >= 20 ? sum / n : null;
@@ -81077,7 +81088,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
   const b0 = polygonBounds(poly0);
   const longSide = Math.max(b0[2] - b0[0], b0[3] - b0[1]);
   const ringPx = args.ring_px ?? Math.max(8, Math.round(longSide / 4));
-  const moving = args.mode === "moving_occluder";
+  const moving2 = args.mode === "moving_occluder";
   const based = track ? relativeTo(track, regionTime) : null;
   const grid = alignGridFor(poly0);
   const gridMask = rasterizePolygon(grid.w, grid.h, poly0.map((p) => [(p[0] - grid.x0) / grid.cell, (p[1] - grid.y0) / grid.cell]));
@@ -81152,7 +81163,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
     const coverage = area > 1e-9 ? Math.min(1, covered / area) : 0;
     centres.push([(bb[0] + bb[2]) / 2 / scale, (bb[1] + bb[3]) / 2 / scale]);
     const conf = frame ? frame.confidence.filter((c) => c !== null) : [];
-    if (moving) {
+    if (moving2) {
       const Hm = H ?? [1, 0, 0, 0, 1, 0, 0, 0, 1];
       const box = [[grid.x0, grid.y0], [grid.x0 + grid.w * grid.cell, grid.y0], [grid.x0 + grid.w * grid.cell, grid.y0 + grid.h * grid.cell], [grid.x0, grid.y0 + grid.h * grid.cell]];
       const moved = warpPolygon(box, Hm);
@@ -81182,7 +81193,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
       raw[i].speed = r46(Math.hypot(a[0] - bC[0], a[1] - bC[1]) / gap);
     });
   }
-  if (moving) {
+  if (moving2) {
     const have = aligned.filter((a) => a !== null);
     const med = medianSample(have, grid.w * grid.h);
     raw.forEach((r, i) => {
@@ -81190,7 +81201,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
       if (r.usable && a) r.distance = medianDistance(a, med, gridMask);
     });
   }
-  const scored = scoreFrames(raw, { moving, start, end });
+  const scored = scoreFrames(raw, { moving: moving2, start, end });
   const ranked = scored.filter((r) => r.usable && r.score > 0).sort((a, b) => b.score - a.score);
   const best = ranked[0] ?? null;
   let spatial = [];
@@ -81210,7 +81221,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
       renderError = renderError ?? errMessage9(err);
     }
   }
-  if (moving && best) temporal.push(...temporalSources(scored, { fps, step: plan2.step, count: 3 }));
+  if (moving2 && best) temporal.push(...temporalSources(scored, { fps, step: plan2.step, count: 3 }));
   let sheet;
   let sheetError;
   if (args.contact_sheet && ranked.length > 0) {
@@ -81278,23 +81289,23 @@ async function pick3(ctx, args) {
     if (!plateInfo) throw new PlanarError("not_found", "The plate layer was not found.");
     ctx.quarantine.assertClear();
     const guard = await verifyTargetGuard(ctx, expect, opId);
-    const checkpoint = await autoCheckpoint(ctx, guard, toolName);
-    const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+    const checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+    const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint2?.path ?? null };
     const sessionFields = await noteBeforeWrite(ctx, note);
     try {
       const budget = newBudget();
-      const iso2 = await withIsolatedPlate(
+      const iso3 = await withIsolatedPlate(
         ctx,
         opId,
         { compId: args.comp_id, showLayers: [{ index: plateInfo.index, id: plateInfo.id }], expect, toolName, note },
         (copyId) => pickCore(ctx, args, opId, info, copyId, track, regionTime, framesDir, budget)
       );
       await noteWritten(ctx, note);
-      return { value: iso2.value, temp: iso2.temp, checkpoint, sessionFields };
+      return { value: iso3.value, temp: iso3.temp, checkpoint: checkpoint2, sessionFields };
     } catch (err) {
       const temp2 = err.plateTemp;
       if (temp2) await noteWritten(ctx, note);
-      if (temp2) return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage9(err), temp: temp2, checkpoint, sessionFields } };
+      if (temp2) return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage9(err), temp: temp2, checkpoint: checkpoint2, sessionFields } };
       throw err;
     }
   });
@@ -81531,8 +81542,8 @@ function needsFixList(args, cloneFix = null) {
 function patchCheckRange(o) {
   const fd = 1 / (o.fps > 0 ? o.fps : 25);
   const start = Math.max(0, o.inPoint);
-  const last = Math.min(o.outPoint, o.duration > 0 ? o.duration : o.outPoint) - fd;
-  return [r46(start), r46(Math.max(start, last))];
+  const last2 = Math.min(o.outPoint, o.duration > 0 ? o.duration : o.outPoint) - fd;
+  return [r46(start), r46(Math.max(start, last2))];
 }
 function needsFixFrom(argsReason, picture) {
   const measured = picture !== null && (picture.verdict === "fail" || picture.verdict === "not_verified");
@@ -81764,18 +81775,18 @@ async function setupBuild(ctx, args) {
     let stillPath;
     let isolate = null;
     let sessionFields = {};
-    let checkpoint = null;
+    let checkpoint2 = null;
     if (args.source === "still" && args.still_footage_id === void 0) {
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, expectGuard, opId);
       const dir = platesFolderFor(guard.project_path ?? args.expect.project_path);
-      checkpoint = await autoCheckpoint(ctx, guard, toolName);
-      const note = { opId, toolName, label: label2, expect: expectGuard, checkpoint: checkpoint?.path ?? null };
+      checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+      const note = { opId, toolName, label: label2, expect: expectGuard, checkpoint: checkpoint2?.path ?? null };
       sessionFields = await noteBeforeWrite(ctx, note);
       let made = "";
       try {
         fs60.mkdirSync(dir, { recursive: true });
-        const iso2 = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: [{ index: plate.index, id: plate.id }], expect: expectGuard, toolName, note }, async (copyId) => {
+        const iso3 = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: [{ index: plate.index, id: plate.id }], expect: expectGuard, toolName, note }, async (copyId) => {
           const s = await captureCompFrame({ ctx, opId, compId: copyId, time: refTime, frameIndex: 0, framesDir, toolName });
           try {
             const target = uniqueStillPath(dir, plate.name, Math.round(refTime * fps));
@@ -81785,7 +81796,7 @@ async function setupBuild(ctx, args) {
             fs60.rmSync(s.path, { force: true });
           }
         });
-        isolate = iso2.temp;
+        isolate = iso3.temp;
         await noteWritten(ctx, note);
         stillPath = made;
         const png = decodePngFile(stillPath);
@@ -81804,13 +81815,13 @@ async function setupBuild(ctx, args) {
             error: err instanceof PlanarError ? err.code : "failed",
             message: errMessage9(err),
             temp,
-            checkpoint,
+            checkpoint: checkpoint2,
             sessionFields
           }
         };
       }
     }
-    return { info, plate, fps, track, plan: plan2, times, before, beforeError, stillPath, isolate, checkpoint, sessionFields, local, cloneFix, trim, uncovered };
+    return { info, plate, fps, track, plan: plan2, times, before, beforeError, stillPath, isolate, checkpoint: checkpoint2, sessionFields, local, cloneFix, trim, uncovered };
   });
   if (prep.failure) {
     const f = prep.failure;
@@ -82837,19 +82848,19 @@ function halve(lv) {
 async function patchMatchFill(plane, unknown2, opts = {}) {
   const r = opts.patchRadius ?? 2;
   const rand = mulberry323(opts.seed ?? 1);
-  const shared = { patchRadius: r, emIterations: opts.emIterations ?? 4, pmIterations: opts.pmIterations ?? 3, rand, tick: opts.tick };
+  const shared2 = { patchRadius: r, emIterations: opts.emIterations ?? 4, pmIterations: opts.pmIterations ?? 3, rand, tick: opts.tick };
   const lap = await laplaceFill(plane, unknown2, { tick: opts.tick });
   const full = { w: plane.width, h: plane.height, plane: lap.plane, unknown: unknown2 };
   if (!lap.ok || lap.filled === 0) return { plane: lap.plane, levels: 0, sourcePatches: 0, fallback: !lap.ok };
   const wantTwo = (opts.levels ?? 2) === 2 && Math.min(full.w, full.h) >= 24;
   if (!wantTwo) {
-    const res = await refineLevel(full, null, shared);
+    const res = await refineLevel(full, null, shared2);
     return { plane: full.plane, levels: 1, sourcePatches: res.sources, fallback: res.sources === 0 };
   }
   const half = halve(full);
   const halfLap = await laplaceFill(half.plane, half.unknown, { tick: opts.tick });
   half.plane = halfLap.plane;
-  const coarse = await refineLevel(half, null, shared);
+  const coarse = await refineLevel(half, null, shared2);
   const cd = half.plane.data;
   for (let y = 0; y < full.h; y++) {
     for (let x = 0; x < full.w; x++) {
@@ -82880,7 +82891,7 @@ async function patchMatchFill(plane, unknown2, opts = {}) {
       if (qx < full.w && qy < full.h) seed[y * full.w + x] = qy * full.w + qx;
     }
   }
-  const fine = await refineLevel(full, seed, { ...shared, emIterations: Math.max(2, shared.emIterations - 1) });
+  const fine = await refineLevel(full, seed, { ...shared2, emIterations: Math.max(2, shared2.emIterations - 1) });
   return { plane: full.plane, levels: 2, sourcePatches: fine.sources, fallback: fine.sources === 0 };
 }
 async function gatherSamples(inp) {
@@ -83635,9 +83646,9 @@ function likeFound(frames, key, out, places, minSeen) {
   for (const h of hits) {
     if (res.some((m) => Math.hypot((m.u - h.u) * ax, m.v - h.v) < r)) continue;
     const here = hits.filter((x) => Math.hypot((x.u - h.u) * ax, x.v - h.v) < 0.25 * r);
-    const fs89 = [...new Set(here.map((x) => x.fi))];
-    if (fs89.length < minSeen) continue;
-    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs89, ax: [ax] });
+    const fs94 = [...new Set(here.map((x) => x.fi))];
+    if (fs94.length < minSeen) continue;
+    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs94, ax: [ax] });
   }
   return res;
 }
@@ -83928,7 +83939,7 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
         if (!q0) continue;
         let q = q0;
-        let path86 = null;
+        let path92 = null;
         if (openUnit && closeUnit) {
           const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
           const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
@@ -83936,11 +83947,11 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
             const pa = unitToPatch(m, qa);
             const pb = unitToPatch(m, qb);
             if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
-              path86 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+              path92 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
                 const s = k / (PLAIN_SMEAR_SAMPLES - 1);
                 return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
               });
-              q = path86.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path86[0]);
+              q = path92.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path92[0]);
             }
           }
         }
@@ -83949,8 +83960,8 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const [pu, pv] = unitToPatch(m, q);
         const i = y * w + x;
         let best = Infinity;
-        if (path86) {
-          const pp = path86.map((pq) => unitToPatch(m, pq));
+        if (path92) {
+          const pp = path92.map((pq) => unitToPatch(m, pq));
           for (const ou of PLAIN_SLACK) {
             for (const ov of PLAIN_SLACK) {
               let worst = 0;
@@ -84827,7 +84838,7 @@ function measureFill(before, after, hole) {
   const w = after.width;
   const h = after.height;
   if (before.width !== w || before.height !== h || hole.length !== w * h) throw new Error("the still changed size");
-  const gb4 = lumaOf(before);
+  const gb5 = lumaOf(before);
   const ga = lumaOf(after);
   const holePx = countOf(hole);
   let seamSum = 0;
@@ -84885,7 +84896,7 @@ function measureFill(before, after, hole) {
   const ringTexture = grainOf(ga, meanT, ringRegionT);
   const textureRatio = fillTexture !== null && ringTexture !== null && ringTexture >= FILL_TEXTURE_MIN_RING_LEVELS ? fillTexture / ringTexture : null;
   const grainRatio = fillGrain !== null && ringGrain !== null && ringGrain >= FILL_GRAIN_MIN_RING_LEVELS ? fillGrain / ringGrain : null;
-  const hb = boxMean2(gb4, w, h, 4);
+  const hb = boxMean2(gb5, w, h, 4);
   const ha = boxMean2(ga, w, h, 4);
   let n = 0;
   let sb = 0;
@@ -84894,7 +84905,7 @@ function measureFill(before, after, hole) {
   for (let i = 0; i < hole.length; i++) {
     if (!hole[i]) continue;
     n++;
-    sb += gb4[i] - hb[i];
+    sb += gb5[i] - hb[i];
     sa += ga[i] - ha[i];
     const dr = Math.max(Math.abs(after.data[i * 4] - before.data[i * 4]), Math.abs(after.data[i * 4 + 1] - before.data[i * 4 + 1]), Math.abs(after.data[i * 4 + 2] - before.data[i * 4 + 2]));
     if (dr > FILL_CHANGED_LEVELS) changed++;
@@ -84908,7 +84919,7 @@ function measureFill(before, after, hole) {
     let va = 0;
     for (let i = 0; i < hole.length; i++) {
       if (!hole[i]) continue;
-      const db = gb4[i] - hb[i] - mb2;
+      const db = gb5[i] - hb[i] - mb2;
       const da = ga[i] - ha[i] - ma;
       cov += db * da;
       vb += db * db;
@@ -85564,9 +85575,9 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
   let gathered;
   let temp = null;
   if (args.isolate_plate) {
-    const checkpoint = await autoCheckpoint(ctx, guard, toolName);
-    state.checkpoint = checkpoint?.path ?? null;
-    const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+    const checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+    state.checkpoint = checkpoint2?.path ?? null;
+    const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint2?.path ?? null };
     state.sessionFields = await noteBeforeWrite(ctx, note);
     let run2;
     try {
@@ -86976,8 +86987,8 @@ var init_mattes = __esm({
 // src/tools/ext/patchfit.ts
 function planFrameTimes(o) {
   const fps = o.fps > 0 ? o.fps : 24;
-  const last = Math.max(0, Math.round(o.duration * fps) - 1);
-  const clampF = (f) => Math.max(0, Math.min(last, f));
+  const last2 = Math.max(0, Math.round(o.duration * fps) - 1);
+  const clampF = (f) => Math.max(0, Math.min(last2, f));
   const wf0 = clampF(Math.round(o.workStart * fps));
   const wf1 = Math.max(wf0, clampF(Math.round((o.workStart + o.workDuration) * fps) - 1));
   const f0 = o.start !== void 0 ? clampF(Math.round(o.start * fps)) : wf0;
@@ -87031,12 +87042,12 @@ function smoothGaussian(values, sigma) {
   for (let i = 0; i < values.length; i++) {
     let s = 0;
     let w = 0;
-    const last = values.length - 1;
+    const last2 = values.length - 1;
     for (let k = -r; k <= r; k++) {
       const j = i + k;
       let v;
-      if (j < 0) v = 2 * values[0] - values[Math.min(-j, last)];
-      else if (j > last) v = 2 * values[last] - values[Math.max(last - (j - last), 0)];
+      if (j < 0) v = 2 * values[0] - values[Math.min(-j, last2)];
+      else if (j > last2) v = 2 * values[last2] - values[Math.max(last2 - (j - last2), 0)];
       else v = values[j];
       const wk = Math.exp(-(k * k) / (2 * sigma * sigma));
       s += wk * v;
@@ -87394,9 +87405,9 @@ function grainSizeFor(lag1) {
   if (lag1 === null || !Number.isFinite(lag1)) return null;
   return r311(alongCurve(lag1, ADD_GRAIN_CURVE.map((c) => c.lag1), ADD_GRAIN_CURVE.map((c) => c.size)));
 }
-function nextGrainIntensity(current, measured, target) {
+function nextGrainIntensity(current2, measured, target) {
   const ratio = measured > 1e-3 ? clamp5(target / measured, 0.25, 4) : 4;
-  return r49(clamp5(current * ratio, 0.01, 20));
+  return r49(clamp5(current2 * ratio, 0.01, 20));
 }
 function blurLengthPx(speedPxPerFrame, shutterAngle) {
   return speedPxPerFrame * (shutterAngle / 360);
@@ -87474,10 +87485,10 @@ function projectNotes(info) {
   }
   return notes;
 }
-function makeSnap(ctx, opId, toolName, framesDir, budget, pick6) {
+function makeSnap(ctx, opId, toolName, framesDir, budget, pick7) {
   let counter = 0;
   return async (which, time3) => {
-    const s = await captureCompFrame({ ctx, opId, compId: pick6(which), time: time3, frameIndex: counter++, framesDir, toolName });
+    const s = await captureCompFrame({ ctx, opId, compId: pick7(which), time: time3, frameIndex: counter++, framesDir, toolName });
     budget.spend();
     try {
       return decodePngFile(s.path);
@@ -87520,8 +87531,8 @@ async function runPlate(ctx, spec) {
       if (info.show.length === 0) return { refused: { ok: false, error: "not_found", message: noneOn, comp } };
     }
     const guard = await verifyTargetGuard(ctx, expect, opId);
-    const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
-    const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint?.path ?? null };
+    const checkpoint2 = await autoCheckpoint(ctx, guard, spec.toolName);
+    const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint2?.path ?? null };
     const sessionFields = await noteBeforeWrite(ctx, note);
     fs63.mkdirSync(framesDir, { recursive: true });
     const budget = createRenderBudget({ maxRenders: spec.maxRenders, maxSeconds: spec.maxSeconds });
@@ -87576,7 +87587,7 @@ async function runPlate(ctx, spec) {
       });
     }
     const receipt = buildReceipt({ before: null, after: { temp_comp: temp }, customMismatches: mism });
-    return { opId, info, prep: prepared.prep, value, bodyError, temp, checkpoint, receipt, sessionFields };
+    return { opId, info, prep: prepared.prep, value, bodyError, temp, checkpoint: checkpoint2, receipt, sessionFields };
   });
 }
 function plateTail(run2) {
@@ -88277,19 +88288,19 @@ async function grainHandler(args, ctx) {
         const plan2 = planFrameTimes({ fps, duration: info2.comp.duration, workStart: info2.comp.work_area_start, workDuration: info2.comp.work_area_duration, start: args.start, end: args.end, step: 1, refTime: refTimeFor(args.track, args.ref_time), maxFrames: 1e5 });
         const track = await resolveTrack(ctx, opId, info2, args.track, plan2.ref_time);
         const poly = regionPolygon2(args.region);
-        const last = Math.max(0, Math.round(info2.comp.duration * fps) - 1);
+        const last2 = Math.max(0, Math.round(info2.comp.duration * fps) - 1);
         const f0 = Math.round(plan2.range[0] * fps);
         const f1 = Math.round(plan2.range[1] * fps);
         const candidates = [];
         for (let f = f0; f <= f1; f++) {
-          const nf = f + 1 <= last ? f + 1 : f - 1;
+          const nf = f + 1 <= last2 ? f + 1 : f - 1;
           if (nf < 0 || nf === f) continue;
           if (polygonAtT(poly, track, f / fps) && hAt(track, nf / fps)) candidates.push(f);
         }
         if (candidates.length === 0) return { refuse: { ok: false, error: "not_found", message: "The region could not be placed on any frame of the range (the track lost the plate, or the range is one frame).", comp } };
         const picks = spreadFrames(0, candidates.length - 1, args.samples).map((i) => candidates[i]);
         const samples = picks.map((f) => {
-          const nf = f + 1 <= last ? f + 1 : f - 1;
+          const nf = f + 1 <= last2 ? f + 1 : f - 1;
           const at = polygonAtT(poly, track, f / fps);
           return { time: f / fps, neighbour: nf / fps, poly: at.poly, H: at.H, Hn: hAt(track, nf / fps) };
         });
@@ -89629,7 +89640,7 @@ var init_occlusion = __esm({
         }
         const usable = usableIdx.map((gi) => this.grids[gi]);
         const bgValid = new Uint8Array(n);
-        const cleanLook2 = (pick6, sel2, start) => {
+        const cleanLook2 = (pick7, sel2, start) => {
           const gains2 = start ? start.map((r) => r.map((q) => ({ a: q.a, b: q.b }))) : usable.map(() => [
             { a: 1, b: 0 },
             { a: 1, b: 0 },
@@ -89651,7 +89662,7 @@ var init_occlusion = __esm({
                   if (!g.valid[k]) continue;
                   if (sel2 && sel2[k] && !sel2[k][f]) continue;
                   const gn = gains2[f][c];
-                  col.push((pick6(g)[k * 3 + c] - gn.b) / gn.a);
+                  col.push((pick7(g)[k * 3 + c] - gn.b) / gn.a);
                 }
                 bg2[k * 3 + c] = median10(col);
               }
@@ -89667,7 +89678,7 @@ var init_occlusion = __esm({
                 const v = new Uint8Array(n);
                 for (let k = 0; k < n; k++) {
                   x[k] = bg2[k * 3 + c];
-                  y[k] = pick6(g)[k * 3 + c];
+                  y[k] = pick7(g)[k * 3 + c];
                   v[k] = inside[k] && g.valid[k] && bgValid[k] && !(sel2 && sel2[k] && !sel2[k][f]) ? 1 : 0;
                 }
                 gains2[f][c] = robustGainOffset(x, y, v);
@@ -89862,8 +89873,8 @@ var init_occlusion = __esm({
 // src/tools/ext/screendraft-core.ts
 function snapToFrame3(time3, fps, duration3) {
   const rate = fps > 0 ? fps : 25;
-  const last = Math.max(0, duration3 - 1 / rate);
-  return Math.min(last, Math.max(0, Math.round(time3 * rate) / rate));
+  const last2 = Math.max(0, duration3 - 1 / rate);
+  return Math.min(last2, Math.max(0, Math.round(time3 * rate) / rate));
 }
 function parseDraftComment(comment) {
   if (typeof comment !== "string" || !comment.startsWith(DRAFT_MARK)) return null;
@@ -90211,8 +90222,8 @@ function focalForAspect(v, principal, aspect, lo, hi) {
   let a = lo;
   let b = hi;
   let ga = g(a);
-  const gb4 = g(b);
-  if (!Number.isFinite(ga) || !Number.isFinite(gb4) || ga * gb4 > 0) return null;
+  const gb5 = g(b);
+  if (!Number.isFinite(ga) || !Number.isFinite(gb5) || ga * gb5 > 0) return null;
   for (let i = 0; i < 60; i++) {
     const m = Math.sqrt(a * b);
     const gm = g(m);
@@ -90259,9 +90270,9 @@ function solvePerspective2(quads, principal, frameWidth, knownAspect) {
     focal = bestF;
     source = "frames";
   } else if (knownAspect && knownAspect > 0) {
-    const fs89 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
-    if (fs89.length) {
-      focal = fs89[fs89.length >> 1];
+    const fs94 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
+    if (fs94.length) {
+      focal = fs94[fs94.length >> 1];
       source = "known_aspect";
     } else {
       focal = Math.max(1, frameWidth);
@@ -90314,8 +90325,8 @@ function fitQuadToAspect(corners, principal, f, aspect) {
   let a = 0.2;
   let b = 5;
   let ga = g(a);
-  const gb4 = g(b);
-  if (!Number.isFinite(ga) || !Number.isFinite(gb4) || ga * gb4 > 0) return null;
+  const gb5 = g(b);
+  if (!Number.isFinite(ga) || !Number.isFinite(gb5) || ga * gb5 > 0) return null;
   for (let i = 0; i < 60; i++) {
     const m = Math.sqrt(a * b);
     const gm = g(m);
@@ -90562,7 +90573,7 @@ function keyQuadFit(strength, guesses, opts = {}) {
       const dy = onSide[1] - opposite[1];
       const len = Math.hypot(dx, dy);
       if (len < 4) continue;
-      let last = null;
+      let last2 = null;
       let entered = false;
       for (let s = 0; s < reach; s += 0.5) {
         const x = from[0] + dx / len * s;
@@ -90572,9 +90583,9 @@ function keyQuadFit(strength, guesses, opts = {}) {
           continue;
         }
         entered = true;
-        if (inRegion2(x, y)) last = [x, y];
+        if (inRegion2(x, y)) last2 = [x, y];
       }
-      if (last && last[0] >= 1 && last[1] >= 1 && last[0] <= w - 2 && last[1] <= h - 2) pts.push([last[0] + dx / len * 0.25, last[1] + dy / len * 0.25]);
+      if (last2 && last2[0] >= 1 && last2[1] >= 1 && last2[0] <= w - 2 && last2[1] <= h - 2) pts.push([last2[0] + dx / len * 0.25, last2[1] + dy / len * 0.25]);
     }
     let bestIn = [];
     for (let it = 0; it < 300 && pts.length >= 2; it++) {
@@ -91523,7 +91534,7 @@ async function screenCorners(ctx, args) {
       }
     }
     let note;
-    let checkpoint = null;
+    let checkpoint2 = null;
     let sessionFields = {};
     let showLayers = null;
     if (isolate && expect) {
@@ -91531,8 +91542,8 @@ async function screenCorners(ctx, args) {
       if (showLayers.length === 0) throw new PlanarError("not_found", "isolate_layers matched no layer.");
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, expect, opId);
-      checkpoint = await autoCheckpoint(ctx, guard, toolName);
-      note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+      checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+      note = { opId, toolName, label: label2, expect, checkpoint: checkpoint2?.path ?? null };
       sessionFields = await noteBeforeWrite(ctx, note);
     }
     const grab = async (renderCompId) => renderFrame(ctx, opId, renderCompId, refTime, 0, framesDir, toolName);
@@ -91550,7 +91561,7 @@ async function screenCorners(ctx, args) {
           await noteAfterWrite(ctx, note, { addStep: true });
         } catch {
         }
-        return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage13(err), temp: made, checkpoint, sessionFields } };
+        return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage13(err), temp: made, checkpoint: checkpoint2, sessionFields } };
       }
       await noteAfterWrite(ctx, note, { addStep: true });
     } else {
@@ -91632,8 +91643,8 @@ async function screenCorners(ctx, args) {
           excursions3 = cornerExcursions(based, quadCheck(snapped3).ok ? snapped3 : guesses, [comp2.width, comp2.height]);
           if (quads3.length) {
             const ok = based.frames.filter((fr) => fr.ok && fr.H && Math.abs(fr.time - refTime) > 1e-6);
-            const pick6 = ok.length <= PERSPECTIVE_FRAMES - 1 ? ok : Array.from({ length: PERSPECTIVE_FRAMES - 1 }, (_, k) => ok[Math.round(k * (ok.length - 1) / (PERSPECTIVE_FRAMES - 2))]);
-            for (const fr of pick6) {
+            const pick7 = ok.length <= PERSPECTIVE_FRAMES - 1 ? ok : Array.from({ length: PERSPECTIVE_FRAMES - 1 }, (_, k) => ok[Math.round(k * (ok.length - 1) / (PERSPECTIVE_FRAMES - 2))]);
+            for (const fr of pick7) {
               const q = snapped3.map((c) => applyH(fr.H, c));
               if (q.every((p) => p !== null) && quadCheck(q).ok) quads3.push({ time: fr.time, corners: q });
             }
@@ -91647,10 +91658,10 @@ async function screenCorners(ctx, args) {
       analysed = await analyse();
     } catch (err) {
       if (!temp) throw err;
-      return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage13(err), temp, checkpoint, sessionFields } };
+      return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage13(err), temp, checkpoint: checkpoint2, sessionFields } };
     }
     const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, rival: rival2 } = analysed;
-    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, rival: rival2, temp, checkpoint, sessionFields };
+    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, rival: rival2, temp, checkpoint: checkpoint2, sessionFields };
   });
   if ("failure" in ran && ran.failure) {
     const f = ran.failure;
@@ -92253,8 +92264,8 @@ async function measureLook(ctx, p) {
   if (p.needMeasure && p.insertItem && p.insertItem.kind === "comp" && p.insertGiven.black === void 0 && p.insertGiven.white === void 0 && !out.blocked) {
     const dur = p.insertItem.duration;
     const first = p.times[0];
-    const last = p.times[p.times.length - 1];
-    const at = [first, (first + last) / 2, last].map((t) => clamp6(t - p.insertStart, 0, Math.max(0, dur - 1e-3)));
+    const last2 = p.times[p.times.length - 1];
+    const at = [first, (first + last2) / 2, last2].map((t) => clamp6(t - p.insertStart, 0, Math.max(0, dur - 1e-3)));
     const blacks = [];
     const whites = [];
     for (let i = 0; i < at.length && !budget.exhausted(); i++) {
@@ -92410,11 +92421,11 @@ function mergePicture(o) {
   const skipped = { check: "patch_check", verdict: "warn", summary: "The patch check of the insert was skipped (picture_check quick): slip along the track, leaks, pops and gaps in the range were not measured." };
   return { verdict: worstVerdict(["warn", ...counted]), checks: [...own2, skipped] };
 }
-function screenReport(picture, checkpoint) {
+function screenReport(picture, checkpoint2) {
   const worstOf2 = (v) => picture.checks.find((c2) => c2.verdict === v && c2.not_measurable !== true) ?? picture.checks.find((c2) => c2.verdict === v);
   const where = (c2) => c2?.worst_times?.length ? ` (at ${c2.worst_times.map(r217).join(", ")} s)` : "";
   const first = (s) => s.replace(/\s+/g, " ").split(/(?<=\.)\s/)[0].replace(/\.$/, "");
-  const undo = checkpoint ? ` Undo goes through the checkpoint.` : "";
+  const undo = checkpoint2 ? ` Undo goes through the checkpoint.` : "";
   const cov = picture.checks.find((c2) => c2.check === "coverage" || c2.check === "ended_at_cut");
   const covText = cov ? ` ${first(cov.summary)}.` : "";
   const occ2 = picture.checks.find((c2) => c2.check === "occlusion" && (c2.verdict === "fail" || c2.verdict === "warn"));
@@ -94102,7 +94113,7 @@ async function screenForeground(ctx, args) {
   const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
   fs66.mkdirSync(framesDir, { recursive: true });
   const receipts = [];
-  let checkpoint = null;
+  let checkpoint2 = null;
   let parts;
   let mode;
   if (existing) {
@@ -94119,7 +94130,7 @@ async function screenForeground(ctx, args) {
       check: (_b, after) => setMismatches(after, plan2)
     });
     receipts.push(res.receipt);
-    checkpoint = res.checkpoint ?? null;
+    checkpoint2 = res.checkpoint ?? null;
   } else {
     mode = "built";
     const res = await runGuardedWrite(ctx, {
@@ -94157,7 +94168,7 @@ async function screenForeground(ctx, args) {
     const w = res;
     parts = { comps: { key: w.comps.key.id, area: w.comps.area.id, wrap: w.comps.wrap.id }, layers: w.layers };
     receipts.push(w.receipt);
-    checkpoint = w.checkpoint ?? null;
+    checkpoint2 = w.checkpoint ?? null;
   }
   const partsOut = { comps: parts.comps, layers: parts.layers };
   const plateOut = mode === "built" ? { index: info.plate.index, id: info.plate.id, name: info.plate.name } : void 0;
@@ -94173,7 +94184,7 @@ async function screenForeground(ctx, args) {
     parts: partsOut,
     ...extra2,
     notes,
-    checkpoint,
+    checkpoint: checkpoint2,
     receipts,
     how_to_remove: `Call ${TOOL3} with remove: true (same insert), or undo.`
   });
@@ -94426,11 +94437,11 @@ async function screenForeground(ctx, args) {
     });
     receipts.push(res3.receipt);
     const order = used.map((_, i) => i).sort((a, b) => classes[b].fg.reduce((s2, v) => s2 + v, 0) - classes[a].fg.reduce((s2, v) => s2 + v, 0));
-    const pick6 = order.slice(0, Math.min(4, order.length)).sort((a, b) => a - b);
+    const pick7 = order.slice(0, Math.min(4, order.length)).sort((a, b) => a - b);
     const finals = [];
     await queued9(ctx, `${label2} check`, opId, async () => {
       let idx2 = 200;
-      for (const i of pick6) {
+      for (const i of pick7) {
         if (budget.exhausted()) break;
         try {
           const keyed = await renderImage(ctx, `${opId}_keyed`, parts.comps.key, used[i].time, idx2++, framesDir);
@@ -94444,9 +94455,9 @@ async function screenForeground(ctx, args) {
         }
       }
     });
-    if (finals.length < pick6.length && budget.exhausted()) {
+    if (finals.length < pick7.length && budget.exhausted()) {
       notes.push(
-        finals.length ? `The render budget (${budgetSaid}) ran out during the check: ${finals.length} of ${pick6.length} frames were checked.` : `The render budget (${budgetSaid}) ran out before the check: the key and the wrap are written, but no frame was rendered to check them${args.contact_sheet ? " and no sheet was made" : ""}. Call again with a larger max_renders or max_seconds, or fewer times.`
+        finals.length ? `The render budget (${budgetSaid}) ran out during the check: ${finals.length} of ${pick7.length} frames were checked.` : `The render budget (${budgetSaid}) ran out before the check: the key and the wrap are written, but no frame was rendered to check them${args.contact_sheet ? " and no sheet was made" : ""}. Call again with a larger max_renders or max_seconds, or fewer times.`
       );
     }
     const same = (a, b) => a.width === b.width && a.height === b.height;
@@ -94523,7 +94534,7 @@ async function screenForeground(ctx, args) {
       ...sheetPath ? { sheet_path: sheetPath } : {},
       budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
       notes,
-      checkpoint,
+      checkpoint: checkpoint2,
       receipts
     };
   } catch (err) {
@@ -95028,17 +95039,17 @@ function joinTracks(base, add, opts) {
   const bAt = new Map(base.frames.map((f) => [key(f.time), f]));
   const aAt = new Map(add.frames.map((f) => [key(f.time), f]));
   const good = (f) => !!f && f.ok && !!f.H;
-  const shared = [...bAt.keys()].filter((k) => good(bAt.get(k)) && good(aAt.get(k))).sort((a, b) => a - b);
-  if (shared.length < 3) {
+  const shared2 = [...bAt.keys()].filter((k) => good(bAt.get(k)) && good(aAt.get(k))).sort((a, b) => a - b);
+  if (shared2.length < 3) {
     throw new PlanarError(
       "refused",
-      `The two tracks share ${shared.length} solved frame(s); a join needs 3 or more to measure how they relate. Track one of them further (continue_track_id, or a longer start/end) so that both solve the same stretch.`
+      `The two tracks share ${shared2.length} solved frame(s); a join needs 3 or more to measure how they relate. Track one of them further (continue_track_id, or a longer start/end) so that both solve the same stretch.`
     );
   }
   const quad = joinQuad(base);
   const grid = gridOver(quad);
   const placed = [];
-  for (const k of shared) {
+  for (const k of shared2) {
     const inv = invertH(aAt.get(k).H);
     if (!inv) continue;
     const Gk = mulH(inv, bAt.get(k).H);
@@ -95052,7 +95063,7 @@ function joinTracks(base, add, opts) {
   if (!fit) throw new PlanarError("refused", "The relation between the two tracks' reference frames could not be solved.");
   const G = fit.H;
   const dis = [];
-  for (const k of shared) {
+  for (const k of shared2) {
     const Hb = bAt.get(k).H;
     const Ha = mulH(aAt.get(k).H, G);
     let m = 0;
@@ -95077,7 +95088,7 @@ function joinTracks(base, add, opts) {
   for (const k of all) source.set(k, good(bAt.get(k)) ? "base" : good(aAt.get(k)) ? "add" : "none");
   const seams = [];
   const blendW = /* @__PURE__ */ new Map();
-  const sharedSet = new Set(shared);
+  const sharedSet = new Set(shared2);
   for (let i = 0; i < all.length; i++) {
     if (source.get(all[i]) !== "add") continue;
     for (const dir of [1, -1]) {
@@ -95131,7 +95142,7 @@ function joinTracks(base, add, opts) {
     out.push(s ? { ...fb, time: time3, H: s.H, points: base.ref_points.map((p) => applyH(s.H, p)) } : { ...fb, time: time3 });
   }
   const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r415(d.k / fps), px: r220(d.px) }));
-  const sharedSize = median12(shared.map((k) => sizeIn(bAt.get(k).H, quad)).filter((v) => v !== null));
+  const sharedSize = median12(shared2.map((k) => sizeIn(bAt.get(k).H, quad)).filter((v) => v !== null));
   const sizes = (keys, H) => keys.map((k) => sizeIn(H(k), quad)).filter((v) => v !== null);
   const addOnly = all.filter((k) => source.get(k) === "add");
   const baseOnly = all.filter((k) => source.get(k) === "base" && !sharedSet.has(k));
@@ -95141,7 +95152,7 @@ function joinTracks(base, add, opts) {
     frames: out,
     G,
     report: {
-      shared_frames: shared.length,
+      shared_frames: shared2.length,
       disagreement_px: { median: r220(med), max: r220(Math.max(...dis.map((d) => d.px))), worst },
       frames: {
         base: [...source.values()].filter((v) => v === "base").length,
@@ -95882,15 +95893,15 @@ async function trackEdges(ctx, args) {
     const afterEnd = args.follow ? times.filter((t) => t > tracked[tracked.length - 1]) : [];
     const beforeStart = args.follow ? times.filter((t) => t < tracked[0]).reverse() : [];
     let note;
-    let checkpoint = null;
+    let checkpoint2 = null;
     let showLayers = null;
     if (isolate && expect) {
       showLayers = comp.layers.map((l) => ({ index: l.index, id: l.id }));
       if (showLayers.length === 0) throw new PlanarError("not_found", "isolate_layers matched no layer.");
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, expect, opId);
-      checkpoint = await autoCheckpoint(ctx, guard, toolName);
-      note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+      checkpoint2 = await autoCheckpoint(ctx, guard, toolName);
+      note = { opId, toolName, label: label2, expect, checkpoint: checkpoint2?.path ?? null };
       await noteBeforeWrite(ctx, note);
     }
     const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
@@ -96075,7 +96086,7 @@ async function trackEdges(ctx, args) {
         skipped: skipped.slice(0, 20),
         budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
         ...temp ? { isolate: temp } : {},
-        ...checkpoint ? { checkpoint } : {}
+        ...checkpoint2 ? { checkpoint: checkpoint2 } : {}
       };
     }
     const onTrack = rows.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
@@ -96171,7 +96182,7 @@ async function trackEdges(ctx, args) {
       skipped: skipped.slice(0, 20),
       budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
       ...temp ? { isolate: temp } : {},
-      ...checkpoint ? { checkpoint } : {},
+      ...checkpoint2 ? { checkpoint: checkpoint2 } : {},
       notes,
       next: missed.length ? `Not finished: call ae_track_edges again with track {track_id: "${out.track_id}"}, the returned corners and ref_time, and start ${resume}; then ae_screen_replace.` : "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame. Foreground parts already built on an insert written with the old track are copies of it: remove them (ae_screen_foreground remove: true) and build them again on the new insert; an ae_occluder_matte made with the old track is made again (replace_existing)."
     };
@@ -97870,10 +97881,10 @@ function sampleOf(img, H, rb, polyRef, cw, ch) {
   return { planes: planesOf(w.rgb, rb.w * rb.h), valid: w.valid, fc };
 }
 function persistNear(look, times, t) {
-  const pick6 = [];
-  for (let k = 0; k < times.length && k < look.levels.length; k++) if (Math.abs(times[k] - t) <= PERSIST_WINDOW_S) pick6.push(k);
-  if (pick6.length < 3) return look.persist;
-  return maskedQuantile(pick6.map((k) => look.levels[k]), pick6.map((k) => look.out[k]), look.persist, 3, PERSIST_QUANTILE);
+  const pick7 = [];
+  for (let k = 0; k < times.length && k < look.levels.length; k++) if (Math.abs(times[k] - t) <= PERSIST_WINDOW_S) pick7.push(k);
+  if (pick7.length < 3) return look.persist;
+  return maskedQuantile(pick7.map((k) => look.levels[k]), pick7.map((k) => look.out[k]), look.persist, 3, PERSIST_QUANTILE);
 }
 async function cleanLook(samples, polyRef, rb, tick = async () => {
 }, cleanSet = null, segFg = null) {
@@ -97986,8 +97997,8 @@ function outOfTime(o) {
   const raise = o.maxSeconds < MAX_SECONDS_CAP ? `Raise max_seconds (at most ${MAX_SECONDS_CAP}), or narrow` : "Narrow";
   return `max_seconds (${o.maxSeconds} s) ran out after ${where} (${o.renders} renders, ${o.seconds} s): nothing was written. At this pace the range needs about ${need} s; about ${fit} of its ${o.frames} frames fit in one call. ${raise} start / end and do the range in parts, each with its own name (its own FG, MATTE and EDGE), or raise sample_every.`;
 }
-function movingMatte(fs89, Cl, o, seg = null) {
-  const { m, A, B, clean: cl, score: sc } = fs89;
+function movingMatte(fs94, Cl, o, seg = null) {
+  const { m, A, B, clean: cl, score: sc } = fs94;
   const { w, h } = A;
   const n = w * h;
   const { gain } = lightGain(A, B, m.inner);
@@ -98639,6 +98650,184 @@ var init_occluder = __esm({
   }
 });
 
+// src/segment/activity.ts
+function folderKey(root, platform = process.platform) {
+  const p = platform === "win32" ? path66.win32 : path66.posix;
+  const r = p.resolve(root).replace(/[\\/]+$/, "");
+  return platform === "win32" || platform === "darwin" ? r.toLowerCase() : r;
+}
+function writeEntry(file2, entry, create) {
+  try {
+    const dir = path66.dirname(file2);
+    if (create) fs71.mkdirSync(path66.dirname(dir), { recursive: true });
+    try {
+      fs71.mkdirSync(dir);
+    } catch (err) {
+      if (err.code !== "EEXIST") return;
+    }
+    fs71.writeFileSync(file2, JSON.stringify(entry));
+  } catch {
+  }
+}
+function removeEntry(file2) {
+  try {
+    fs71.unlinkSync(file2);
+  } catch {
+  }
+}
+function refreshCrossProcessUses(now = Date.now()) {
+  for (const u of crossUses.values()) {
+    u.entry.at = now;
+    if (!fs71.existsSync(u.file)) continue;
+    writeEntry(u.file, u.entry, false);
+  }
+}
+function syncHeartbeat() {
+  if (crossUses.size > 0 && !heartbeat) {
+    heartbeat = setInterval(() => refreshCrossProcessUses(), HEARTBEAT_MS);
+    heartbeat.unref();
+  } else if (crossUses.size === 0 && heartbeat) {
+    clearInterval(heartbeat);
+    heartbeat = null;
+  }
+}
+function hookExit() {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on("exit", () => {
+    for (const u of crossUses.values()) removeEntry(u.file);
+  });
+}
+function beginCrossProcessUse(root, what, platform = process.platform, create = false) {
+  void platform;
+  const id = ++seq;
+  const now = Date.now();
+  const file2 = path66.join(root, IN_USE_DIR, `${process.pid}-${id}.json`);
+  const entry = { pid: process.pid, what, since: now, at: now, host: os6.hostname() };
+  crossUses.set(id, { file: file2, entry });
+  hookExit();
+  syncHeartbeat();
+  writeEntry(file2, entry, create);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    crossUses.delete(id);
+    syncHeartbeat();
+    removeEntry(file2);
+  };
+}
+function beginRootUse(root, what, platform = process.platform) {
+  const id = ++seq;
+  uses.set(id, { key: folderKey(root, platform), what, since: Date.now() });
+  const endCross = beginCrossProcessUse(root, what, platform);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    uses.delete(id);
+    endCross();
+    rememberJobIds(folderKey(root, platform), what);
+  };
+}
+function rememberJobIds(key, what) {
+  const ids = what.match(JOB_ID);
+  if (!ids) return;
+  let set3 = endedJobs.get(key);
+  if (!set3) endedJobs.set(key, set3 = /* @__PURE__ */ new Set());
+  for (const id of ids) set3.add(id);
+  while (set3.size > 500) set3.delete(set3.values().next().value);
+}
+function carryOwnJobs(from, to, platform = process.platform) {
+  const ids = endedJobs.get(folderKey(from, platform));
+  if (!ids) return;
+  rememberJobIds(folderKey(to, platform), [...ids].join(" "));
+}
+function ownJobIds(root, platform = process.platform) {
+  const k = folderKey(root, platform);
+  const ids = new Set(endedJobs.get(k) ?? []);
+  for (const u of uses.values()) if (u.key === k) for (const id of u.what.match(JOB_ID) ?? []) ids.add(id);
+  return [...ids];
+}
+function rootUses(root, platform = process.platform) {
+  const k = folderKey(root, platform);
+  return [...uses.values()].filter((u) => u.key === k).sort((a, b) => a.since - b.since).map((u) => u.what);
+}
+function defaultPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+function otherProcessUses(root, platform = process.platform, deps = {}) {
+  void platform;
+  const now = (deps.now ?? Date.now)();
+  const alive = deps.pidAlive ?? defaultPidAlive;
+  const me = deps.pid ?? process.pid;
+  const host = deps.host ?? os6.hostname();
+  const dir = path66.join(root, IN_USE_DIR);
+  let names;
+  try {
+    names = fs71.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const name of names) {
+    if (!/^\d+-\d+\.json$/.test(name)) continue;
+    const file2 = path66.join(dir, name);
+    let e;
+    try {
+      e = JSON.parse(fs71.readFileSync(file2, "utf8"));
+    } catch {
+      continue;
+    }
+    if (!e || typeof e.pid !== "number" || typeof e.what !== "string" || typeof e.at !== "number") continue;
+    if (e.host !== host) continue;
+    if (e.pid === me) continue;
+    const isAlive = alive(e.pid);
+    if (!isAlive || now - e.at > DEAD_MS) {
+      removeEntry(file2);
+      continue;
+    }
+    if (now - e.at > STALE_MS) continue;
+    found.push({ since: typeof e.since === "number" ? e.since : e.at, text: `${e.what} in another After Effects (pid ${e.pid})` });
+  }
+  return found.sort((a, b) => a.since - b.since).map((f) => f.text);
+}
+function setMoving(m) {
+  moving = m ? { from: m.from, to: m.to } : null;
+}
+function moveRefusal(root, platform = process.platform) {
+  if (!moving) return null;
+  const k = folderKey(root, platform);
+  if (k !== folderKey(moving.from, platform) && k !== folderKey(moving.to, platform)) return null;
+  return `The AI models folder is being moved from ${moving.from} to ${moving.to} (the panel's settings menu shows the progress). Wait for the move to end, then try again.`;
+}
+var fs71, os6, path66, uses, seq, moving, IN_USE_DIR, HEARTBEAT_MS, STALE_MS, DEAD_MS, crossUses, heartbeat, exitHooked, endedJobs, JOB_ID;
+var init_activity = __esm({
+  "src/segment/activity.ts"() {
+    "use strict";
+    fs71 = __toESM(require("node:fs"), 1);
+    os6 = __toESM(require("node:os"), 1);
+    path66 = __toESM(require("node:path"), 1);
+    uses = /* @__PURE__ */ new Map();
+    seq = 0;
+    moving = null;
+    IN_USE_DIR = ".in-use";
+    HEARTBEAT_MS = 3e4;
+    STALE_MS = 2 * 6e4;
+    DEAD_MS = 60 * 6e4;
+    crossUses = /* @__PURE__ */ new Map();
+    heartbeat = null;
+    exitHooked = false;
+    endedJobs = /* @__PURE__ */ new Map();
+    JOB_ID = /\b(?:seg|key)_[A-Za-z0-9_-]{1,80}/g;
+  }
+});
+
 // src/segment/manifest.ts
 function lock(key, platform, backend, pythonPlatform, localVersion, packages, downloadBytes, diskBytes, deepest) {
   const suffix = localVersion ? `+${localVersion}` : "";
@@ -98862,7 +99051,7 @@ var init_manifest2 = __esm({
 
 // src/segment/paths.ts
 function segRoot(settings, dataDir = defaultDataDir()) {
-  return settings?.root ? settings.root : path66.join(dataDir, "seg");
+  return settings?.root ? settings.root : path67.join(dataDir, "seg");
 }
 function managedPython(root, platform = process.platform) {
   const p = pathFor(platform);
@@ -98909,7 +99098,7 @@ function gpuPinEnv(uuid3, base = {}, platform = process.platform) {
   return own2 ? {} : { CUDA_DEVICE_ORDER: "PCI_BUS_ID", CUDA_VISIBLE_DEVICES: uuid3 };
 }
 function resolveRuntime(o = {}) {
-  const exists2 = o.exists ?? ((p) => fs71.existsSync(p));
+  const exists2 = o.exists ?? ((p) => fs72.existsSync(p));
   const root = segRoot(o.settings, o.dataDir);
   const helper = o.helper !== void 0 ? o.helper : locateHelper();
   const missing = [];
@@ -98926,7 +99115,7 @@ function resolveRuntime(o = {}) {
     if (exists2(managed)) python = managed;
     else missing.push(`no segment.python setting and no managed Python at ${managed}`);
   }
-  if (!helper || !exists2(helper)) missing.push(`the helper panel/tools/${HELPER_SCRIPT.split(path66.sep).join("/")} is not in this install`);
+  if (!helper || !exists2(helper)) missing.push(`the helper panel/tools/${HELPER_SCRIPT.split(path67.sep).join("/")} is not in this install`);
   if (python && helper && missing.length === 0) return { ok: true, runtime: { python, helper, root, source } };
   const where = o.settingsPath ? ` in ${o.settingsPath}` : " in the server's settings.json";
   const unreadable3 = o.settingsError ? `The settings file${o.settingsPath ? ` ${o.settingsPath}` : ""} could not be read (${o.settingsError}), so the segment settings from before that edit apply: fix the file (a Windows path needs / or \\\\ in JSON). ` : "";
@@ -98935,26 +99124,34 @@ function resolveRuntime(o = {}) {
     error: "segment_runtime_missing",
     missing,
     root,
-    message: `${unreadable3}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), with the weights in ${path66.join(root, "hf")} (or a segment.root whose hf/ holds them).`
+    message: `${unreadable3}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), with the weights in ${path67.join(root, "hf")} (or a segment.root whose hf/ holds them).`
   };
 }
-function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs71.rmSync(dir, { recursive: true, force: true })) {
+function liveJobIds(root) {
+  const ids = [];
+  for (const use of rootUses(root)) for (const m of use.matchAll(/\b(?:seg|key)_[A-Za-z0-9_-]{1,80}/g)) ids.push(m[0]);
+  return ids;
+}
+function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs72.rmSync(dir, { recursive: true, force: true })) {
   const dir = jobsDir(root);
   const swept = [];
   let names = [];
   try {
-    names = fs71.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
+    const spare = [...except, ...liveJobIds(root)];
+    names = fs72.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !spare.includes(n));
   } catch {
     return swept;
   }
   for (const name of names) {
-    const frames = path66.join(dir, name, "frames");
-    try {
-      const st = fs71.lstatSync(frames);
-      if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
-      remove(frames);
-      swept.push(name);
-    } catch {
+    for (const part2 of FRAME_FOLDERS) {
+      const frames = path67.join(dir, name, part2);
+      try {
+        const st = fs72.lstatSync(frames);
+        if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
+        remove(frames);
+        if (!swept.includes(name)) swept.push(name);
+      } catch {
+      }
     }
   }
   return swept;
@@ -98962,11 +99159,12 @@ function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date
 function pruneJobs(root, keep, except = [], staleMs = STALE_FRAMES_MS, now = Date.now()) {
   const dir = jobsDir(root);
   const removed = [];
+  const live2 = liveJobIds(root);
   try {
-    const entries2 = fs71.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name)).map((e) => ({ name: e.name, t: fs71.statSync(path66.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
+    const entries2 = fs72.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name) && !live2.includes(e.name)).map((e) => ({ name: e.name, t: fs72.statSync(path67.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
     for (const old of entries2.slice(keep)) {
-      if (instanceId() === null && now - newestChange(path66.join(dir, old.name), old.t) < staleMs) continue;
-      fs71.rmSync(path66.join(dir, old.name), { recursive: true, force: true });
+      if (instanceId() === null && now - newestChange(path67.join(dir, old.name), old.t) < staleMs) continue;
+      fs72.rmSync(path67.join(dir, old.name), { recursive: true, force: true });
       removed.push(old.name);
     }
   } catch {
@@ -98978,40 +99176,41 @@ function newestChange(folder, own2) {
   let newest = own2;
   const look = (p) => {
     try {
-      newest = Math.max(newest, fs71.lstatSync(p).mtimeMs);
+      newest = Math.max(newest, fs72.lstatSync(p).mtimeMs);
     } catch {
     }
   };
-  for (const dir of [folder, path66.join(folder, "frames")]) {
+  for (const dir of [folder, ...FRAME_FOLDERS.map((n) => path67.join(folder, n))]) {
     look(dir);
     try {
-      for (const n of fs71.readdirSync(dir)) look(path66.join(dir, n));
+      for (const n of fs72.readdirSync(dir)) look(path67.join(dir, n));
     } catch {
     }
   }
   return newest;
 }
-var fs71, path66, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, GPU_UUID, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
+var fs72, path67, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, GPU_UUID, frameName2, FRAME_FOLDERS, JOB_FOLDER, STALE_FRAMES_MS;
 var init_paths2 = __esm({
   "src/segment/paths.ts"() {
     "use strict";
-    fs71 = __toESM(require("node:fs"), 1);
-    path66 = __toESM(require("node:path"), 1);
+    fs72 = __toESM(require("node:fs"), 1);
+    path67 = __toESM(require("node:path"), 1);
     init_quarantine();
     init_instance();
+    init_activity();
     init_dialogs();
-    HELPER_SCRIPT = path66.join("segment", "chroma_segment.py");
+    HELPER_SCRIPT = path67.join("segment", "chroma_segment.py");
     HELPER_DEPS = "torch, transformers>=5.25,<6, numpy and pillow";
-    pathFor = (platform) => platform === "win32" ? path66.win32 : path66.posix;
+    pathFor = (platform) => platform === "win32" ? path67.win32 : path67.posix;
     jobsDir = (root, env = process.env) => {
       const id = instanceId(env);
-      return id ? path66.join(root, "jobs", `inst-${id}`) : path66.join(root, "jobs");
+      return id ? path67.join(root, "jobs", `inst-${id}`) : path67.join(root, "jobs");
     };
-    jobDir = (root, jobId, env = process.env) => path66.join(jobsDir(root, env), jobId);
-    logsDir = (root) => path66.join(root, "logs");
+    jobDir = (root, jobId, env = process.env) => path67.join(jobsDir(root, env), jobId);
+    logsDir = (root) => path67.join(root, "logs");
     workerLogPath = (root, env = process.env) => {
       const id = instanceId(env);
-      return path66.join(logsDir(root), id ? `worker-${id}.log` : "worker.log");
+      return path67.join(logsDir(root), id ? `worker-${id}.log` : "worker.log");
     };
     HELPER_ENV_DROP = [
       "HUGGINGFACE_HUB_CACHE",
@@ -99023,7 +99222,8 @@ var init_paths2 = __esm({
     ];
     GPU_UUID = /^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
     frameName2 = (i) => `f_${String(i).padStart(5, "0")}.png`;
-    JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
+    FRAME_FOLDERS = ["frames", "input"];
+    JOB_FOLDER = /^(seg|key)_[A-Za-z0-9_-]{1,80}$/;
     STALE_FRAMES_MS = 60 * 6e4;
   }
 });
@@ -99040,7 +99240,7 @@ function defaultDeps() {
     fs: nodeFs,
     kill: (pid, signal) => process.kill(pid, signal),
     now: () => Date.now(),
-    homedir: () => os6.homedir(),
+    homedir: () => os7.homedir(),
     checkModel: (hfHome, name, hash2) => checkModel(hfHome, name, nodeFs, process.platform, hash2)
   };
 }
@@ -99050,8 +99250,18 @@ function withDeps(partial2) {
   if (partial2?.spawn && !partial2.spawnSync) d.spawnSync = void 0;
   return d;
 }
+function setCkInstallProbe(fn) {
+  ckInstallProbe = fn;
+}
+function sharedWithCk(root, deps) {
+  try {
+    return deps.fs.existsSync(pathApi(deps.platform).join(root, "ck"));
+  } catch {
+    return false;
+  }
+}
 function rootLayout(root, platform, overrides = {}) {
-  const p = platform === "win32" ? path67.win32 : path67.posix;
+  const p = platform === "win32" ? path68.win32 : path68.posix;
   const venv = p.join(root, "venv");
   const helper = helperDirs(root, platform, overrides.hfHome);
   return {
@@ -99075,7 +99285,7 @@ function rootLayout(root, platform, overrides = {}) {
   };
 }
 function pathApi(platform) {
-  return platform === "win32" ? path67.win32 : path67.posix;
+  return platform === "win32" ? path68.win32 : path68.posix;
 }
 function isInside3(child, parent, platform) {
   const p = pathApi(platform);
@@ -99103,11 +99313,11 @@ function firstExisting(deps, candidates) {
 }
 function systemTool(deps, name) {
   if (deps.platform === "win32") {
-    const sys32 = path67.win32.join(systemRoot(deps), "System32");
-    if (name === "tar") return firstExisting(deps, [path67.win32.join(sys32, "tar.exe")]);
-    if (name === "taskkill") return firstExisting(deps, [path67.win32.join(sys32, "taskkill.exe")]);
-    if (name === "reg") return firstExisting(deps, [path67.win32.join(sys32, "reg.exe")]);
-    if (name === "powershell") return firstExisting(deps, [path67.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")]);
+    const sys32 = path68.win32.join(systemRoot(deps), "System32");
+    if (name === "tar") return firstExisting(deps, [path68.win32.join(sys32, "tar.exe")]);
+    if (name === "taskkill") return firstExisting(deps, [path68.win32.join(sys32, "taskkill.exe")]);
+    if (name === "reg") return firstExisting(deps, [path68.win32.join(sys32, "reg.exe")]);
+    if (name === "powershell") return firstExisting(deps, [path68.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")]);
     return null;
   }
   if (name === "tar") return firstExisting(deps, ["/usr/bin/tar", "/bin/tar"]);
@@ -99118,8 +99328,8 @@ function nvidiaSmiCandidates(deps) {
   if (deps.platform === "win32") {
     const programFiles = envGet(deps.env, "ProgramW6432", deps.platform) || envGet(deps.env, "ProgramFiles", deps.platform) || "C:\\Program Files";
     return [
-      path67.win32.join(systemRoot(deps), "System32", "nvidia-smi.exe"),
-      path67.win32.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
+      path68.win32.join(systemRoot(deps), "System32", "nvidia-smi.exe"),
+      path68.win32.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
     ];
   }
   if (deps.platform === "linux") return ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"];
@@ -99299,7 +99509,7 @@ function httpsDownload(req, deps = {}) {
   const expected = req.sha256.toLowerCase();
   return new Promise((resolve15, reject) => {
     let settled = false;
-    let current = null;
+    let current2 = null;
     let sink = null;
     const totalTimer = setTimeout(() => fail7(new InstallError("timeout", `Download of ${req.url} took longer than ${Math.round(t.totalMs / 1e3)} s`)), t.totalMs);
     const unCancel = req.cancel ? req.cancel.onCancel(() => fail7(new InstallError("cancelled", "Cancelled during the download"))) : () => void 0;
@@ -99324,7 +99534,7 @@ function httpsDownload(req, deps = {}) {
       if (settled) return;
       settled = true;
       try {
-        current?.destroy(e);
+        current2?.destroy(e);
       } catch {
       }
       void cleanup().then(() => reject(e));
@@ -99419,7 +99629,7 @@ function httpsDownload(req, deps = {}) {
           });
         });
       });
-      current = r;
+      current2 = r;
       connectTimer = setTimeout(() => r.destroy(new InstallError("timeout", `No answer from ${parsed.host} in ${Math.round(t.connectMs / 1e3)} s`)), t.connectMs);
       r.on("error", (e) => {
         clearTimers();
@@ -99485,7 +99695,7 @@ async function freeBytes(dir, deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
     const df = systemTool(deps, "df");
     if (!df) return null;
     let probe = dir;
-    while (probe && !deps.fs.existsSync(probe) && path67.posix.dirname(probe) !== probe) probe = path67.posix.dirname(probe);
+    while (probe && !deps.fs.existsSync(probe) && path68.posix.dirname(probe) !== probe) probe = path68.posix.dirname(probe);
     const r = await runProgram(deps, df, ["-Pk", probe], { env: baseEnv(deps, null), timeoutMs });
     return r.code === 0 ? parseDfAvailableBytes2(r.stdout.join("\n")) : null;
   } catch {
@@ -99584,7 +99794,7 @@ async function readState2(file2, fsx = nodeFs) {
     return null;
   }
 }
-async function writeState(file2, state, fsx) {
+async function writeJsonAtomic(file2, state, fsx) {
   const tmp = `${file2}.tmp`;
   await fsx.writeFile(tmp, JSON.stringify(state, null, 1));
   await renameRetry(fsx, tmp, file2, 8, 50);
@@ -99599,7 +99809,7 @@ function baseEnv(deps, layout) {
   if (deps.platform === "win32") {
     const sr = systemRoot(deps);
     env.SystemRoot = sr;
-    env.PATH = [path67.win32.join(sr, "System32"), sr, path67.win32.join(sr, "System32", "Wbem")].join(";");
+    env.PATH = [path68.win32.join(sr, "System32"), sr, path68.win32.join(sr, "System32", "Wbem")].join(";");
   } else {
     env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
   }
@@ -99751,13 +99961,13 @@ async function findSam3(hfHome, deps, hash2 = false) {
     { source: "meta", repo: SAM3_REPO, revision: pin.revision }
   ];
   let partial2 = null;
-  let last = null;
+  let last2 = null;
   for (const s of sources) {
-    last = await checkSam3(hfHome, deps.fs, deps.platform, s.revision, pin.files, hash2, s.repo);
-    if (last.ok) return { ...last, source: s.source, repo: s.repo };
-    if (last.present && !partial2) partial2 = { ...last, source: s.source, repo: s.repo };
+    last2 = await checkSam3(hfHome, deps.fs, deps.platform, s.revision, pin.files, hash2, s.repo);
+    if (last2.ok) return { ...last2, source: s.source, repo: s.repo };
+    if (last2.present && !partial2) partial2 = { ...last2, source: s.source, repo: s.repo };
   }
-  return partial2 ?? { ...last, source: null, repo: null };
+  return partial2 ?? { ...last2, source: null, repo: null };
 }
 function snapshotDir(hfHome, spec, platform) {
   const p = pathApi(platform);
@@ -99773,6 +99983,9 @@ async function hashFile(file2, fsx, kind, size) {
     s.on("end", () => resolve15());
   });
   return h.digest("hex");
+}
+async function sha256OfFile(file2, fsx = nodeFs) {
+  return hashFile(file2, fsx, "sha256", (await fsx.stat(file2)).size);
 }
 async function checkModel(hfHome, name, fsx, platform, hash2) {
   const spec = MODELS[name];
@@ -99812,14 +100025,14 @@ async function pinMainRef(layout, spec, deps) {
   const p = pathApi(deps.platform);
   const refs = p.join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "refs");
   const main = p.join(refs, "main");
-  let current = null;
+  let current2 = null;
   try {
-    current = (await deps.fs.readFile(main)).toString("utf8").trim();
+    current2 = (await deps.fs.readFile(main)).toString("utf8").trim();
   } catch {
-    current = null;
+    current2 = null;
   }
-  if (current === spec.revision) return;
-  if (current !== null && !isInside3(layout.hfHome, layout.root, deps.platform)) return;
+  if (current2 === spec.revision) return;
+  if (current2 !== null && !isInside3(layout.hfHome, layout.root, deps.platform)) return;
   await deps.fs.mkdir(refs);
   await deps.fs.writeFile(main, spec.revision);
 }
@@ -99909,21 +100122,24 @@ async function planInstall(root, helperScript, opts = {}) {
     notes,
     summary: ""
   });
-  const refuse4 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
+  const refuse6 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
   const unsupported = unsupportedReason(deps.platform, deps.arch);
-  if (unsupported) return refuse4(base(null), "unsupported_platform", unsupported);
+  if (unsupported) return refuse6(base(null), "unsupported_platform", unsupported);
   const rp = rootProblem(root, deps);
-  if (rp) return refuse4(base(null), "root_invalid", rp);
+  if (rp) return refuse6(base(null), "root_invalid", rp);
+  if (ckInstallProbe?.(root, deps.platform)) return refuse6(base(null), "install_running", CK_RUNNING_MESSAGE(root));
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) return refuse6(base(null), "install_running", otherInstallMessage(root, otherInstall));
   const probe = await probeGpus(deps, t.probeMs);
   if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
   const choice = chooseBuild({ platform: deps.platform, arch: deps.arch, gpus: probe.gpus, device: opts.device });
   notes.push(...choice.notes);
   const plan2 = base(choice);
   plan2.gpus = probe.gpus;
-  if (!choice.lock) return refuse4(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
+  if (!choice.lock) return refuse6(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
   const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
   const bad4 = models.filter((m) => m !== "sam3" && !MODEL_NAMES.includes(m));
-  if (bad4.length) return refuse4(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
+  if (bad4.length) return refuse6(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
   const wantsSam3 = models.includes("sam3");
   if (wantsSam3 && !models.some((m) => m !== "sam3")) {
     models.unshift(DEFAULT_MODEL[choice.device]);
@@ -99934,10 +100150,10 @@ async function planInstall(root, helperScript, opts = {}) {
   if (wantsSam3) {
     plan2.sam3 = { license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url }, page: SAM3_PAGE_URL, bytes: SAM3_BYTES, steps: SAM3_PANEL_STEPS };
     const alreadyHere = (await findSam3(layout.hfHome, deps)).ok;
-    if (!alreadyHere && choice.device !== "cuda") return refuse4(plan2, "sam3_device_unsupported", choice.device === "mps" ? SAM3_APPLE_MESSAGE : SAM3_NO_GPU_MESSAGE);
+    if (!alreadyHere && choice.device !== "cuda") return refuse6(plan2, "sam3_device_unsupported", choice.device === "mps" ? SAM3_APPLE_MESSAGE : SAM3_NO_GPU_MESSAGE);
   }
   const lockDir = lockDirOf(helperScript, opts, deps.platform);
-  const lockPath = lockDir ? opts.lockDir ? path67.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
+  const lockPath = lockDir ? opts.lockDir ? path68.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
   plan2.lock = lockPath ? { file: choice.lock.file, path: lockPath } : null;
   plan2.sizes = estimateSizes(choice.lock, models);
   plan2.required_free_bytes = requiredFreeBytes(plan2.sizes);
@@ -99946,7 +100162,7 @@ async function planInstall(root, helperScript, opts = {}) {
     const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
     plan2.long_paths = { deepest_chars: need.deepest, limit_chars: WIN_MAX_PATH_CHARS, needed: need.needed, enabled };
     if (need.needed && enabled !== true) {
-      return refuse4(
+      return refuse6(
         plan2,
         "long_paths",
         `The segmentation folder ${root} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over ${WIN_MAX_PATH_CHARS}, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). Set the segment root setting to a short folder such as C:\\chroma-seg, or have an administrator set LongPathsEnabled to 1, then install again.`
@@ -99959,15 +100175,15 @@ async function planInstall(root, helperScript, opts = {}) {
   plan2.free_bytes = await freeBytes(root, deps, t.probeMs);
   if (plan2.free_bytes === null) notes.push(`Free space on ${root}'s drive could not be read; the install needs about ${gb2(plan2.required_free_bytes)}.`);
   else if (plan2.free_bytes < plan2.required_free_bytes) {
-    return refuse4(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
+    return refuse6(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
   }
-  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse4(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
+  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse6(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
   const unknown2 = await unknownEntries(root, deps.fs);
   if (unknown2.length > 0 && !deps.fs.existsSync(layout.marker)) {
-    return refuse4(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
+    return refuse6(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
   }
   if (opts.requireHelper !== false && (!helperScript || !deps.fs.existsSync(helperScript))) {
-    return refuse4(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
+    return refuse6(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
   }
   const s = plan2.sizes;
   const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
@@ -99984,11 +100200,17 @@ function runningInstall(root, platform = process.platform) {
   const j = jobs.get(rootKey(root, platform));
   return j ? j.progress() : null;
 }
+function otherInstallMessage(root, uses2) {
+  return `An install into ${root} is running (${uses2.join(", ")}): wait for it to end. Nothing was installed.`;
+}
 function startInstall(root, helperScript, opts = {}) {
   const deps = withDeps(opts.deps);
   const key = rootKey(root, deps.platform);
   const existing = jobs.get(key);
   if (existing && existing.progress().state === "running") throw new InstallError("install_running", `An install into ${root} is already running (job ${existing.id}).`);
+  if (ckInstallProbe?.(root, deps.platform)) throw new InstallError("install_running", CK_RUNNING_MESSAGE(root));
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) throw new InstallError("install_running", otherInstallMessage(root, otherInstall));
   const id = `seg-install-${deps.now().toString(36)}-${crypto22.randomBytes(3).toString("hex")}`;
   const cancel = new CancelSignal();
   const startedMs = deps.now();
@@ -100025,6 +100247,7 @@ function startInstall(root, helperScript, opts = {}) {
     }
   };
   jobs.set(key, job);
+  const endCrossUse = beginCrossProcessUse(root, "SAM install", deps.platform);
   const failed = (e) => ({
     ok: false,
     root,
@@ -100035,6 +100258,7 @@ function startInstall(root, helperScript, opts = {}) {
     log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log
   });
   job.promise = runInstall(root, helperScript, opts, deps, cancel, report2, startedMs).catch(failed).then((outcome) => {
+    endCrossUse();
     report2({
       state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
       percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
@@ -100062,24 +100286,28 @@ async function cancelInstall(root, opts = {}) {
   await Promise.race([job.promise, new Promise((r) => setTimeout(r, opts.waitMs ?? 3e4).unref?.())]);
   return { cancelled: true, progress: job.progress() };
 }
-function stepBase(step3) {
+function stepBase(ctx, step3) {
+  const steps = ctx.steps ?? STEPS;
+  const weights2 = ctx.weights ?? STEP_WEIGHT;
   let s = 0;
-  for (const n of STEPS) {
+  for (const n of steps) {
     if (n === step3) break;
-    s += STEP_WEIGHT[n];
+    s += weights2[n];
   }
   return s;
 }
 function stepProgress(ctx, step3, fraction, message) {
   const f = Math.min(1, Math.max(0, fraction));
-  const patch = { step: step3, step_index: STEPS.indexOf(step3) + 1, percent: Math.round((stepBase(step3) + STEP_WEIGHT[step3] * f) * 10) / 10 };
+  const steps = ctx.steps ?? STEPS;
+  const weights2 = ctx.weights ?? STEP_WEIGHT;
+  const patch = { step: step3, step_index: steps.indexOf(step3) + 1, percent: Math.round((stepBase(ctx, step3) + weights2[step3] * f) * 10) / 10 };
   if (message) patch.message = message;
   if (step3 !== "weights") patch.download_percent = void 0;
   ctx.report(patch);
 }
 async function saveState2(ctx) {
   ctx.state.updated_at = iso(ctx.deps.now());
-  await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
+  await writeJsonAtomic(ctx.layout.state, ctx.state, ctx.deps.fs);
 }
 function exitError(step3, code, r) {
   const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
@@ -100142,13 +100370,42 @@ function lastJson(lines) {
 }
 async function cleanStart(ctx) {
   const removed = [];
+  const keepShared = sharedWithCk(ctx.layout.root, ctx.deps);
   for (const name of INSTALL_ENTRIES) {
+    if (keepShared && (name === "uv" || name === "py")) continue;
     const target = pathApi(ctx.deps.platform).join(ctx.layout.root, name);
     if (!await lexists(ctx.deps.fs, target)) continue;
     await removeTree(target, ctx.layout.root, ctx.deps);
     removed.push(name);
   }
   return removed;
+}
+async function ensureUv(ctx, platform) {
+  const { deps, layout } = ctx;
+  if (deps.fs.existsSync(layout.uvExe)) {
+    try {
+      const v = await runProgram(deps, layout.uvExe, ["--version"], { env: uvEnv(deps, layout), timeoutMs: ctx.t.uvMs, cancel: ctx.cancel }, ctx.t.killGraceMs);
+      const text = v.stdout.join(" ").trim();
+      if (v.code === 0 && new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(text)) {
+        ctx.log(`uv: already in ${layout.uvDir} (${text}), kept
+`);
+        stepProgress(ctx, "uv", 1, `uv ${UV_VERSION} is already installed`);
+        return;
+      }
+      ctx.log(`uv: ${layout.uvExe} says "${text}" (exit ${v.code}), replacing it
+`);
+    } catch (e) {
+      ctx.log(`uv: ${layout.uvExe} did not run (${e instanceof Error ? e.message : String(e)}), replacing it
+`);
+    }
+    if (ctx.cancel.cancelled) throw new InstallError("cancelled", "Cancelled during uv", "uv");
+    await removeTree(layout.uvDir, layout.root, deps);
+  }
+  await stepUv(ctx, platform);
+}
+async function ensurePython(ctx) {
+  stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
+  await runStep(ctx, "python", "python_failed", ctx.layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(ctx.deps, ctx.layout), ctx.t.pythonMs);
 }
 async function stepUv(ctx, platform) {
   const { deps, layout } = ctx;
@@ -100187,7 +100444,7 @@ async function stepUv(ctx, platform) {
   const line = v.stdout.join(" ").trim();
   if (!new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(line)) throw new InstallError("uv_failed", `uv says "${line}", expected uv ${UV_VERSION}`, "uv");
 }
-async function stepPackages(ctx, lockSpec, lockPath) {
+async function stepPackages(ctx, lockSpec, lockPath, what = "transformers") {
   const { deps, layout } = ctx;
   const args = [
     "pip",
@@ -100207,7 +100464,7 @@ async function stepPackages(ctx, lockSpec, lockPath) {
   ];
   let announced = 0;
   let downloaded = 0;
-  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and transformers (${gb2(lockSpec.download_bytes)} to download)`);
+  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and ${what} (${gb2(lockSpec.download_bytes)} to download)`);
   await runStep(ctx, "packages", "packages_failed", layout.uvExe, args, uvEnv(deps, layout), ctx.t.packagesMs, (line) => {
     const l = line.trim();
     if (/^Resolved \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.03, l);
@@ -100520,10 +100777,10 @@ plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan
     paths: { python: layout.venvPython, uv: layout.uvExe, cache: layout.cacheDir, hf_home: layout.hfHome }
   };
   const ctx = { deps, layout, t, cancel, state, log, flushLog: flush, report: report2, notes };
-  let current = "preflight";
+  let current2 = "preflight";
   const begin = async (step3) => {
     if (cancel.cancelled) throw new InstallError("cancelled", `Cancelled before ${step3}`, step3);
-    current = step3;
+    current2 = step3;
     state.steps[step3] = { state: "running", started_at: iso(deps.now()) };
     await saveState2(ctx);
     stepProgress(ctx, step3, 0);
@@ -100575,12 +100832,11 @@ plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan
     let stop = await stopHere("preflight");
     if (stop) return stop;
     await begin("uv");
-    await stepUv(ctx, lockSpec.platform);
+    await ensureUv(ctx, lockSpec.platform);
     await end("uv");
     if (stop = await stopHere("uv")) return stop;
     await begin("python");
-    stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
-    await runStep(ctx, "python", "python_failed", layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(deps, layout), t.pythonMs);
+    await ensurePython(ctx);
     await end("python");
     if (stop = await stopHere("python")) return stop;
     await begin("venv");
@@ -100619,10 +100875,10 @@ plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan
     await flush();
     return outcome({ ok: true, status: "complete", device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
   } catch (e) {
-    const err = e instanceof InstallError ? e : new InstallError("internal", e instanceof Error ? e.message : String(e), current);
-    if (!err.step) err.step = current;
+    const err = e instanceof InstallError ? e : new InstallError("internal", e instanceof Error ? e.message : String(e), current2);
+    if (!err.step) err.step = current2;
     const cancelled = err.code === "cancelled" || cancel.cancelled;
-    const rec = state.steps[current];
+    const rec = state.steps[current2];
     if (rec && rec.state === "running") {
       rec.state = cancelled ? "cancelled" : "failed";
       rec.ended_at = iso(deps.now());
@@ -100662,7 +100918,7 @@ async function diskUsage(dir, fsx = nodeFs) {
       } catch {
         return;
       }
-      await Promise.all(names.map((n) => walk(path67.join(p, n))));
+      await Promise.all(names.map((n) => walk(path68.join(p, n))));
       return;
     }
     if (st.nlink > 1 && st.ino) {
@@ -100683,7 +100939,8 @@ async function installStatus(root, helperScript, opts = {}) {
   const running2 = job?.state === "running";
   const venvExists = deps.fs.existsSync(layout.venvPython);
   const complete = state?.status === "complete" && venvExists;
-  const anyEntry = INSTALL_ENTRIES.some((n) => deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
+  const ckHere = sharedWithCk(root, deps);
+  const anyEntry = INSTALL_ENTRIES.some((n) => !(ckHere && (n === "uv" || n === "py" || n === "bin" || n === "tmp")) && deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
   const models = {};
   for (const m of MODEL_NAMES) {
     const c = await deps.checkModel(layout.hfHome, m, false);
@@ -100744,6 +101001,9 @@ async function removeRuntime(root, opts = {}) {
   if (problem) return { ...result, error: { code: "root_invalid", message: problem } };
   const job = runningInstall(root, deps.platform);
   if (job?.state === "running") return { ...result, error: { code: "install_running", message: `An install into ${root} is running (job ${job.id}): cancel it first.` } };
+  if (ckInstallProbe?.(root, deps.platform)) return { ...result, error: { code: "install_running", message: CK_RUNNING_MESSAGE(root) } };
+  const uses2 = [...rootUses(root, deps.platform), ...otherProcessUses(root, deps.platform)];
+  if (uses2.length) return { ...result, error: { code: "in_use", message: `The AI models folder is in use (${uses2.join(", ")}): wait for that to end, then remove. Nothing was deleted.` } };
   let st;
   try {
     st = await deps.fs.lstat(root);
@@ -100757,15 +101017,20 @@ async function removeRuntime(root, opts = {}) {
     return { ...result, kept: present2, error: { code: "root_not_ours", message: `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.` } };
   }
   const scope = opts.scope ?? "all";
+  const keepForCk = sharedWithCk(root, deps);
   const names = scope === "managed" ? MANAGED_ENTRIES : KNOWN_ENTRIES;
   for (const name of names) {
     if (name === ".chroma-seg") continue;
+    if (keepForCk && CK_SHARED_ENTRIES.includes(name)) continue;
     const target = p.join(root, name);
     if (!await lexists(deps.fs, target)) continue;
     await removeTree(target, root, deps, counts);
     result.removed.push(name);
   }
-  if (scope === "all") {
+  if (keepForCk) {
+    result.note = "CorridorKey is installed in this folder and shares uv, Python and the package cache with SAM, so those (and the logs) were kept; SAM's own runtime, weights and jobs were removed. Removing CorridorKey in its own panel row removes them with it.";
+  }
+  if (scope === "all" && !keepForCk) {
     const marker = p.join(root, ".chroma-seg");
     if (deps.fs.existsSync(marker)) {
       await removeTree(marker, root, deps, counts);
@@ -100773,7 +101038,7 @@ async function removeRuntime(root, opts = {}) {
     }
   }
   result.kept = await deps.fs.readdir(root).catch(() => []);
-  if (scope === "all" && result.kept.length === 0) {
+  if (scope === "all" && !keepForCk && result.kept.length === 0) {
     await deps.fs.rmdir(root);
     result.root_removed = true;
   }
@@ -100803,25 +101068,26 @@ async function removeSam3(root, opts = {}) {
   if (state?.sam3) {
     delete state.sam3;
     state.updated_at = iso(deps.now());
-    await writeState(layout.state, state, deps.fs);
+    await writeJsonAtomic(layout.state, state, deps.fs);
   }
   return { ok: true, removed };
 }
-var childProcess4, crypto22, fs72, https2, os6, path67, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, HF_LOGIN_MESSAGE, HF_ACCESS_MESSAGE, SAM3_NO_GPU_MESSAGE, SAM3_APPLE_MESSAGE, SAM3_REVISION_MESSAGE, SAM3_ONE_OF, Limiter, WALK_CONCURRENCY, jobs;
+var childProcess4, crypto22, fs73, https2, os7, path68, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, CK_SHARED_ENTRIES, ckInstallProbe, CK_RUNNING_MESSAGE, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, HF_LOGIN_MESSAGE, HF_ACCESS_MESSAGE, SAM3_NO_GPU_MESSAGE, SAM3_APPLE_MESSAGE, SAM3_REVISION_MESSAGE, SAM3_ONE_OF, Limiter, WALK_CONCURRENCY, jobs;
 var init_install = __esm({
   "src/segment/install.ts"() {
     "use strict";
     childProcess4 = __toESM(require("node:child_process"), 1);
     crypto22 = __toESM(require("node:crypto"), 1);
-    fs72 = __toESM(require("node:fs"), 1);
+    fs73 = __toESM(require("node:fs"), 1);
     https2 = __toESM(require("node:https"), 1);
-    os6 = __toESM(require("node:os"), 1);
-    path67 = __toESM(require("node:path"), 1);
+    os7 = __toESM(require("node:os"), 1);
+    path68 = __toESM(require("node:path"), 1);
     import_node_string_decoder = require("node:string_decoder");
     init_manifest2();
+    init_activity();
     init_paths2();
     STEPS = ["preflight", "uv", "python", "venv", "packages", "weights", "selftest", "prune"];
-    STEP_WEIGHT = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, weights: 23, selftest: 8, prune: 2 };
+    STEP_WEIGHT = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, code: 0, weights: 23, selftest: 8, prune: 2 };
     InstallError = class extends Error {
       code;
       step;
@@ -100861,22 +101127,28 @@ var init_install = __esm({
       }
     };
     nodeFs = {
-      existsSync: (p) => fs72.existsSync(p),
+      existsSync: (p) => fs73.existsSync(p),
       mkdir: async (p) => {
-        await fs72.promises.mkdir(p, { recursive: true });
+        try {
+          await fs73.promises.mkdir(p, { recursive: true });
+        } catch (err) {
+          const st = await fs73.promises.stat(p).catch(() => null);
+          if (st?.isDirectory()) return;
+          throw err;
+        }
       },
-      readFile: (p) => fs72.promises.readFile(p),
-      writeFile: (p, d) => fs72.promises.writeFile(p, d),
-      appendFile: (p, d) => fs72.promises.appendFile(p, d),
-      rename: (a, b) => fs72.promises.rename(a, b),
-      lstat: (p) => fs72.promises.lstat(p),
-      stat: (p) => fs72.promises.stat(p),
-      readdir: (p) => fs72.promises.readdir(p),
-      unlink: (p) => fs72.promises.unlink(p),
-      rmdir: (p) => fs72.promises.rmdir(p),
-      chmod: (p, m) => fs72.promises.chmod(p, m),
-      createReadStream: (p, opts) => fs72.createReadStream(p, opts),
-      createWriteStream: (p) => fs72.createWriteStream(p)
+      readFile: (p) => fs73.promises.readFile(p),
+      writeFile: (p, d) => fs73.promises.writeFile(p, d),
+      appendFile: (p, d) => fs73.promises.appendFile(p, d),
+      rename: (a, b) => fs73.promises.rename(a, b),
+      lstat: (p) => fs73.promises.lstat(p),
+      stat: (p) => fs73.promises.stat(p),
+      readdir: (p) => fs73.promises.readdir(p),
+      unlink: (p) => fs73.promises.unlink(p),
+      rmdir: (p) => fs73.promises.rmdir(p),
+      chmod: (p, m) => fs73.promises.chmod(p, m),
+      createReadStream: (p, opts) => fs73.createReadStream(p, opts),
+      createWriteStream: (p) => fs73.createWriteStream(p)
     };
     DEFAULT_TIMEOUTS = {
       probeMs: 2e4,
@@ -100897,7 +101169,10 @@ var init_install = __esm({
     };
     INSTALL_ENTRIES = ["uv", "uv.partial", "py", "venv", "bin", "tmp", "state.json", "state.json.tmp"];
     MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"];
-    KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", ".chroma-seg"];
+    KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", "ck", ".in-use", ".chroma-seg"];
+    CK_SHARED_ENTRIES = ["uv", "py", "cache", "ck", ".chroma-seg", "logs"];
+    ckInstallProbe = null;
+    CK_RUNNING_MESSAGE = (root) => `A CorridorKey install into ${root} is running: it shares this folder's Python and package cache, so wait for it to end (or cancel it in the panel) and try again. Nothing was changed.`;
     REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
     MAX_REDIRECTS = 5;
     PASS_WIN = [
@@ -101114,26 +101389,26 @@ function segmentWorkers() {
 function modelCacheStamp(hubCache) {
   let repos;
   try {
-    repos = fs73.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
+    repos = fs74.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
   } catch {
     return "";
   }
   const parts = [];
   for (const repo of repos.slice(0, 50)) {
-    const dir = path68.join(hubCache, repo);
+    const dir = path69.join(hubCache, repo);
     let ref3 = "";
     try {
-      ref3 = fs73.readFileSync(path68.join(dir, "refs", "main"), "utf8").trim();
+      ref3 = fs74.readFileSync(path69.join(dir, "refs", "main"), "utf8").trim();
     } catch {
     }
     let snaps = [];
     try {
-      snaps = fs73.readdirSync(path68.join(dir, "snapshots")).sort();
+      snaps = fs74.readdirSync(path69.join(dir, "snapshots")).sort();
     } catch {
     }
     const files = snaps.slice(0, 20).map((s) => {
       try {
-        return `${s}:${fs73.readdirSync(path68.join(dir, "snapshots", s)).sort().join(",")}`;
+        return `${s}:${fs74.readdirSync(path69.join(dir, "snapshots", s)).sort().join(",")}`;
       } catch {
         return s;
       }
@@ -101142,13 +101417,14 @@ function modelCacheStamp(hubCache) {
   }
   return parts.join("|");
 }
-var childProcess5, fs73, path68, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
+var childProcess5, fs74, path69, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
 var init_worker = __esm({
   "src/segment/worker.ts"() {
     "use strict";
     childProcess5 = __toESM(require("node:child_process"), 1);
-    fs73 = __toESM(require("node:fs"), 1);
-    path68 = __toESM(require("node:path"), 1);
+    fs74 = __toESM(require("node:fs"), 1);
+    path69 = __toESM(require("node:path"), 1);
+    init_activity();
     init_paths2();
     SegmentWorkerError = class extends Error {
       constructor(code, message) {
@@ -101185,6 +101461,8 @@ var init_worker = __esm({
       /** The model cache when the running helper was started (modelCacheStamp); its probe is stale once this changes. */
       probeStamp = null;
       invalidated = false;
+      /** Ends this helper's record in the folder's .in-use (other After Effects see a helper running from it). */
+      endCrossUse = null;
       /** The helper has answered a ping at least once: later starts are warm (files scanned, in the disk cache). */
       answeredOnce = false;
       /** Spawns so far (tests and the result's notes). */
@@ -101319,10 +101597,10 @@ var init_worker = __esm({
       }
       /** Frames of runs cut short earlier go, in the background; the job folders of requests in flight stay. */
       sweepFrames() {
-        const own2 = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path68.basename(path68.dirname(p.framesDir)));
+        const own2 = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path69.basename(path69.dirname(p.framesDir)));
         try {
           sweepJobFrames(this.root, own2, void 0, Date.now(), (dir) => {
-            fs73.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
+            fs74.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
           });
         } catch {
         }
@@ -101349,7 +101627,7 @@ var init_worker = __esm({
         this.invalidated = false;
         let cwd;
         try {
-          fs73.mkdirSync(this.root, { recursive: true });
+          fs74.mkdirSync(this.root, { recursive: true });
           cwd = this.root;
         } catch {
           cwd = void 0;
@@ -101363,6 +101641,8 @@ var init_worker = __esm({
         }
         this.child = child;
         this.starts++;
+        this.endCrossUse?.();
+        this.endCrossUse = beginCrossProcessUse(this.root, "SAM helper");
         live.add(child);
         liveWorkers.add(this);
         installExitHook();
@@ -101484,6 +101764,8 @@ var init_worker = __esm({
       onDead(child) {
         live.delete(child);
         if (this.child !== child) return;
+        this.endCrossUse?.();
+        this.endCrossUse = null;
         liveWorkers.delete(this);
         this.child = null;
         this.probe = null;
@@ -101497,6 +101779,8 @@ var init_worker = __esm({
       onExit(child, code, signal) {
         live.delete(child);
         if (this.child !== child) return;
+        this.endCrossUse?.();
+        this.endCrossUse = null;
         liveWorkers.delete(this);
         this.child = null;
         this.probe = null;
@@ -101549,19 +101833,19 @@ var init_worker = __esm({
         if (!file2) return;
         try {
           if (this.logBytes < 0) {
-            fs73.mkdirSync(path68.dirname(file2), { recursive: true });
+            fs74.mkdirSync(path69.dirname(file2), { recursive: true });
             try {
-              this.logBytes = fs73.statSync(file2).size;
+              this.logBytes = fs74.statSync(file2).size;
             } catch {
               this.logBytes = 0;
             }
           }
           const max = this.o.logMaxBytes ?? LOG_MAX_BYTES;
           if (this.logBytes + text.length > max && this.logBytes > 0) {
-            fs73.renameSync(file2, `${file2}.1`);
+            fs74.renameSync(file2, `${file2}.1`);
             this.logBytes = 0;
           }
-          fs73.appendFileSync(file2, text);
+          fs74.appendFileSync(file2, text);
           this.logBytes += Buffer.byteLength(text);
         } catch {
         }
@@ -101710,8 +101994,8 @@ function partsOfSample(sample2, geom, opts = {}) {
     const sc = vals[l];
     if (!sc) continue;
     sc.sort();
-    const median13 = sc[Math.floor(sc.length / 2)];
-    if (median13 < minScore) continue;
+    const median14 = sc[Math.floor(sc.length / 2)];
+    if (median14 < minScore) continue;
     const w = bx1[l] - bx0[l] + 1;
     const h = by1[l] - by0[l] + 1;
     const mask = new Uint8Array(w * h);
@@ -101720,7 +102004,7 @@ function partsOfSample(sample2, geom, opts = {}) {
     const v = votes[l];
     const total2 = v[0] + v[1] + v[2] + v[3];
     const is = (k) => v[k] >= 3 && v[k] >= EXIT_SHARE * total2;
-    parts.push({ frame: sample2.frame, bbox, area: lc.areas[l], meanScore: sum[l] / lc.areas[l], medianScore: median13, mask, refBox: carryBox(Hinv, bbox), exits: { left: is(0), top: is(1), right: is(2), bottom: is(3) }, exitPx: [v[0], v[1], v[2], v[3]] });
+    parts.push({ frame: sample2.frame, bbox, area: lc.areas[l], meanScore: sum[l] / lc.areas[l], medianScore: median14, mask, refBox: carryBox(Hinv, bbox), exits: { left: is(0), top: is(1), right: is(2), bottom: is(3) }, exitPx: [v[0], v[1], v[2], v[3]] });
   }
   parts.sort((a, b) => b.area - a.area);
   return { frame: sample2.frame, H: sample2.H, region, rb, inside, detected, parts };
@@ -102014,18 +102298,18 @@ function buildPrompts(samples, geom, opts = {}) {
   const objects = [];
   for (const run2 of runs) {
     const first = refBoxAt(run2.parts, run2.first);
-    let pick6 = -1;
+    let pick7 = -1;
     for (let k = 0; k < objects.length; k++) {
       const ob = objects[k];
       if (ob.last >= run2.first) continue;
       const lastRun = ob.runs[ob.runs.length - 1];
       const prev = refBoxAt(lastRun.parts, ob.last);
       const pad2 = Math.max(RELINK_PAD_PX, RELINK_PAD_SHARE * Math.max(side(prev), side(first)));
-      if (overlaps2(grow(prev, pad2), grow(first, pad2)) && (pick6 < 0 || ob.last > objects[pick6].last)) pick6 = k;
+      if (overlaps2(grow(prev, pad2), grow(first, pad2)) && (pick7 < 0 || ob.last > objects[pick7].last)) pick7 = k;
     }
-    if (pick6 >= 0) {
-      objects[pick6].runs.push(run2);
-      objects[pick6].last = run2.last;
+    if (pick7 >= 0) {
+      objects[pick7].runs.push(run2);
+      objects[pick7].last = run2.last;
     } else objects.push({ runs: [run2], last: run2.last });
   }
   const planned = objects.map((ob) => {
@@ -102234,9 +102518,9 @@ var init_occluder_prompts = __esm({
 // src/tools/ext/segment-auto.ts
 async function prepareAuto(ctx, opId, info, fo, times) {
   const fps = info.comp.fps > 0 ? info.comp.fps : 24;
-  const last = Math.max(0, Math.round(info.comp.duration * fps) - 1);
+  const last2 = Math.max(0, Math.round(info.comp.duration * fps) - 1);
   const asked = refTimeFor(fo.track, fo.ref_time);
-  const refTime = asked === void 0 ? times[0] : Math.max(0, Math.min(last, Math.round(asked * fps))) / fps;
+  const refTime = asked === void 0 ? times[0] : Math.max(0, Math.min(last2, Math.round(asked * fps))) / fps;
   const track = await resolveTrack(ctx, opId, info, fo.track, refTime);
   if (!track) throw new PlanarError("bad_args", "from_occluders needs a track: the surface's look is carried by it.");
   const polyRef = regionPolygon2(fo.region);
@@ -102269,7 +102553,7 @@ async function detectOccluders(o) {
   for (let k = 0; k < n; k++) {
     const i = prep.at[k];
     const H = hAt(prep.track, o.times[i]);
-    const s = H ? sampleOf(decodePngFile(path69.join(o.framesDir, frameName2(i))), H, rb, prep.polyRef, W, Hc) : null;
+    const s = H ? sampleOf(decodePngFile(path70.join(o.framesDir, frameName2(i))), H, rb, prep.polyRef, W, Hc) : null;
     if (s) {
       sampled.push(s);
       frames.push(i);
@@ -102318,7 +102602,7 @@ function matteSources(result, objects, segDir, fileBase) {
     const h = helperObjs.find((x) => x.id === o.id) ?? {};
     const m = (Array.isArray(h.outputs) ? h.outputs : []).find((x) => x.kind === "matte_rgba");
     const num5 = (v) => typeof v === "number" ? v : v === null ? null : void 0;
-    out.set(o.id, { dir: m?.dir ?? path69.join(segDir, o.name), base: m?.base ?? `${fileBase}_${o.name}`, first: num5(h.first), last: num5(h.last) });
+    out.set(o.id, { dir: m?.dir ?? path70.join(segDir, o.name), base: m?.base ?? `${fileBase}_${o.name}`, first: num5(h.first), last: num5(h.last) });
   }
   return out;
 }
@@ -102326,9 +102610,9 @@ function samMaskReader(sources, W, Hc) {
   return (id, frame) => {
     const s = sources.get(id);
     if (!s || outside(s, frame)) return null;
-    const file2 = path69.join(s.dir, `${s.base}_${pad5(frame)}.png`);
-    if (!fs74.existsSync(file2)) return null;
-    const png = import_pngjs12.PNG.sync.read(fs74.readFileSync(file2));
+    const file2 = path70.join(s.dir, `${s.base}_${pad5(frame)}.png`);
+    if (!fs75.existsSync(file2)) return null;
+    const png = import_pngjs12.PNG.sync.read(fs75.readFileSync(file2));
     const m = new Uint8Array(W * Hc);
     if (png.width === W && png.height === Hc) {
       for (let i = 0; i < m.length; i++) m[i] = png.data[i * 4 + 3] >= 128 ? 1 : 0;
@@ -102344,14 +102628,14 @@ function samMaskReader(sources, W, Hc) {
   };
 }
 async function writeUnionSequence(o) {
-  fs74.mkdirSync(o.dir, { recursive: true });
-  const fileOf2 = (s, i) => path69.join(s.dir, `${s.base}_${pad5(i)}.png`);
+  fs75.mkdirSync(o.dir, { recursive: true });
+  const fileOf2 = (s, i) => path70.join(s.dir, `${s.base}_${pad5(i)}.png`);
   let size = null;
   for (const s of o.sources) {
     for (let i = 0; i < o.frames && !size; i++) {
       const f = fileOf2(s, i);
-      if (fs74.existsSync(f)) {
-        const p = import_pngjs12.PNG.sync.read(fs74.readFileSync(f));
+      if (fs75.existsSync(f)) {
+        const p = import_pngjs12.PNG.sync.read(fs75.readFileSync(f));
         size = { width: p.width, height: p.height };
       }
     }
@@ -102367,45 +102651,45 @@ async function writeUnionSequence(o) {
     return import_pngjs12.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 });
   })();
   let first = null;
-  let last = null;
+  let last2 = null;
   let present2 = 0;
   let decoded = 0;
   for (let i = 0; i < o.frames; i++) {
     if (o.isCancelled?.()) throw new Cancelled();
-    const dest = path69.join(o.dir, `${o.base}_${pad5(i)}.png`);
-    const on = o.sources.filter((s) => !outside(s, i) && fs74.existsSync(fileOf2(s, i)));
+    const dest = path70.join(o.dir, `${o.base}_${pad5(i)}.png`);
+    const on = o.sources.filter((s) => !outside(s, i) && fs75.existsSync(fileOf2(s, i)));
     if (on.length) {
       first = first ?? i;
-      last = i;
+      last2 = i;
       present2++;
     }
-    if (!on.length) fs74.writeFileSync(dest, blank);
-    else if (on.length === 1) fs74.copyFileSync(fileOf2(on[0], i), dest);
+    if (!on.length) fs75.writeFileSync(dest, blank);
+    else if (on.length === 1) fs75.copyFileSync(fileOf2(on[0], i), dest);
     else {
       const png = new import_pngjs12.PNG({ width: size.width, height: size.height });
       const out = png.data;
       for (let k = 0; k < out.length; k += 4) out[k] = out[k + 1] = out[k + 2] = 255;
       for (const s of on) {
-        const p = import_pngjs12.PNG.sync.read(fs74.readFileSync(fileOf2(s, i)));
+        const p = import_pngjs12.PNG.sync.read(fs75.readFileSync(fileOf2(s, i)));
         decoded++;
         if (p.width !== size.width || p.height !== size.height) throw new Error(`${fileOf2(s, i)} is ${p.width}x${p.height}, the other mattes ${size.width}x${size.height}`);
         const a = p.data;
         for (let k = 3; k < out.length; k += 4) if (a[k] > out[k]) out[k] = a[k];
       }
-      fs74.writeFileSync(dest, import_pngjs12.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
+      fs75.writeFileSync(dest, import_pngjs12.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
       await (o.tick ?? yieldLoop10)();
     }
     if (i % 50 === 49) await (o.tick ?? yieldLoop10)();
   }
-  return { first, last, frames: present2, decoded };
+  return { first, last: last2, frames: present2, decoded };
 }
-function helperPass(job, jobs2, payload, prefix) {
+function helperPass(job, jobs3, payload, prefix) {
   const d = job.data;
   d.requestId = null;
   return d.worker.segment(
     payload,
     (ev) => {
-      if (ev.event === "progress") jobs2.progress(job.id, { phase: `${prefix}${String(ev.phase ?? "")}`, done: Number(ev.done ?? 0), total: Number(ev.total ?? 0) });
+      if (ev.event === "progress") jobs3.progress(job.id, { phase: `${prefix}${String(ev.phase ?? "")}`, done: Number(ev.done ?? 0), total: Number(ev.total ?? 0) });
     },
     (rid) => {
       d.requestId = rid;
@@ -102420,10 +102704,10 @@ function startAuto(job, base, deps) {
 async function runAuto(job, base, deps) {
   const d = job.data;
   const a = d.auto;
-  const { jobs: jobs2 } = deps;
+  const { jobs: jobs3 } = deps;
   const dropFrames = () => {
     try {
-      fs74.rmSync(d.framesDir, { recursive: true, force: true });
+      fs75.rmSync(d.framesDir, { recursive: true, force: true });
     } catch {
     }
   };
@@ -102435,7 +102719,7 @@ async function runAuto(job, base, deps) {
       } catch {
       }
     }
-    jobs2.finish(job.id, state, state === "done" ? { ...out, hold: true } : out);
+    jobs3.finish(job.id, state, state === "done" ? { ...out, hold: true } : out);
   };
   const helperFailed = (m, which) => end(m.error === "cancelled" ? "cancelled" : "failed", { error: { code: String(m.error ?? "failed"), message: `${which}: ${String(m.message ?? "the helper failed")}` } });
   const tick = async () => {
@@ -102444,7 +102728,7 @@ async function runAuto(job, base, deps) {
   };
   try {
     const geom = { width: a.width, height: a.height, region: a.prep.polyRef };
-    const det = await detectOccluders({ framesDir: d.framesDir, times: a.times, prep: a.prep, width: a.width, height: a.height, tick, progress: (phase, done, total2) => jobs2.progress(job.id, { phase, done, total: total2 }) });
+    const det = await detectOccluders({ framesDir: d.framesDir, times: a.times, prep: a.prep, width: a.width, height: a.height, tick, progress: (phase, done, total2) => jobs3.progress(job.id, { phase, done, total: total2 }) });
     a.read = { frames: det.samples.length, untracked: det.untracked, parts: det.parts };
     a.plan = { objects: det.plan.objects, dropped: det.plan.dropped, notes: det.plan.notes };
     if (!det.plan.prompts.objects.length) {
@@ -102459,11 +102743,11 @@ async function runAuto(job, base, deps) {
     a.firstPrompts = det.plan.prompts;
     a.finalPrompts = det.plan.prompts;
     d.objects = helperObjectsOf(det.plan.prompts);
-    const m1 = await helperPass(job, jobs2, payloadFor(base, d.objects), "");
+    const m1 = await helperPass(job, jobs3, payloadFor(base, d.objects), "");
     if (m1.ok !== true) return helperFailed(m1, "SAM's pass");
     let final = m1;
     if (d.cancelRequested) throw new Cancelled();
-    jobs2.progress(job.id, { phase: "coverage", done: 0, total: det.samples.length });
+    jobs3.progress(job.id, { phase: "coverage", done: 0, total: det.samples.length });
     const cov = coverageCheck(det.samples, det.plan, samMaskReader(matteSources(m1, d.objects, d.segDir, d.fileBase), a.width, a.height), geom, { maxObjects: a.prep.maxObjects });
     a.coverage = { added: cov.added, uncovered: cov.uncovered, checked: cov.checked, covered: cov.covered, notes: cov.notes, secondPass: false };
     if (cov.added.length) {
@@ -102471,15 +102755,15 @@ async function runAuto(job, base, deps) {
       a.finalPrompts = cov.prompts;
       d.objects = helperObjectsOf(cov.prompts);
       a.coverage.secondPass = true;
-      const m2 = await helperPass(job, jobs2, payloadFor(base, d.objects), "pass 2: ");
+      const m2 = await helperPass(job, jobs3, payloadFor(base, d.objects), "pass 2: ");
       if (m2.ok !== true) return helperFailed(m2, "SAM's second pass (prompts added where the first one missed what the detection found)");
       final = m2;
       const again = coverageCheck(det.samples, { prompts: cov.prompts, owner: det.plan.owner }, samMaskReader(matteSources(m2, d.objects, d.segDir, d.fileBase), a.width, a.height), geom, { maxObjects: a.prep.maxObjects });
       a.coverage.after = { checked: again.checked, covered: again.covered, uncovered: again.uncovered.length };
     }
-    jobs2.progress(job.id, { phase: "union", done: 0, total: d.frames });
+    jobs3.progress(job.id, { phase: "union", done: 0, total: d.frames });
     const sources = matteSources(final, d.objects, d.segDir, d.fileBase);
-    const dir = path69.join(d.segDir, UNION_OBJ);
+    const dir = path70.join(d.segDir, UNION_OBJ);
     const base2 = `${d.fileBase}_${UNION_OBJ}`;
     const u = await writeUnionSequence({ sources: [...sources.values()], frames: d.frames, dir, base: base2, isCancelled: () => d.cancelRequested });
     a.union = { dir, base: base2, first: u.first, last: u.last, frames: u.frames };
@@ -102551,12 +102835,12 @@ function autoResult(d) {
     notes
   };
 }
-var fs74, path69, import_pngjs12, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r418, yieldLoop10, errMessage17, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
+var fs75, path70, import_pngjs12, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r418, yieldLoop10, errMessage17, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
 var init_segment_auto = __esm({
   "src/tools/ext/segment-auto.ts"() {
     "use strict";
-    fs74 = __toESM(require("node:fs"), 1);
-    path69 = __toESM(require("node:path"), 1);
+    fs75 = __toESM(require("node:fs"), 1);
+    path70 = __toESM(require("node:path"), 1);
     import_pngjs12 = __toESM(require_png(), 1);
     init_zod();
     init_paths2();
@@ -102641,10 +102925,10 @@ function fileSafe2(s) {
 }
 function helperObjects(prompts, o) {
   const first = r419(o.f0 / o.fps);
-  const last = r419((o.f0 + o.n - 1) / o.fps);
+  const last2 = r419((o.f0 + o.n - 1) / o.fps);
   const one = (name, q) => {
     const frame = Math.round(q.time * o.fps) - o.f0;
-    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `"${name}" at ${q.time} s is outside the frames this run renders (${first} s to ${last} s). Move start / end, or the prompt.`);
+    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `"${name}" at ${q.time} s is outside the frames this run renders (${first} s to ${last2} s). Move start / end, or the prompt.`);
     const out = { frame };
     if (q.box) {
       const b = q.box;
@@ -102668,7 +102952,7 @@ function helperObjects(prompts, o) {
   };
   const frameAt2 = (what, t) => {
     const frame = Math.round(t * o.fps) - o.f0;
-    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `${what} at ${t} s is outside the frames this run renders (${first} s to ${last} s). Move start / end, or the time.`);
+    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `${what} at ${t} s is outside the frames this run renders (${first} s to ${last2} s). Move start / end, or the time.`);
     return frame;
   };
   return prompts.map((p, k) => {
@@ -102713,43 +102997,43 @@ function helperObjects(prompts, o) {
 function pngSize(file2) {
   let fd = null;
   try {
-    fd = fs75.openSync(file2, "r");
+    fd = fs76.openSync(file2, "r");
     const b = Buffer.alloc(24);
-    if (fs75.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
+    if (fs76.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
     return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
   } catch {
     return null;
   } finally {
-    if (fd !== null) fs75.closeSync(fd);
+    if (fd !== null) fs76.closeSync(fd);
   }
 }
 function moveFile(from, to) {
   try {
-    fs75.renameSync(from, to);
+    fs76.renameSync(from, to);
   } catch (err) {
     if (err.code !== "EXDEV") throw err;
-    fs75.copyFileSync(from, to);
-    fs75.rmSync(from, { force: true });
+    fs76.copyFileSync(from, to);
+    fs76.rmSync(from, { force: true });
   }
 }
 function isOurs2(dir) {
-  return fs75.existsSync(path70.join(dir, MARKER));
+  return fs76.existsSync(path71.join(dir, MARKER));
 }
 function ourSegFolders(plates, base) {
   let names = [];
   try {
-    names = fs75.readdirSync(plates);
+    names = fs76.readdirSync(plates);
   } catch {
     return [];
   }
   const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} seg( \\d+)?$`, "i");
-  return names.filter((n) => re.test(n)).map((n) => path70.join(plates, n)).filter(isOurs2);
+  return names.filter((n) => re.test(n)).map((n) => path71.join(plates, n)).filter(isOurs2);
 }
-function earlierRunFolders(plates, base, run2, current) {
+function earlierRunFolders(plates, base, run2, current2) {
   return ourSegFolders(plates, base).filter((dir) => {
-    if (normPath4(dir) === normPath4(current)) return false;
+    if (normPath4(dir) === normPath4(current2)) return false;
     try {
-      const m = JSON.parse(fs75.readFileSync(path70.join(dir, MARKER), "utf8"));
+      const m = JSON.parse(fs76.readFileSync(path71.join(dir, MARKER), "utf8"));
       return m.name === run2.name && m.comp_id === run2.comp_id;
     } catch {
       return false;
@@ -102758,16 +103042,16 @@ function earlierRunFolders(plates, base, run2, current) {
 }
 function freshSegFolder(plates, base, jobId, run2) {
   for (let k = 1; k < 1e3; k++) {
-    const dir = path70.join(plates, segFolderName(base, k));
-    if (fs75.existsSync(dir)) continue;
-    fs75.mkdirSync(dir, { recursive: true });
-    fs75.writeFileSync(path70.join(dir, MARKER), JSON.stringify({ tool: TOOL6, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
+    const dir = path71.join(plates, segFolderName(base, k));
+    if (fs76.existsSync(dir)) continue;
+    fs76.mkdirSync(dir, { recursive: true });
+    fs76.writeFileSync(path71.join(dir, MARKER), JSON.stringify({ tool: TOOL6, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
     return dir;
   }
   throw new PlanarError("refused", `Every folder name from '${segFolderName(base, 1)}' to '${segFolderName(base, 999)}' is taken in ${plates}.`);
 }
 function removeOurs(dir) {
-  if (dir && isOurs2(dir)) fs75.rmSync(dir, { recursive: true, force: true });
+  if (dir && isOurs2(dir)) fs76.rmSync(dir, { recursive: true, force: true });
 }
 function segmentMismatches(after, want) {
   const m = [];
@@ -102824,7 +103108,7 @@ function chooseModel(asked, probe, hasText, sam3Selftest) {
 function defaultWorkerFor(rt, ctx) {
   if (sharedWorker && sharedWorker.matches(rt)) return sharedWorker;
   if (sharedWorker) void sharedWorker.stop();
-  const pickGpu = async () => helperGpu((await readState2(path70.join(rt.root, "state.json")))?.gpu ?? null);
+  const pickGpu = async () => helperGpu((await readState2(path71.join(rt.root, "state.json")))?.gpu ?? null);
   sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log, pickGpu });
   return sharedWorker;
 }
@@ -102833,7 +103117,7 @@ function defaultRuntime(ctx) {
   return resolveRuntime({ settings: ctx.settings?.get().segment ?? null, settingsPath: ctx.settings?.path, settingsError: ctx.settings?.loadError, dataDir: dataDirOf(ctx) });
 }
 function createSegmentTools(options = {}) {
-  const jobs2 = options.jobs ?? new SegmentJobs();
+  const jobs3 = options.jobs ?? new SegmentJobs();
   const runtimeOf = options.runtime ?? defaultRuntime;
   const workerFor = options.workerFor ?? defaultWorkerFor;
   function startFailure(err, rt) {
@@ -102842,13 +103126,13 @@ function createSegmentTools(options = {}) {
     return {
       ok: false,
       error: broken ? "segment_runtime_missing" : "segment_worker_failed",
-      message: `${errMessage18(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow: ae_segment_setup status says what is wrong with the managed runtime (install with reinstall repairs it, with the user's agreement), or fix the Python the segment.python setting names.` : `The helper's log: ${path70.join(rt.root, "logs", "worker.log")}.`}`,
+      message: `${errMessage18(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow: ae_segment_setup status says what is wrong with the managed runtime (install with reinstall repairs it, with the user's agreement), or fix the Python the segment.python setting names.` : `The helper's log: ${path71.join(rt.root, "logs", "worker.log")}.`}`,
       python: rt.python
     };
   }
   function discard(job) {
     try {
-      fs75.rmSync(job.data.framesDir, { recursive: true, force: true });
+      fs76.rmSync(job.data.framesDir, { recursive: true, force: true });
       removeOurs(job.data.segDir);
     } catch {
     }
@@ -102897,9 +103181,9 @@ function createSegmentTools(options = {}) {
       const sources = mine.map((i) => {
         const h = helperObjs.find((o) => o.name === i.layer_name) ?? {};
         const out = (Array.isArray(h.outputs) ? h.outputs : []).find((q) => q.kind === "matte_rgba");
-        return { dir: out?.dir ?? path70.join(d.segDir, String(i.layer_name)), base: out?.base ?? `${d.fileBase}_${i.layer_name}`, first: typeof h.first === "number" ? h.first : null, last: typeof h.last === "number" ? h.last : null };
+        return { dir: out?.dir ?? path71.join(d.segDir, String(i.layer_name)), base: out?.base ?? `${d.fileBase}_${i.layer_name}`, first: typeof h.first === "number" ? h.first : null, last: typeof h.last === "number" ? h.last : null };
       });
-      const dir = path70.join(d.segDir, x.name);
+      const dir = path71.join(d.segDir, x.name);
       const base = `${d.fileBase}_${x.name}`;
       const u = await writeUnionSequence({ sources, frames: d.frames, dir, base, isCancelled: () => d.cancelRequested });
       const id = d.objects.find((o) => o.name === x.name)?.id ?? unions.length + 1;
@@ -102913,14 +103197,14 @@ function createSegmentTools(options = {}) {
     const d = job.data;
     const dropFrames = () => {
       try {
-        fs75.rmSync(d.framesDir, { recursive: true, force: true });
+        fs76.rmSync(d.framesDir, { recursive: true, force: true });
       } catch {
       }
     };
     d.worker.segment(
       payload,
       (ev) => {
-        if (ev.event === "progress") jobs2.progress(job.id, { phase: String(ev.phase ?? ""), done: Number(ev.done ?? 0), total: Number(ev.total ?? 0) });
+        if (ev.event === "progress") jobs3.progress(job.id, { phase: String(ev.phase ?? ""), done: Number(ev.done ?? 0), total: Number(ev.total ?? 0) });
       },
       (rid) => {
         d.requestId = rid;
@@ -102936,21 +103220,21 @@ function createSegmentTools(options = {}) {
             m = await finishText(job, m);
           } catch (err) {
             discard(job);
-            jobs2.finish(job.id, "failed", { error: { code: "failed", message: `The instances were found but their layers could not be prepared: ${errMessage18(err)}` } });
+            jobs3.finish(job.id, "failed", { error: { code: "failed", message: `The instances were found but their layers could not be prepared: ${errMessage18(err)}` } });
             return;
           }
         }
         if (m.ok === true) {
-          jobs2.finish(job.id, "done", { result: m, hold: true });
+          jobs3.finish(job.id, "done", { result: m, hold: true });
           return;
         }
         discard(job);
-        jobs2.finish(job.id, m.error === "cancelled" ? "cancelled" : "failed", { error: { code: String(m.error ?? "failed"), message: String(m.message ?? "the helper failed") } });
+        jobs3.finish(job.id, m.error === "cancelled" ? "cancelled" : "failed", { error: { code: String(m.error ?? "failed"), message: String(m.message ?? "the helper failed") } });
       },
       (err) => {
         dropFrames();
         discard(job);
-        jobs2.finish(job.id, "failed", { error: { code: err instanceof SegmentWorkerError ? err.code : "failed", message: errMessage18(err) } });
+        jobs3.finish(job.id, "failed", { error: { code: err instanceof SegmentWorkerError ? err.code : "failed", message: errMessage18(err) } });
       }
     );
   }
@@ -102993,11 +103277,11 @@ function createSegmentTools(options = {}) {
     const objects = layerObjs.map((o) => {
       const h = helperObjs.find((x) => x.id === o.id) ?? {};
       const out = (Array.isArray(h.outputs) ? h.outputs : []).find((x) => x.kind === "matte_rgba");
-      const dir = out?.dir ?? path70.join(d.segDir, o.name);
+      const dir = out?.dir ?? path71.join(d.segDir, o.name);
       const base = out?.base ?? `${d.fileBase}_${o.name}`;
-      return { o, h, dir, first: path70.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
+      return { o, h, dir, first: path71.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
     });
-    const missing = objects.filter((x) => !fs75.existsSync(x.first));
+    const missing = objects.filter((x) => !fs76.existsSync(x.first));
     if (missing.length) {
       return { ok: false, state: "done", job_id: job.id, error: "write_failed", message: `The matte sequence of ${missing.map((x) => `'${x.o.display}'`).join(", ")} is not on disk (${missing[0].first}). Run again.` };
     }
@@ -103037,7 +103321,7 @@ function createSegmentTools(options = {}) {
     }
     d.writeMaybeApplied = false;
     const keptFolders = earlierRunFolders(d.plates, d.fileBase, { name: d.name, comp_id: d.compId }, d.segDir);
-    pruneJobs(d.root, KEEP_JOBS, jobs2.list().filter((j) => j.state === "running" || jobs2.isHeld(j.id)).map((j) => j.id));
+    pruneJobs(d.root, KEEP_JOBS, jobs3.list().filter((j) => j.state === "running" || jobs3.isHeld(j.id)).map((j) => j.id));
     const layers = written.layers ?? [];
     const flaggedAny = helperObjs.some((h) => Array.isArray(h.stretches) && h.stretches.length > 0);
     const outObjects = objects.map((x) => {
@@ -103157,13 +103441,13 @@ function createSegmentTools(options = {}) {
     if (d.text?.outcome) {
       const res = textOutcome(job, d.text);
       discard(job);
-      jobs2.release(job.id);
+      jobs3.release(job.id);
       return { ...res, ...extra2 };
     }
     if (!d.writing) {
       if (d.cancelRequested) {
         discard(job);
-        jobs2.release(job.id);
+        jobs3.release(job.id);
         return { ok: false, state: "done", job_id: job.id, error: "cancelled", cancelled: true, written: false, message: "A cancel was requested as the run finished: nothing was written, and its sequences were deleted. Start the run again without job_id.", ...extra2 };
       }
       if (args.replace_existing !== void 0) d.replaceExisting = args.replace_existing;
@@ -103171,7 +103455,7 @@ function createSegmentTools(options = {}) {
         (res) => {
           if (res.ok === true) {
             d.final = res;
-            jobs2.release(job.id);
+            jobs3.release(job.id);
           }
           d.writing = null;
           return res;
@@ -103185,10 +103469,22 @@ function createSegmentTools(options = {}) {
     return { ...await d.writing, ...extra2 };
   }
   async function newRun(args, ctx) {
-    const compId = args.comp_id;
-    const prompts = args.prompts ?? null;
     const rt = runtimeOf(ctx);
     if (!rt.ok) return { ok: false, error: rt.error, message: rt.message, missing: rt.missing };
+    const moving2 = moveRefusal(rt.runtime.root);
+    if (moving2) return { ok: false, error: "folder_moving", message: `${moving2} Nothing was started.` };
+    const jobId = newSegJobId();
+    const endUse = beginRootUse(rt.runtime.root, `ae_segment job ${jobId}`);
+    const held = { job: false };
+    try {
+      return await startRun(args, ctx, rt, jobId, endUse, held);
+    } finally {
+      if (!held.job) endUse();
+    }
+  }
+  async function startRun(args, ctx, rt, jobId, endUse, held) {
+    const compId = args.comp_id;
+    const prompts = args.prompts ?? null;
     const worker = workerFor(rt.runtime, ctx);
     let probe;
     try {
@@ -103197,7 +103493,7 @@ function createSegmentTools(options = {}) {
       return startFailure(err, rt.runtime);
     }
     const hasText = (prompts ?? []).some((p) => p.text !== void 0);
-    const installed = await readState2(path70.join(rt.runtime.root, "state.json"));
+    const installed = await readState2(path71.join(rt.runtime.root, "state.json"));
     const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText, installed?.sam3?.selftest ?? null);
     if (!chosen.ok) return { ok: false, error: chosen.error, message: chosen.message };
     const model2 = chosen.model;
@@ -103209,14 +103505,13 @@ function createSegmentTools(options = {}) {
         message: `The ${model2} weights are not in the helper's model cache (${probe.hf_home ?? "?"}).${have.length ? ` It has: ${have.join(", ")} (pass model).` : ""} ae_segment_setup { action: "install", models: ["${model2}"] } fetches them into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size).`
       };
     }
-    const jobId = newSegJobId();
     const dir = jobDir(rt.runtime.root, jobId);
-    const framesDir = path70.join(dir, "frames");
+    const framesDir = path71.join(dir, "frames");
     const name = args.name ?? (prompts ? prompts[0].name : AUTO_NAME);
     const label2 = `${TOOL6}(${compId})`;
     const dropRender = () => {
       try {
-        fs75.rmSync(dir, { recursive: true, force: true });
+        fs76.rmSync(dir, { recursive: true, force: true });
       } catch {
       }
     };
@@ -103264,7 +103559,7 @@ function createSegmentTools(options = {}) {
         }
       },
       body: async (env, prep2) => {
-        fs75.mkdirSync(framesDir, { recursive: true });
+        fs76.mkdirSync(framesDir, { recursive: true });
         const t0 = Date.now();
         let size = null;
         for (let i = 0; i < prep2.times.length; i++) {
@@ -103272,7 +103567,7 @@ function createSegmentTools(options = {}) {
           const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: env.plateId, time: prep2.times[i], frameIndex: i, framesDir: env.framesDir, toolName: TOOL6 });
           env.budget.spend();
           if (!size) size = pngSize(shot.path);
-          moveFile(shot.path, path70.join(framesDir, frameName2(i)));
+          moveFile(shot.path, path71.join(framesDir, frameName2(i)));
           await yieldLoop11();
         }
         return { rendered: prep2.times.length, budget: false, seconds: (Date.now() - t0) / 1e3, size };
@@ -103320,14 +103615,14 @@ function createSegmentTools(options = {}) {
       size: [prep.width, prep.height],
       objects: prep.objects.map((o) => o.text ? { id: o.id, name: o.name, text: o.text.text, ...o.text.region ? { region: o.text.region } : {}, ...o.text.select ? { select: o.text.select } : {}, ...o.text.min_score !== void 0 ? { min_score: o.text.min_score } : {} } : { id: o.id, name: o.name, prompts: o.prompts }),
       ...hasText ? { max_instances: args.max_instances ?? 8 } : {},
-      outputs: [{ kind: "matte_rgba", dir: path70.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
+      outputs: [{ kind: "matte_rgba", dir: path71.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
       // the helper cleans by default
       ...args.clean === false ? { clean: false } : {},
-      review: { path: path70.join(dir, "review.png"), tiles: 6 },
-      stats_path: path70.join(dir, "stats.json")
+      review: { path: path71.join(dir, "review.png"), tiles: 6 },
+      stats_path: path71.join(dir, "stats.json")
     };
     const renderInfo = { frames: n, seconds: Math.round(body.seconds * 10) / 10, size: body.size ?? null, hidden_layers: prep.hidden, ...w !== prep.width ? { scaled_prompts: true } : {} };
-    const job = jobs2.create(
+    const job = jobs3.create(
       "segment",
       {
         projectPath: args.expect.project_path,
@@ -103361,9 +103656,15 @@ function createSegmentTools(options = {}) {
       },
       jobId
     );
-    if (prep.auto) startAuto(job, payload, { jobs: jobs2, discard: () => discard(job) });
+    held.job = true;
+    const stopWatching = jobs3.onUpdate(() => {
+      if (jobs3.get(job.id)?.state === "running") return;
+      stopWatching();
+      endUse();
+    });
+    if (prep.auto) startAuto(job, payload, { jobs: jobs3, discard: () => discard(job) });
     else launch(job, payload);
-    await jobs2.wait(job.id, args.wait_s);
+    await jobs3.wait(job.id, args.wait_s);
     return respond2(job, args, ctx, { render: renderInfo, ...tail });
   }
   return [
@@ -103374,7 +103675,7 @@ function createSegmentTools(options = {}) {
       handler: async (args, ctx) => {
         try {
           if (args.job_id !== void 0) {
-            const job = jobs2.get(args.job_id);
+            const job = jobs3.get(args.job_id);
             if (!job) return { ok: false, error: "unknown_job", message: `No ae_segment run ${args.job_id} (runs live in memory until the panel restarts). Start it again without job_id.` };
             if (job.data.projectPath !== args.expect.project_path) {
               return { ok: false, error: "guard", message: `Run ${job.id} belongs to ${job.data.projectPath}, not ${args.expect.project_path}. Open that project, or start a new run.` };
@@ -103383,19 +103684,19 @@ function createSegmentTools(options = {}) {
               if (job.state === "running") {
                 job.data.cancelRequested = true;
                 if (job.data.requestId) job.data.worker.cancel(job.data.requestId);
-                await jobs2.wait(job.id, Math.min(args.wait_s, 15));
+                await jobs3.wait(job.id, Math.min(args.wait_s, 15));
               }
               if (job.state === "done") {
                 if (!job.data.final && job.data.cancelRequested) {
                   discard(job);
-                  jobs2.release(job.id);
+                  jobs3.release(job.id);
                   return { ok: true, state: "done", job_id: job.id, cancelled: true, written: false, message: "The run finished as the cancel arrived; nothing is written, and its sequences were deleted. Start the run again without job_id." };
                 }
                 return job.data.final ? { ok: true, state: "written", job_id: job.id, cancelled: false, message: "The run had already been written; cancel changes nothing (its layers are in the comp: undo that step in After Effects to remove them)." } : { ok: true, state: "done", job_id: job.id, cancelled: false, written: false, message: "The run had already finished; nothing was written. Call again with this job_id without cancel to write its layers, or leave it." };
               }
               return respond2(job, args, ctx);
             }
-            await jobs2.wait(job.id, args.wait_s);
+            await jobs3.wait(job.id, args.wait_s);
             return respond2(job, args, ctx);
           }
           return await newRun(args, ctx);
@@ -103407,16 +103708,17 @@ function createSegmentTools(options = {}) {
     }
   ];
 }
-var fs75, path70, TOOL6, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r419, yieldLoop11, errMessage18, BoxSchema2, PointSchema, MoreSchema, SelectSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, SAM3_MISSING, sharedWorker, segmentTools;
+var fs76, path71, TOOL6, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r419, yieldLoop11, errMessage18, BoxSchema2, PointSchema, MoreSchema, SelectSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, SAM3_MISSING, sharedWorker, segmentTools;
 var init_segment = __esm({
   "src/tools/ext/segment.ts"() {
     "use strict";
-    fs75 = __toESM(require("node:fs"), 1);
-    path70 = __toESM(require("node:path"), 1);
+    fs76 = __toESM(require("node:fs"), 1);
+    path71 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
     init_receipts();
+    init_activity();
     init_install();
     init_jobs();
     init_paths2();
@@ -103548,6 +103850,1871 @@ var init_segment = __esm({
   }
 });
 
+// src/segment/ck-manifest.ts
+function ckPendingPins(m = CK_MANIFEST) {
+  const bad4 = [];
+  const sha = (v) => /^[0-9a-f]{64}$/.test(v);
+  for (const [name, a] of [["code", m.code], ["utils3d", m.utils3d]]) {
+    if (!sha(a.sha256)) bad4.push(`${name} sha256`);
+    if (!(a.bytes > 0)) bad4.push(`${name} bytes`);
+    if (!/^[0-9a-f]{40}$/.test(a.commit)) bad4.push(`${name} commit`);
+  }
+  for (const f of m.files) {
+    if (!sha(f.sha256)) bad4.push(`${f.dest} sha256`);
+    if (!(f.bytes > 0)) bad4.push(`${f.dest} bytes`);
+  }
+  return bad4;
+}
+function ckUnsupportedReason(platform, arch) {
+  if (platform === "darwin") return "CorridorKey needs an NVIDIA GPU, and Macs have none it can use, so it is not offered here. Nothing was changed.";
+  if ((platform === "win32" || platform === "linux") && arch === "x64") return null;
+  return `CorridorKey runs on Windows x64 and Linux x64 with an NVIDIA GPU; this computer (${platform} ${arch}) is neither. Nothing was changed.`;
+}
+function ckLock(key, platform, pythonPlatform, packages, download, disk, torchDownload, torchDisk) {
+  return {
+    key,
+    file: `req-ck-${key}.txt`,
+    platform,
+    python_platform: pythonPlatform,
+    torch: `${PACKAGE_VERSIONS.torch}+cu128`,
+    torchvision: `${PACKAGE_VERSIONS.torchvision}+cu128`,
+    index_url: PYPI_INDEX,
+    extra_index_urls: [CU128_INDEX],
+    index_strategy: "unsafe-best-match",
+    packages,
+    download_bytes: download,
+    disk_bytes: disk,
+    torch_download_bytes: torchDownload,
+    torch_disk_bytes: torchDisk,
+    deepest_path_chars: 119
+  };
+}
+function ckLockFor(platform, arch) {
+  if (ckUnsupportedReason(platform, arch)) return null;
+  return CK_LOCKS[platform === "win32" ? "win-cu128" : "linux-cu128"];
+}
+function locateCkScript(startDir) {
+  return locateToolScript(CK_SCRIPT, startDir);
+}
+function ckLayout(root, platform = process.platform, script) {
+  const p = pathFor2(platform);
+  const dir = p.join(root, "ck");
+  const venv = p.join(dir, "venv");
+  return {
+    dir,
+    code: p.join(dir, "code"),
+    lib: p.join(dir, "lib"),
+    venv,
+    venvPython: platform === "win32" ? p.join(venv, "Scripts", "python.exe") : p.join(venv, "bin", "python"),
+    models: p.join(dir, "models"),
+    hf: p.join(dir, "hf"),
+    state: p.join(dir, "state.json"),
+    log: p.join(root, "logs", "ck-install.log"),
+    script: script !== void 0 ? script : locateCkScript()
+  };
+}
+function ckSizes(lock2, o, m = CK_MANIFEST) {
+  const runtime = o.runtimeThere ? { download_bytes: 0, disk_bytes: 0 } : { download_bytes: o.uvBytes + o.pythonBytes, disk_bytes: o.uvDisk + o.pythonDisk };
+  const packages = {
+    download_bytes: lock2.download_bytes - (o.torchShared ? lock2.torch_download_bytes : 0),
+    disk_bytes: lock2.disk_bytes - (o.torchShared ? lock2.torch_disk_bytes : 0)
+  };
+  const code = m.code.bytes + m.utils3d.bytes;
+  const models = ckFileBytes(m);
+  return {
+    download_bytes: runtime.download_bytes + packages.download_bytes + code + models,
+    disk_bytes: runtime.disk_bytes + packages.disk_bytes + code * 4 + models,
+    parts: { runtime, packages, code, models }
+  };
+}
+var path72, CK_CODE, CK_UTILS3D, CK_FILES, CK_MANIFEST, ckFileBytes, CK_GPU_REQUIREMENTS, CU128_INDEX, CK_LOCKS, CK_SCRIPT, pathFor2, CK_LICENSES, CK_ACCEPT_TEXT, CK_PANEL_STEPS;
+var init_ck_manifest = __esm({
+  "src/segment/ck-manifest.ts"() {
+    "use strict";
+    path72 = __toESM(require("node:path"), 1);
+    init_dialogs();
+    init_manifest2();
+    CK_CODE = {
+      repo: "nikopueringer/CorridorKey2.0",
+      commit: "485f5e9ab759ead6138cc990776184b59d6ea971",
+      url: "https://codeload.github.com/nikopueringer/CorridorKey2.0/tar.gz/485f5e9ab759ead6138cc990776184b59d6ea971",
+      bytes: 164049,
+      sha256: "f55fe73b9d2ab28f16efa6ba9de9ecdf18f7644b192000b06489b159bc30d2e0",
+      strip: 1
+    };
+    CK_UTILS3D = {
+      repo: "EasternJournalist/utils3d",
+      commit: "83bfa5bda008803f6521ce9547f94023b8afeddd",
+      url: "https://codeload.github.com/EasternJournalist/utils3d/tar.gz/83bfa5bda008803f6521ce9547f94023b8afeddd",
+      bytes: 375625,
+      sha256: "b0f1dc8daa595fcdd1f0a2122ef86e15155eaac38240cb71f9bd7d30f20b4dea",
+      strip: 1,
+      /** The folder of the archive (below its top folder) that is the importable package. */
+      package_dir: "utils3d"
+    };
+    CK_FILES = [
+      { source: "corridorkey", dest: "corridorkey/corridorkey_v2.safetensors", bytes: 2661698720, sha256: "c43596de98cc8866d577c8a9f9ea239acdf3f7a130ff24e25db4375a50590436", url: "https://huggingface.co/nikopueringer/CorridorKey2.0/resolve/cf44a8db3f024bb49fd59daa408848ccf05f7477/corridorkey_v2.safetensors" },
+      { source: "corridorkey", dest: "corridorkey/foundation_stats.safetensors", bytes: 18864, sha256: "924783ceddd293fd470126332ce328166faea6c4c8d2f36402d5b95187166af3", url: "https://huggingface.co/nikopueringer/CorridorKey2.0/resolve/cf44a8db3f024bb49fd59daa408848ccf05f7477/foundation_stats.safetensors" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/README.md", bytes: 14e3, sha256: "af7881b8207e7060b8df5b8df4df4e87e628faffc188b494836bbec086233b33", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/README.md" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/adaptor_attn.py", bytes: 1796, sha256: "baa112b58158d75077e9bba8baba51b2c75f6a6deed2d8046aa5e5f2d5cb669a", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/adaptor_attn.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/adaptor_base.py", bytes: 1693, sha256: "f9d285cc76e70f977f9c78e748f610765f0bd068a13f86d804c07c765cece577", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/adaptor_base.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/adaptor_generic.py", bytes: 3747, sha256: "3d1b5a015ff3754a9eb64cd56b4d04cae01e537a1ffa606adaf904c55fff07a1", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/adaptor_generic.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/adaptor_mlp.py", bytes: 4025, sha256: "e75a9ed1f7f58c749dec5a510d699f36f32fdb7f3b61cd8a7e3ccd5afd2c9b77", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/adaptor_mlp.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/adaptor_module_factory.py", bytes: 3278, sha256: "2beac17dc5824c7d9f925dc782cdd4b49bd15cf206bf1cbaa9108a8966e33316", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/adaptor_module_factory.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/adaptor_registry.py", bytes: 1371, sha256: "16963e07de300e5f3cbd5e343aed111d04e4e55a50e07f50ccc2ab930883ea1e", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/adaptor_registry.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/cls_token.py", bytes: 1787, sha256: "64ee35f128380c3bb9bc1a913e98ac328220be88964f2092686c637ef866fc79", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/cls_token.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/common.py", bytes: 7160, sha256: "6cc79e1f7b61f4917602d2efc9e0a833fa74d60563f6aac74e4625de23723bab", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/common.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/config.json", bytes: 7571, sha256: "6e49e911ff6e980125c208b10ed4b51bb4a92061862cbb8947473f1b33f88fd4", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/config.json" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/dinov2_arch.py", bytes: 35529, sha256: "5433d08522c28f46a69e710da1a86fc1d76fc03562dbb9b2b49baf5db21195d3", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/dinov2_arch.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/dual_hybrid_vit.py", bytes: 7179, sha256: "86853ae2ed28c902529cd9b78201350e7dba1cf54ea9e57578241ecc0d88d867", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/dual_hybrid_vit.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/enable_cpe_support.py", bytes: 6557, sha256: "3c1e3df656960f5c83b38ba5f632fc5b335edf1d6de67731396a865aaa5ce1ed", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/enable_cpe_support.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/enable_damp.py", bytes: 1290, sha256: "7e2a0b6f8934ac6e4a4768e5ca84cb4ff09ba3726a470f1cf046bd5169b2e334", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/enable_damp.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/enable_spectral_reparam.py", bytes: 11004, sha256: "b8e703400604ee5f9cdfac0de9b857b7f5126aad8bba03604b04f52f7641d6cb", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/enable_spectral_reparam.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/eradio_model.py", bytes: 58289, sha256: "bf76c60b991813eef45c76246cd7dcee3fefbf39bde3d2b6ac8576067012d05f", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/eradio_model.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/extra_models.py", bytes: 5763, sha256: "a938b96715266d2f65325e56d0d8e42465d23e944e905d2820023472785c55a9", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/extra_models.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/extra_timm_models.py", bytes: 9892, sha256: "d7364d5abf5b617782366948f0e593d7a2df275b076094afa1ebc5276a9f7102", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/extra_timm_models.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/feature_normalizer.py", bytes: 4399, sha256: "a74401f5220c2e5960d39addce9ba40f481efca9ab44bb9d96535ed23e1ef62b", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/feature_normalizer.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/forward_intermediates.py", bytes: 5604, sha256: "eb5a562d11edc655876eeb95bc1c3b4c7484b963dae41a3f76f7acd2a6906b9e", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/forward_intermediates.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/hf_model.py", bytes: 7935, sha256: "d28c0a0238ca8854a9af5a9f003761332bfc9182601b3b7466d9242be91ee96f", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/hf_model.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/input_conditioner.py", bytes: 1492, sha256: "72062d3b71877e1469e069cf090e5f35d6ad7abaeb451e56502f7f32dc6c1075", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/input_conditioner.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/model.safetensors", bytes: 1724986512, sha256: "23e0c117de49d4ce909150fe6658d470829e6639647c7a5b035ce82e0d5b763c", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/model.safetensors" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/open_clip_adaptor.py", bytes: 1623, sha256: "c2eb9166de48f5eb5f90f8a750e8ebe67da93698e794dc0bbdab5f013bab8e66", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/open_clip_adaptor.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/preprocessor_config.json", bytes: 331, sha256: "6ca88d165592015b02a183d26a20fc96748e837d1cb21bde5f611141aca593cf", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/preprocessor_config.json" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/radio_model.py", bytes: 14018, sha256: "2be659f5cd5b9db9c49db70387b65253c74bc16b3eb86e976f0f693271d4b183", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/radio_model.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/siglip2_adaptor.py", bytes: 3307, sha256: "1f40f7d77beefd69ad86aac61b12c82ed915b4012e6bea1628fc8abe80782851", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/siglip2_adaptor.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/utils.py", bytes: 1109, sha256: "3b83163ce2650ef04973538dd79716ab015d24344ea25d52cfb0c37b093ba4ba", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/utils.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/vit_patch_generator.py", bytes: 11475, sha256: "092e9a0b8eca4fee162484ef3ef77b399f686e5e0ffc7be85fb2d69bc2f9ebd9", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/vit_patch_generator.py" },
+      { source: "cradio", dest: "cradio/C-RADIOv4-SO400M/vitdet.py", bytes: 6318, sha256: "5b83b4c7b90b797d854a6da2fd4093ce9210a52533d3f7ba6bf505793b6c68c3", url: "https://huggingface.co/nvidia/C-RADIOv4-SO400M/resolve/c0457f5dc26ca145f954cd4fc5bb6114e5705ad8/vitdet.py" },
+      { source: "moge", dest: "moge/model.pt", bytes: 419110160, sha256: "16b8110e86d5dc5a849db120ca96ef3a223fd30b0c9146d1d81db504073da5f6", url: "https://huggingface.co/Ruicheng/moge-2-vitb-normal/resolve/ca5f0e07ff01d3e5a364c1d954ed12ee1814b368/model.pt" },
+      { source: "rvm", dest: "rvm/pretrain_rvm_small16_256_204031069.npz", bytes: 270086372, sha256: "8821ba9f5d983b9a3746bb5fe86b9c2ea834fe9985ab7b02438b917438bf2ede", url: "https://storage.googleapis.com/representations4d/checkpoints/pretrain_rvm_small16_256_204031069.npz" }
+    ];
+    CK_MANIFEST = { code: CK_CODE, utils3d: CK_UTILS3D, files: CK_FILES };
+    ckFileBytes = (m = CK_MANIFEST) => m.files.reduce((s, f) => s + f.bytes, 0);
+    CK_GPU_REQUIREMENTS = { min_compute_capability: 8, min_memory_mib: 8e3 };
+    CU128_INDEX = "https://download.pytorch.org/whl/cu128";
+    CK_LOCKS = {
+      "win-cu128": ckLock("win-cu128", "win-x64", "x86_64-pc-windows-msvc", 33, 2892285169, 4815954549, 27e8, 44e8),
+      "linux-cu128": ckLock("linux-cu128", "linux-x64", "x86_64-unknown-linux-gnu", 52, 4110968922, 7362760442, 39e8, 69e8)
+    };
+    CK_SCRIPT = path72.join("corridorkey", "chroma_key.py");
+    pathFor2 = (platform) => platform === "win32" ? path72.win32 : path72.posix;
+    CK_LICENSES = [
+      {
+        name: "Corridor Key Licence 2.0 (CorridorKey)",
+        url: "https://github.com/nikopueringer/CorridorKey2.0/blob/485f5e9ab759ead6138cc990776184b59d6ea971/LICENSE",
+        summary: "You may use it for any lawful purpose, including commercial projects; the images you make with it are yours. No repackaging, reselling or sublicensing it, and no paid API or inference service built on it. Companies (with their group) over US $20 million revenue in their last fiscal year need a paid CorridorKey seat for each person who uses it (corridorkey.com). Changed versions you release must be free and under the same licence. It is CC BY-NC-SA 4.0 with these additional terms."
+      },
+      {
+        name: "NVIDIA Open Model License (C-RADIOv4-SO400M)",
+        url: "https://developer.download.nvidia.com/licenses/nvidia-open-model-license-agreement-june-2024.pdf",
+        summary: "NVIDIA's model that CorridorKey reads images with (huggingface.co/nvidia/C-RADIOv4-SO400M). The licence allows commercial use of the model and of what it outputs, under its own terms."
+      },
+      {
+        name: "MoGe-2 ViT-B (MIT at the version installed; CC BY-NC-SA 4.0 since 2026-12-11)",
+        url: "https://huggingface.co/Ruicheng/moge-2-vitb-normal/blob/ca5f0e07ff01d3e5a364c1d954ed12ee1814b368/README.md",
+        summary: "Depth and normals from a single image. The copy installed is Ruicheng/moge-2-vitb-normal at a fixed revision, whose card says MIT, and CorridorKey's own notices say MIT. On 2026-12-11 Microsoft moved these weights to huggingface.co/microsoft/moge-2-vitb-normal under CC BY-NC-SA 4.0, which is non-commercial. Check which terms apply to your work before you use CorridorKey commercially."
+      },
+      {
+        name: "RVM small (Google DeepMind, CC BY 4.0)",
+        url: "https://github.com/google-deepmind/representations4d",
+        summary: "The video-matting checkpoint CorridorKey starts from. Its weights are CC BY 4.0 and its code Apache 2.0: use it freely, and credit Google DeepMind."
+      }
+    ];
+    CK_ACCEPT_TEXT = "I accept CorridorKey's licence and the model licences below.";
+    CK_PANEL_STEPS = `In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open AI models, find the CorridorKey row, tick "${CK_ACCEPT_TEXT.replace(/\.$/, "")}" and press Install. It needs an NVIDIA RTX 30-series or newer with 8 GB or more of card memory, and downloads about 8 GB. The model files alone take 2.7 GB of the card; cards under 24 GB are untested and may fail with out_of_memory on large frames (the install's self-test then fails and says so).`;
+  }
+});
+
+// src/segment/ck-run.ts
+function ckPython(root, platform = process.platform) {
+  const p = pathFor3(platform);
+  return platform === "win32" ? p.join(root, "ck", "venv", "Scripts", "python.exe") : p.join(root, "ck", "venv", "bin", "python");
+}
+function ckRuntime(root, platform = process.platform, o = {}) {
+  const exists2 = o.exists ?? fs77.existsSync;
+  const p = pathFor3(platform);
+  const ck = p.join(root, "ck");
+  const python = ckPython(root, platform);
+  const script = o.script !== void 0 ? o.script : locateToolScript(CK_SCRIPT2);
+  const missing = [];
+  if (!exists2(python)) missing.push("python");
+  if (!script || !exists2(script)) missing.push("script");
+  if (!exists2(p.join(ck, "code", "corridorkey"))) missing.push("code");
+  if (!exists2(p.join(ck, "models"))) missing.push("models");
+  if (missing.length === 0) return { ok: true, python, script, ck, root, pythonArgs: ["-I", "-u"] };
+  const names = { python: "its Python", script: "the helper script", code: "its code", models: "its model files" };
+  return { ok: false, missing, python, script, ck, root, message: `CorridorKey is not installed in ${root}: ${missing.map((m) => names[m]).join(", ")} ${missing.length === 1 ? "is" : "are"} missing.` };
+}
+function ckEnv(root, gpuUuid, deps) {
+  const layout = rootLayout(root, deps.platform);
+  const dirs = helperDirs(root, deps.platform);
+  const p = pathFor3(deps.platform);
+  return {
+    ...baseEnv(deps, layout),
+    HF_HUB_OFFLINE: "1",
+    TRANSFORMERS_OFFLINE: "1",
+    HF_HOME: p.join(root, "ck", "hf"),
+    TORCH_HOME: dirs.torchHome,
+    CUDA_CACHE_PATH: dirs.cudaCache,
+    PYTHONNOUSERSITE: "1",
+    PYTHONIOENCODING: "utf-8",
+    ...gpuPinEnv(gpuUuid, {}, deps.platform)
+  };
+}
+function withDeps2(partial2) {
+  const d = { ...defaultDeps(), ...partial2 ?? {} };
+  if (partial2?.spawn && !partial2.spawnSync) d.spawnSync = void 0;
+  return d;
+}
+function ckKeyArgs(ck, req) {
+  const a = ["key", "--ck", ck, "--input", req.input, "--output", req.output, "--format", req.format, "--temp", req.temp];
+  if (req.linear) a.push("--linear");
+  a.push("--outputs", (req.outputs?.length ? req.outputs : ["cutout", "matte"]).join(","));
+  if (req.despill !== void 0) a.push("--despill", String(req.despill));
+  if (req.hintFirst) a.push("--hint-first", req.hintFirst);
+  if (req.hintDir) a.push("--hint-dir", req.hintDir);
+  if (req.hintQuality !== void 0) a.push("--hint-quality", String(req.hintQuality));
+  if (req.fps !== void 0) a.push("--fps", String(req.fps));
+  if (req.reserveGb !== void 0) a.push("--reserve-gb", String(req.reserveGb));
+  if (req.overshoot !== void 0) a.push("--overshoot", String(req.overshoot));
+  if (req.lowVram) a.push("--low-vram", req.lowVram);
+  if (req.review) a.push("--review", req.review);
+  if (req.stats) a.push("--stats", req.stats);
+  if (req.name) a.push("--name", req.name);
+  return a;
+}
+function mapAnswer(a, gpu) {
+  if (a.ok === true) {
+    const num5 = (k) => typeof a[k] === "number" ? a[k] : 0;
+    return {
+      ok: true,
+      name: String(a.name ?? ""),
+      format: a.format === "exr" ? "exr" : "png16",
+      frames: num5("frames"),
+      width: num5("width"),
+      height: num5("height"),
+      outputs: a.outputs && typeof a.outputs === "object" ? a.outputs : {},
+      chunk: num5("chunk"),
+      stride: num5("stride"),
+      low_vram: a.low_vram === true,
+      budget_gb: num5("budget_gb"),
+      estimate_gb: num5("estimate_gb"),
+      vram_peak_gb: num5("vram_peak_gb"),
+      load_seconds: num5("load_seconds"),
+      seconds: num5("seconds"),
+      review_path: typeof a.review_path === "string" ? a.review_path : null,
+      stats_path: typeof a.stats_path === "string" ? a.stats_path : null,
+      device: String(a.device ?? ""),
+      notes: Array.isArray(a.notes) ? a.notes.map(String) : [],
+      gpu
+    };
+  }
+  return { ok: false, error: typeof a.error === "string" ? a.error : "failed", message: String(a.message ?? "CorridorKey failed."), gpu };
+}
+function sweepTemp(temp) {
+  for (const part2 of CK_TEMP_PARTS) {
+    try {
+      fs77.rmSync(path73.join(temp, part2), { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+function startCkKey(req, o) {
+  const deps = withDeps2(o.deps);
+  const runtime = o.runtime ?? ckRuntime(req.root, deps.platform);
+  let ticket = null;
+  let lease = null;
+  let child = null;
+  let cancelled = false;
+  let finished = false;
+  let killing = null;
+  let settleCancelled = null;
+  const emit = (e) => {
+    try {
+      o.onEvent?.(e);
+    } catch {
+    }
+  };
+  const gpu = () => lease ? { uuid: lease.uuid, name: lease.name } : null;
+  const fail7 = (error62, message) => ({ ok: false, error: error62, message, gpu: gpu() });
+  const promise2 = (async () => {
+    if (!runtime.ok) return fail7("runtime_missing", runtime.message);
+    ticket = o.queue.request(req.jobId, { prefer: req.prefer ?? null });
+    const place = await ticket.placed;
+    if (place !== null && place > 0) emit({ event: "queued", position: place });
+    try {
+      lease = await ticket.promise;
+    } catch (e) {
+      const code = e.code;
+      if (cancelled || code === "cancelled") return fail7("cancelled", "The key job was cancelled before it started.");
+      if (code === "no_gpu" || code === "gpu_not_found") return fail7(code, e.message);
+      return fail7("failed", e instanceof Error ? e.message : String(e));
+    }
+    emit({ event: "gpu", uuid: lease.uuid, name: lease.name });
+    if (cancelled) {
+      lease.release();
+      return fail7("cancelled", "The key job was cancelled before it started.");
+    }
+    const log = new StderrLog(o.logPath === void 0 ? path73.join(logsDir(req.root), `ck-${req.jobId}.log`) : o.logPath, o.logMaxBytes ?? LOG_MAX_BYTES2);
+    const env = { ...ckEnv(req.root, lease.uuid, deps), ...o.env ?? {} };
+    const args = [...runtime.pythonArgs, runtime.script, ...ckKeyArgs(runtime.ck, req)];
+    try {
+      fs77.mkdirSync(req.temp, { recursive: true });
+      fs77.mkdirSync(env.TEMP ?? env.TMPDIR ?? req.temp, { recursive: true });
+    } catch {
+    }
+    return new Promise((resolve15) => {
+      let answer = null;
+      let buf = "";
+      let settled = false;
+      let timedOut = false;
+      let timer;
+      settleCancelled = () => {
+        if (!settled) settle2(fail7("cancelled", "The key job was cancelled."));
+      };
+      const stdoutDecoder = new import_node_string_decoder2.StringDecoder("utf8");
+      const stderrDecoder = new import_node_string_decoder2.StringDecoder("utf8");
+      let unhook = () => void 0;
+      const settle2 = (r) => {
+        if (settled) return;
+        settled = true;
+        finished = true;
+        if (timer) clearTimeout(timer);
+        unhook();
+        if (cancelled || !r.ok) sweepTemp(req.temp);
+        const l = lease;
+        const g = gpu();
+        resolve15(r.ok ? r : { ...r, gpu: r.gpu ?? g });
+        l?.release();
+      };
+      const onLine = (raw) => {
+        const line = raw.replace(/\r$/, "").trim();
+        if (!line) return;
+        let m;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          log.write(`[stdout, not JSON] ${line.slice(0, 500)}
+`);
+          return;
+        }
+        if (!m || typeof m !== "object") return;
+        if (m.event === "phase" && typeof m.phase === "string") emit({ event: "phase", phase: m.phase });
+        else if (m.event === "progress" && typeof m.phase === "string") emit({ event: "progress", phase: m.phase, done: Number(m.done ?? 0), total: Number(m.total ?? 0) });
+        else if (typeof m.ok === "boolean") answer = m;
+      };
+      try {
+        child = deps.spawn(runtime.python, args, {
+          cwd: req.root,
+          env,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          // POSIX: its own process group, so that killTree reaches everything it starts.
+          detached: deps.platform !== "win32"
+        });
+      } catch (e) {
+        settle2(fail7("spawn_failed", `CorridorKey could not be started with ${runtime.python}: ${e instanceof Error ? e.message : String(e)}`));
+        return;
+      }
+      const c = child;
+      o.log?.("info", `ck key ${req.jobId} started on ${lease?.name ?? "?"} (pid ${c.pid ?? "?"})`);
+      unhook = onSegmentShutdown(() => {
+        if (typeof c.pid === "number") killTreeSync(c.pid, deps);
+      });
+      c.stdout?.on("data", (chunk2) => {
+        buf += typeof chunk2 === "string" ? chunk2 : stdoutDecoder.write(chunk2);
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const raw = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          onLine(raw);
+        }
+      });
+      c.stderr?.on("data", (chunk2) => log.write(typeof chunk2 === "string" ? chunk2 : stderrDecoder.write(chunk2)));
+      c.once("error", (err) => settle2(fail7("spawn_failed", `CorridorKey could not be started with ${runtime.python}: ${err.message}`)));
+      c.once("close", (code, signal) => {
+        if (buf.trim()) onLine(buf);
+        buf = "";
+        const a = answer;
+        if (cancelled) {
+          settle2(fail7("cancelled", "The key job was cancelled."));
+        } else if (timedOut) {
+          settle2(fail7("timeout", `CorridorKey did not finish within ${Math.round((req.timeoutMs ?? 0) / 6e4)} min and was stopped.${log.note()}`));
+        } else if (a) {
+          settle2(mapAnswer(a, gpu()));
+        } else {
+          settle2(fail7("failed", `CorridorKey stopped without an answer (${signal ?? `exit code ${code}`}).${log.note()}`));
+        }
+      });
+      if (req.timeoutMs && req.timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (settled) return;
+          timedOut = true;
+          o.log?.("warn", `ck key ${req.jobId} timed out after ${req.timeoutMs} ms: killing it`);
+          killing = killTree(c, deps, o.killGraceMs ?? 5e3);
+          void killing.then(() => settle2(fail7("timeout", `CorridorKey did not finish within ${Math.round((req.timeoutMs ?? 0) / 6e4)} min and was stopped.${log.note()}`)));
+        }, req.timeoutMs);
+      }
+    });
+  })();
+  return {
+    promise: promise2,
+    cancel: () => {
+      if (cancelled || finished) return;
+      cancelled = true;
+      if (child && child.exitCode === null && child.signalCode === null) {
+        killing = killTree(child, deps, o.killGraceMs ?? 5e3);
+        void killing.then(() => settleCancelled?.());
+      } else if (!child) {
+        ticket?.cancel();
+      }
+    },
+    gpu,
+    position: () => {
+      if (finished) return 0;
+      const p = ticket?.position();
+      return p === null || p === void 0 ? 0 : p;
+    }
+  };
+}
+var fs77, path73, import_node_string_decoder2, CK_SCRIPT2, CK_TEMP_PARTS, STDERR_TAIL2, LOG_MAX_BYTES2, SELFTEST_TIMEOUT_MS, pathFor3, StderrLog;
+var init_ck_run = __esm({
+  "src/segment/ck-run.ts"() {
+    "use strict";
+    fs77 = __toESM(require("node:fs"), 1);
+    path73 = __toESM(require("node:path"), 1);
+    import_node_string_decoder2 = require("node:string_decoder");
+    init_dialogs();
+    init_install();
+    init_paths2();
+    init_worker();
+    CK_SCRIPT2 = path73.join("corridorkey", "chroma_key.py");
+    CK_TEMP_PARTS = ["hint", "up", "up-out"];
+    STDERR_TAIL2 = 4e3;
+    LOG_MAX_BYTES2 = 3 * 1024 * 1024;
+    SELFTEST_TIMEOUT_MS = 20 * 6e4;
+    pathFor3 = (platform) => platform === "win32" ? path73.win32 : path73.posix;
+    StderrLog = class {
+      constructor(file2, max) {
+        this.file = file2;
+        this.max = max;
+      }
+      file;
+      max;
+      bytes = -1;
+      tail = "";
+      write(text) {
+        this.tail = (this.tail + text).slice(-STDERR_TAIL2);
+        if (!this.file) return;
+        try {
+          if (this.bytes < 0) {
+            fs77.mkdirSync(path73.dirname(this.file), { recursive: true });
+            try {
+              this.bytes = fs77.statSync(this.file).size;
+            } catch {
+              this.bytes = 0;
+            }
+          }
+          if (this.bytes + text.length > this.max && this.bytes > 0) {
+            fs77.renameSync(this.file, `${this.file}.1`);
+            this.bytes = 0;
+          }
+          fs77.appendFileSync(this.file, text);
+          this.bytes += Buffer.byteLength(text);
+        } catch {
+        }
+      }
+      /** The last few lines, for a message, and where the whole log is (KEYING.md says a `failed` answer names it). */
+      note() {
+        const t = this.tail.trim().split(/\r?\n/).slice(-6).join(" | ").slice(-800);
+        if (!t) return "";
+        return ` Its last output: ${t}${this.file && this.bytes > 0 ? ` The full log is ${this.file}.` : ""}`;
+      }
+    };
+  }
+});
+
+// src/segment/gpu-queue.ts
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function eligibleCards(gpus) {
+  const ok = gpus.filter((g) => g.uuid && (g.memory_mb ?? 0) >= MIN_CARD_MEMORY_MIB && Number(g.compute_capability ?? 0) >= MIN_CARD_CC);
+  return rankGpus(ok).map((g) => ({ uuid: g.uuid, name: g.name, memory_mb: g.memory_mb, compute_capability: g.compute_capability }));
+}
+function cardMatches(card, prefer) {
+  const p = prefer.trim().toLowerCase();
+  return p !== "" && (card.uuid.toLowerCase() === p || card.name.toLowerCase().includes(p));
+}
+function installExitHook2() {
+  if (exitHookInstalled2) return;
+  exitHookInstalled2 = true;
+  process.on("exit", () => {
+    for (const f of liveLockFiles) {
+      try {
+        fs78.unlinkSync(f);
+      } catch {
+      }
+    }
+  });
+}
+function gpuQueue() {
+  if (!shared) shared = new GpuQueue();
+  return shared;
+}
+var fs78, path74, MIN_CARD_MEMORY_MIB, MIN_CARD_CC, LOCK_STALE_AFTER_MS, LOCK_REFRESH_MS, LOCK_VERIFY_MS, GpuQueueError, liveLockFiles, exitHookInstalled2, GpuQueue, shared;
+var init_gpu_queue = __esm({
+  "src/segment/gpu-queue.ts"() {
+    "use strict";
+    fs78 = __toESM(require("node:fs"), 1);
+    path74 = __toESM(require("node:path"), 1);
+    init_quarantine();
+    init_ck_manifest();
+    init_install();
+    MIN_CARD_MEMORY_MIB = CK_GPU_REQUIREMENTS.min_memory_mib;
+    MIN_CARD_CC = 8;
+    LOCK_STALE_AFTER_MS = 12e4;
+    LOCK_REFRESH_MS = 3e4;
+    LOCK_VERIFY_MS = 50;
+    GpuQueueError = class extends Error {
+      constructor(code, message) {
+        super(message);
+        this.code = code;
+        this.name = "GpuQueueError";
+      }
+      code;
+    };
+    liveLockFiles = /* @__PURE__ */ new Set();
+    exitHookInstalled2 = false;
+    GpuQueue = class {
+      o;
+      lockDir;
+      pid;
+      waiting = [];
+      leases = /* @__PURE__ */ new Map();
+      inventory = null;
+      pumping = false;
+      again = false;
+      timer = null;
+      constructor(o = {}) {
+        this.o = o;
+        this.lockDir = path74.join(o.dataDir ?? defaultDataDir(), "gpu-locks");
+        this.pid = o.pid ?? process.pid;
+      }
+      /** Joins the line. `prefer`: a card's UUID or part of its name (a job that wants that card and no other). */
+      request(jobId, opts = {}) {
+        let resolve15;
+        let reject;
+        const promise2 = new Promise((res, rej) => {
+          resolve15 = res;
+          reject = rej;
+        });
+        promise2.catch(() => void 0);
+        let placed;
+        const placedPromise = new Promise((res) => {
+          placed = res;
+        });
+        const w = { jobId, prefer: opts.prefer?.trim() ? opts.prefer.trim() : null, resolve: resolve15, reject, state: "waiting", lease: null, placed };
+        this.waiting.push(w);
+        void this.pump();
+        return {
+          jobId,
+          promise: promise2,
+          placed: placedPromise,
+          cancel: () => this.cancel(w),
+          position: () => this.positionOf(w)
+        };
+      }
+      /** 0 for a job holding a card, 1 for the next in line, null for a job this queue does not know. */
+      position(jobId) {
+        const w = this.waiting.find((x) => x.jobId === jobId);
+        if (w) return this.positionOf(w);
+        return [...this.leases.values()].some((l) => l.jobId === jobId) ? 0 : null;
+      }
+      /** The eligible cards, fastest first, with who holds them. Reads the lock files, so it sees other After Effects too. */
+      async cards() {
+        const cards = await this.cardList();
+        return cards.map((c) => {
+          const mine = this.leases.get(c.uuid);
+          const lock2 = mine ? null : this.readLock(c.uuid);
+          const other = lock2 && this.lockLive(lock2) ? lock2 : null;
+          return {
+            ...c,
+            state: mine || other ? "busy" : "free",
+            job: mine ? mine.jobId : other?.job ?? null,
+            holder: mine ? "this" : other ? "other" : null,
+            pid: mine ? this.pid : other?.pid ?? null,
+            waiting: this.waiting.filter((w) => w.state === "waiting" && (!w.prefer || cardMatches(c, w.prefer))).length
+          };
+        });
+      }
+      /** Forgets the cached card list, so that the next request asks nvidia-smi again. */
+      refresh() {
+        this.inventory = null;
+      }
+      // ---------- internals ----------
+      positionOf(w) {
+        if (w.state === "leased") return 0;
+        if (w.state === "over") return null;
+        return this.waiting.filter((x) => x.state === "waiting").indexOf(w) + 1;
+      }
+      cancel(w) {
+        if (w.state === "waiting") {
+          w.state = "over";
+          this.waiting.splice(this.waiting.indexOf(w), 1);
+          w.placed(null);
+          w.reject(new GpuQueueError("cancelled", "The job was cancelled while it waited for a graphics card."));
+          this.syncTimer();
+        } else if (w.state === "leased") {
+          w.lease?.release();
+        }
+      }
+      async cardList() {
+        const now = (this.o.now ?? Date.now)();
+        if (this.inventory && now - this.inventory.at < (this.o.probeTtlMs ?? 6e4)) return this.inventory.cards;
+        const gpus = this.o.probe ? await this.o.probe() : (await probeGpus(defaultDeps())).gpus;
+        this.inventory = { at: now, cards: eligibleCards(gpus) };
+        return this.inventory.cards;
+      }
+      lockPath(uuid3) {
+        return path74.join(this.lockDir, `${uuid3}.json`);
+      }
+      readLock(uuid3) {
+        try {
+          const v = JSON.parse(fs78.readFileSync(this.lockPath(uuid3), "utf8"));
+          if (v && typeof v.pid === "number") return { pid: v.pid, job: String(v.job ?? ""), at: String(v.at ?? "") };
+        } catch {
+        }
+        return null;
+      }
+      /** Live: its process exists and it was refreshed lately (a lock with no readable `at` is judged by its pid alone). */
+      lockLive(l) {
+        if (!(this.o.pidAlive ?? processAlive)(l.pid)) return false;
+        const at = Date.parse(l.at);
+        if (Number.isFinite(at) && (this.o.now ?? Date.now)() - at > (this.o.staleAfterMs ?? LOCK_STALE_AFTER_MS)) return false;
+        return true;
+      }
+      sameLock(a, b) {
+        return !!a && !!b && a.pid === b.pid && a.job === b.job && a.at === b.at;
+      }
+      /** Takes the card's lock file; false when a live process holds it. A stale lock is taken over. */
+      async tryLock(uuid3, jobId) {
+        const file2 = this.lockPath(uuid3);
+        const mine = { pid: this.pid, job: jobId, at: new Date((this.o.now ?? Date.now)()).toISOString() };
+        const body = JSON.stringify(mine);
+        fs78.mkdirSync(this.lockDir, { recursive: true });
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            fs78.writeFileSync(file2, body, { flag: "wx" });
+            await new Promise((r) => setTimeout(r, this.o.verifyMs ?? LOCK_VERIFY_MS));
+            const now = this.readLock(uuid3);
+            return !!now && now.pid === mine.pid && now.job === mine.job;
+          } catch (e) {
+            if (e.code !== "EEXIST") return false;
+          }
+          const held = this.readLock(uuid3);
+          if (held) {
+            if (this.lockLive(held)) return false;
+            if (!this.sameLock(this.readLock(uuid3), held)) return false;
+            try {
+              fs78.unlinkSync(file2);
+            } catch {
+            }
+            continue;
+          }
+          try {
+            if (Date.now() - fs78.statSync(file2).mtimeMs <= 1e4) return false;
+            fs78.unlinkSync(file2);
+          } catch {
+          }
+        }
+        return false;
+      }
+      /** Rewrites `at`, only while the file still holds our own pid and job (never revives someone else's lock). */
+      refreshLock(uuid3, jobId) {
+        const held = this.readLock(uuid3);
+        if (!held || held.pid !== this.pid || held.job !== jobId) return;
+        try {
+          fs78.writeFileSync(this.lockPath(uuid3), JSON.stringify({ pid: this.pid, job: jobId, at: new Date((this.o.now ?? Date.now)()).toISOString() }));
+        } catch {
+        }
+      }
+      unlock(uuid3, jobId) {
+        const file2 = this.lockPath(uuid3);
+        const held = this.readLock(uuid3);
+        if (held && held.pid === this.pid && held.job === jobId) {
+          try {
+            fs78.unlinkSync(file2);
+          } catch {
+          }
+        }
+        liveLockFiles.delete(file2);
+      }
+      async pump() {
+        if (this.pumping) {
+          this.again = true;
+          return;
+        }
+        this.pumping = true;
+        try {
+          do {
+            this.again = false;
+            await this.serve();
+          } while (this.again);
+        } finally {
+          this.pumping = false;
+          this.syncTimer();
+        }
+      }
+      async serve() {
+        if (!this.waiting.some((w) => w.state === "waiting")) return;
+        let cards;
+        try {
+          cards = await this.cardList();
+        } catch (e) {
+          this.failAll(new GpuQueueError("no_gpu", `The graphics cards could not be listed: ${e instanceof Error ? e.message : String(e)}`));
+          return;
+        }
+        if (cards.length === 0) {
+          this.inventory = null;
+          this.failAll(new GpuQueueError("no_gpu", `No NVIDIA card with compute capability ${MIN_CARD_CC.toFixed(1)} or newer and at least ${MIN_CARD_MEMORY_MIB} MiB of memory was found.`));
+          return;
+        }
+        for (const w of [...this.waiting]) {
+          if (w.state !== "waiting") continue;
+          const usable = w.prefer ? cards.filter((c) => cardMatches(c, w.prefer)) : cards;
+          if (usable.length === 0) {
+            this.drop(w);
+            w.reject(new GpuQueueError("gpu_not_found", `No eligible graphics card matches "${w.prefer}". The cards are: ${cards.map((c) => c.name).join(", ")}.`));
+            continue;
+          }
+          for (const c of usable) {
+            if (this.leases.has(c.uuid)) continue;
+            let locked = false;
+            try {
+              locked = await this.tryLock(c.uuid, w.jobId);
+            } catch {
+            }
+            if (!locked) continue;
+            if (w.state !== "waiting") {
+              this.unlock(c.uuid, w.jobId);
+              break;
+            }
+            this.grant(w, c);
+            break;
+          }
+        }
+        for (const w of this.waiting) if (w.state === "waiting") w.placed(this.positionOf(w));
+      }
+      drop(w) {
+        w.state = "over";
+        w.placed(null);
+        const i = this.waiting.indexOf(w);
+        if (i >= 0) this.waiting.splice(i, 1);
+      }
+      failAll(e) {
+        for (const w of [...this.waiting]) {
+          this.drop(w);
+          w.reject(e);
+        }
+      }
+      grant(w, c) {
+        const file2 = this.lockPath(c.uuid);
+        const refresh = setInterval(() => this.refreshLock(c.uuid, w.jobId), this.o.refreshMs ?? LOCK_REFRESH_MS);
+        refresh.unref?.();
+        this.leases.set(c.uuid, { jobId: w.jobId, file: file2, refresh });
+        liveLockFiles.add(file2);
+        installExitHook2();
+        const i = this.waiting.indexOf(w);
+        if (i >= 0) this.waiting.splice(i, 1);
+        w.state = "leased";
+        w.placed(0);
+        let released = false;
+        const lease = {
+          uuid: c.uuid,
+          name: c.name,
+          release: () => {
+            if (released) return;
+            released = true;
+            w.state = "over";
+            const held = this.leases.get(c.uuid);
+            if (held?.refresh) clearInterval(held.refresh);
+            this.leases.delete(c.uuid);
+            this.unlock(c.uuid, w.jobId);
+            void this.pump();
+          }
+        };
+        w.lease = lease;
+        w.resolve(lease);
+      }
+      /** Waiting jobs look again every pollMs while any are waiting (a card held by another process cannot tell us it is free). */
+      syncTimer() {
+        const any2 = this.waiting.some((w) => w.state === "waiting");
+        if (any2 && !this.timer) {
+          this.timer = setInterval(() => void this.pump(), this.o.pollMs ?? 2e3);
+          this.timer.unref?.();
+        } else if (!any2 && this.timer) {
+          clearInterval(this.timer);
+          this.timer = null;
+        }
+      }
+    };
+    shared = null;
+  }
+});
+
+// src/tools/ext/key-ai.ts
+function newKeyJobId() {
+  return `key_${Date.now().toString(36)}_${crypto24.randomBytes(3).toString("hex")}`;
+}
+function defaultHintQuality(everyFrame) {
+  return everyFrame ? HINT_QUALITY_EVERY_FRAME : HINT_QUALITY_FIRST;
+}
+async function readHost9(ctx, opId, tag, host, args) {
+  const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL7} ${tag}`, mutates: false, toolName: TOOL7 });
+  return res.result;
+}
+function defaultRoot(ctx) {
+  ctx.settings?.refreshIfChanged();
+  return segRoot(ctx.settings?.get().segment ?? null, dataDirOf(ctx));
+}
+function defaultInstalled(root) {
+  const layout = ckLayout(root);
+  let status = null;
+  let selftest = null;
+  try {
+    const st = JSON.parse(fs79.readFileSync(layout.state, "utf8"));
+    status = st.status;
+    selftest = st.selftest ?? null;
+  } catch {
+    return { ok: false, why: `CorridorKey is not installed in ${root} (there is no ${layout.state}).` };
+  }
+  if (status !== "complete") return { ok: false, why: `CorridorKey's install in ${root} did not finish (its state is "${String(status)}").` };
+  if (!selftest || selftest.ok !== true) return { ok: false, why: `CorridorKey is installed in ${root} but its self-test ${selftest ? `failed${typeof selftest.message === "string" && selftest.message ? ` (${selftest.message})` : ""}` : "has not run"}: the person presses Install again in the panel, which runs only the self-test.` };
+  const rt = ckRuntime(root);
+  if (!rt.ok) return { ok: false, why: rt.message };
+  return { ok: true };
+}
+function planKeyFrames(read4, range, maxFrames) {
+  const fps = read4.comp.fps;
+  const compLast = Math.max(0, Math.round(read4.comp.duration * fps) - 1);
+  const a0 = Math.max(0, Math.ceil(read4.layer.in_point * fps - 0.01));
+  const a1 = Math.min(compLast, Math.round(read4.layer.out_point * fps) - 1);
+  if (a1 < a0) throw new PlanarError("bad_args", `The plate layer "${read4.layer.name}" has no frames inside the comp.`);
+  let f0 = a0;
+  let f1 = a1;
+  let clamped = false;
+  if (range?.start !== void 0) {
+    const want = Math.round(range.start * fps);
+    if (want < a0) clamped = true;
+    f0 = Math.max(a0, want);
+  }
+  if (range?.end !== void 0) {
+    const want = Math.round(range.end * fps);
+    if (want > a1) clamped = true;
+    f1 = Math.min(a1, want);
+  }
+  if (f1 < f0) throw new PlanarError("bad_args", `The range ${range?.start ?? "start"} to ${range?.end ?? "end"} s has no frames of "${read4.layer.name}" in it (the layer runs ${r420(a0 / fps)} s to ${r420(a1 / fps)} s).`);
+  const n = f1 - f0 + 1;
+  if (n > maxFrames) {
+    throw new KeyRefusal("too_many_frames", `${n} frames is more than max_frames (${maxFrames}): CorridorKey keys every frame on the GPU and holds the card for the whole run. Narrow range${maxFrames < MAX_FRAMES_CAP ? ", or raise max_frames (at most " + MAX_FRAMES_CAP + ")" : ""}. Nothing was rendered or changed.`);
+  }
+  return { f0, n, fps, clamped };
+}
+function scanSequence(first) {
+  const dir = path75.dirname(first);
+  const base = path75.basename(first);
+  const m = /^(.*?)(\d+)(\.[A-Za-z0-9]+)$/.exec(base);
+  if (!m) return null;
+  const [, prefix, digits, ext2] = m;
+  const files = /* @__PURE__ */ new Map();
+  let names = [];
+  try {
+    names = fs79.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const lower2 = ext2.toLowerCase();
+  for (const n of names) {
+    if (!n.startsWith(prefix) || !n.toLowerCase().endsWith(lower2)) continue;
+    const mid = n.slice(prefix.length, n.length - ext2.length);
+    if (/^\d+$/.test(mid)) files.set(Number(mid), path75.join(dir, n));
+  }
+  return { dir, prefix, ext: ext2, firstNumber: Number(digits), files };
+}
+function decideInput(read4, frames, hint) {
+  const l = read4.layer;
+  const src = l.source;
+  const why = [];
+  const fail7 = () => ({ mode: "render", format: "png16", linear: false, why });
+  if (!src || src.kind !== "file" || !src.file) {
+    why.push("the layer's picture is not a file sequence on disk (a comp, solid or movie is rendered)");
+    return fail7();
+  }
+  const ext2 = path75.extname(src.file).slice(1).toLowerCase();
+  if (!DIRECT_EXTS.includes(ext2)) why.push(`the source is ${ext2 ? `.${ext2}` : "a file without an extension"}, not an EXR, PNG or JPG sequence (a movie or other format is rendered)`);
+  if (src.is_still) why.push("the source is a single image (it is rendered once per frame)");
+  if (l.time_remap) why.push("the layer is time-remapped");
+  if (Math.abs(l.stretch - 100) > 1e-6) why.push(`the layer is time-stretched (${l.stretch}%)`);
+  if (src.frame_rate === null || Math.abs(src.frame_rate - read4.comp.fps) > 1e-3) why.push(`the footage runs at ${src.frame_rate ?? "an unknown rate"} fps and the comp at ${read4.comp.fps}`);
+  if (hint !== "none" && !l.transform.identity) why.push(`a hint is drawn in comp space and the layer is not unmoved in the comp (${l.transform.reasons.join(", ") || "its transform"}), so frames and hint would not line up`);
+  if (why.length) return fail7();
+  const seq2 = scanSequence(src.file);
+  if (!seq2) {
+    why.push("the source's file name has no frame number");
+    return fail7();
+  }
+  const files = [];
+  const missing = [];
+  for (let k = 0; k < frames.n; k++) {
+    const compFrame = frames.f0 + k;
+    const idx2 = Math.round((compFrame / frames.fps - l.start_time) * frames.fps);
+    const file2 = seq2.files.get(seq2.firstNumber + idx2);
+    if (idx2 < 0 || src.frames !== null && idx2 >= src.frames || !file2) {
+      missing.push(compFrame);
+      continue;
+    }
+    files.push(file2);
+  }
+  if (missing.length) {
+    why.push(`${missing.length} frame(s) of the range are not on disk in ${seq2.dir} (first: comp frame ${missing[0]})`);
+    return fail7();
+  }
+  const isExr = ext2 === "exr";
+  return { mode: "direct", format: isExr ? "exr" : "png16", linear: isExr, ext: ext2, files, why: isExr ? "an EXR sequence is keyed scene-linear" : `a ${ext2.toUpperCase()} sequence is keyed as it is` };
+}
+function linkOrCopy(from, to) {
+  try {
+    fs79.linkSync(from, to);
+    return "link";
+  } catch {
+    fs79.copyFileSync(from, to);
+    return "copy";
+  }
+}
+function segIndex(compFrame, fps, startTime, segFps) {
+  return Math.round((compFrame / fps - startTime) * segFps);
+}
+function prepareSamHint(read4, frames, all, dir) {
+  const hl = read4.hint_layer;
+  const src = hl.source;
+  const what = `"${hl.name}"`;
+  if (!src || src.kind !== "file" || !src.file) throw new PlanarError("bad_args", `hint sam: ${what} has no picture on disk. It must be a '<name> SEG <obj>' layer ae_segment made.`);
+  const marker = path75.join(path75.dirname(path75.dirname(src.file)), SEG_MARKER);
+  if (!fs79.existsSync(marker)) throw new PlanarError("bad_args", `hint sam: ${what} is not an ae_segment layer (its folder has no ${SEG_MARKER}). Use hint first_frame with a layer that shows the shape instead.`);
+  if (hl.time_remap || Math.abs(hl.stretch - 100) > 1e-6) throw new PlanarError("bad_args", `hint sam: ${what} is ${hl.time_remap ? "time-remapped" : "time-stretched"}, so its files are not one per comp frame.`);
+  const seq2 = scanSequence(src.file);
+  if (!seq2) throw new PlanarError("bad_args", `hint sam: ${what}'s file name has no frame number.`);
+  const segFps = src.frame_rate ?? frames.fps;
+  const total2 = src.frames ?? seq2.files.size;
+  const fileAt = (compFrame) => {
+    const idx2 = segIndex(compFrame, frames.fps, hl.start_time, segFps);
+    if (idx2 < 0 || idx2 >= total2) return null;
+    return seq2.files.get(seq2.firstNumber + idx2) ?? null;
+  };
+  let firstFile = fileAt(frames.f0);
+  if (!firstFile && !all) throw new PlanarError("bad_args", `hint sam: ${what} has no matte on the run's first frame (${r420(frames.f0 / frames.fps)} s): it runs from ${r420(hl.start_time)} s. Start the range where the matte starts, or use hint_frames "all".`);
+  if (!firstFile) {
+    for (let k = 1; k < frames.n && !firstFile; k++) firstFile = fileAt(frames.f0 + k);
+    if (!firstFile) throw new PlanarError("bad_args", `hint sam: ${what} has no matte on any frame of the run (${r420(frames.f0 / frames.fps)} s to ${r420((frames.f0 + frames.n) / frames.fps)} s): it runs from ${r420(hl.start_time)} s. Move the range onto the layer.`);
+  }
+  const size = pngSize(firstFile);
+  if (!size || size.width !== read4.comp.width || size.height !== read4.comp.height) {
+    throw new PlanarError("bad_args", `hint sam: ${what}'s matte is ${size ? `${size.width}x${size.height}` : "not a readable PNG"} and the comp is ${read4.comp.width}x${read4.comp.height}: CorridorKey needs the hint the size of the frames.`);
+  }
+  fs79.mkdirSync(dir, { recursive: true });
+  if (!all) {
+    const first = path75.join(dir, "hint_first.png");
+    linkOrCopy(firstFile, first);
+    return { first, dir: null, describe: `${what}'s matte on the first frame (${r420(frames.f0 / frames.fps)} s)` };
+  }
+  let blank = null;
+  let empty = 0;
+  for (let k = 0; k < frames.n; k++) {
+    const src2 = fileAt(frames.f0 + k);
+    const to = path75.join(dir, hintName(k));
+    if (src2) linkOrCopy(src2, to);
+    else {
+      blank ??= import_pngjs13.PNG.sync.write(new import_pngjs13.PNG({ width: read4.comp.width, height: read4.comp.height }));
+      fs79.writeFileSync(to, blank);
+      empty++;
+    }
+  }
+  return { first: null, dir, describe: `${what}'s matte on every frame${empty ? ` (${empty} frame(s) outside the layer have an empty hint)` : ""}` };
+}
+function selectMasks(layer, mask) {
+  if (layer.masks.length === 0) throw new PlanarError("bad_args", `hint mask: "${layer.name}" has no masks. Draw a mask round the subject first, or use hint first_frame with a layer that shows the shape.`);
+  if (mask === void 0) return layer.masks.map((m) => m.index);
+  const hit = typeof mask === "number" ? layer.masks.filter((m) => m.index === mask) : layer.masks.filter((m) => m.name === mask);
+  if (hit.length === 0) throw new PlanarError("bad_args", `hint mask: "${layer.name}" has no mask ${typeof mask === "number" ? `number ${mask}` : `named "${mask}"`} (it has ${layer.masks.map((m) => `${m.index} "${m.name}"`).join(", ")}).`);
+  return hit.map((m) => m.index);
+}
+function isOurs3(dir) {
+  return fs79.existsSync(path75.join(dir, MARKER2));
+}
+function ourKeyFolders(plates, base) {
+  let names = [];
+  try {
+    names = fs79.readdirSync(plates);
+  } catch {
+    return [];
+  }
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} key( \\d+)?$`, "i");
+  return names.filter((n) => re.test(n)).map((n) => path75.join(plates, n)).filter(isOurs3);
+}
+function freshKeyFolder(plates, base, jobId, run2) {
+  for (let k = 1; k < 1e3; k++) {
+    const dir = path75.join(plates, keyFolderName(base, k));
+    if (fs79.existsSync(dir)) continue;
+    fs79.mkdirSync(dir, { recursive: true });
+    fs79.writeFileSync(path75.join(dir, MARKER2), JSON.stringify({ tool: TOOL7, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), plate: run2.plate, comp_id: run2.comp_id }));
+    return dir;
+  }
+  throw new PlanarError("refused", `Every folder name from '${keyFolderName(base, 1)}' to '${keyFolderName(base, 999)}' is taken in ${plates}.`);
+}
+function removeOurs2(dir) {
+  if (dir && isOurs3(dir)) fs79.rmSync(dir, { recursive: true, force: true });
+}
+function firstFileOf(out) {
+  const file2 = out.pattern.replace(/%0?(\d*)d/, (_m, w) => String(out.first).padStart(Number(w) || 0, "0"));
+  return path75.isAbsolute(file2) ? file2 : path75.join(out.dir, file2);
+}
+function readKeyStats(file2) {
+  if (!file2) return null;
+  let raw;
+  try {
+    raw = JSON.parse(fs79.readFileSync(file2, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const root = raw;
+  const COV = ["coverage", "alpha_mean", "mean_alpha", "alpha_coverage"];
+  const SEMI = ["semi", "semi_transparent", "semi_share", "soft", "soft_share"];
+  const CHG = ["change", "flicker", "delta", "diff", "temporal_change"];
+  const frames = root.frames ?? root.per_frame;
+  if (Array.isArray(frames)) {
+    const out = [];
+    for (const f of frames) {
+      if (!f || typeof f !== "object") continue;
+      const o = f;
+      const c = pick5(o, COV);
+      if (c === null) continue;
+      out.push({ coverage: c, semi: pick5(o, SEMI) ?? 0, change: pick5(o, CHG) ?? 0 });
+    }
+    return out.length ? out : null;
+  }
+  const arr = (names) => {
+    for (const n of names) {
+      const v = root[n] ?? (frames && typeof frames === "object" ? frames[n] : void 0);
+      if (Array.isArray(v) && v.every((x) => typeof x === "number")) return v;
+    }
+    return null;
+  };
+  const cov = arr(COV);
+  if (!cov || cov.length === 0) return null;
+  const semi = arr(SEMI);
+  const chg = arr(CHG);
+  return cov.map((c, i) => ({ coverage: c, semi: semi?.[i] ?? 0, change: chg?.[i] ?? 0 }));
+}
+function keyPictureChecks(stats, f0, fps) {
+  const t = (i) => r420((f0 + i) / fps);
+  const empty = stats.map((s, i) => s.coverage < EMPTY_BELOW ? i : -1).filter((i) => i >= 0);
+  const full = stats.map((s, i) => s.coverage > FULL_ABOVE ? i : -1).filter((i) => i >= 0);
+  const bad4 = empty.length + full.length;
+  const badShare = stats.length ? bad4 / stats.length : 0;
+  const matte = {
+    check: "matte",
+    verdict: badShare >= 0.9 ? "fail" : badShare > 0.25 ? "warn" : "pass",
+    summary: badShare >= 0.9 ? full.length > empty.length ? `The matte covers the whole picture on ${full.length} of ${stats.length} frames: the screen was kept, not keyed.` : `The matte is empty on ${empty.length} of ${stats.length} frames: nothing was kept.` : bad4 ? `${empty.length} frame(s) have an empty matte and ${full.length} a whole one, of ${stats.length}${badShare > 0.25 ? ": more than a quarter, so check the subject really leaves the shot" : ""}.` : `Every frame has a matte that is neither empty nor whole (the median covers ${r420(median13(stats.map((s) => s.coverage)) * 100)}% of the picture).`,
+    ...bad4 ? { worst_times: [...empty, ...full].sort((a, b) => a - b).slice(0, 5).map(t) } : {}
+  };
+  const kept = stats.map((s, i) => ({ s, i })).filter((x) => x.s.coverage >= EMPTY_BELOW && x.s.coverage <= FULL_ABOVE);
+  const soft = kept.map((x) => {
+    const opaque = Math.max(0, x.s.coverage - 0.5 * x.s.semi);
+    const all = x.s.semi + opaque;
+    return { i: x.i, v: all > 0 ? x.s.semi / all : 0 };
+  });
+  const softMed = median13(soft.map((x) => x.v));
+  const core2 = kept.length ? {
+    check: "solid_core",
+    verdict: softMed > SOFT_FAIL ? "fail" : softMed > SOFT_WARN ? "warn" : "pass",
+    summary: softMed > SOFT_WARN ? `The matte is mostly semi-transparent (${r420(softMed * 100)}% of the subject's pixels, median): no solid core, so the key found no definite subject. Try a hint, or check the plate's screen is evenly lit.` : `The subject has a solid core: ${r420((1 - softMed) * 100)}% of its pixels are fully opaque (median).`,
+    ...softMed > SOFT_WARN ? { worst_times: [...soft].sort((a, b) => b.v - a.v).slice(0, 5).map((x) => t(x.i)) } : {}
+  } : { check: "solid_core", verdict: "not_verified", not_measurable: true, summary: "No frame has a subject to judge a core on." };
+  const rel = kept.filter((x) => x.i > 0).map((x) => ({ i: x.i, v: x.s.change / Math.max(x.s.coverage, 0.01) }));
+  const relMed = median13(rel.map((x) => x.v));
+  const spikes = rel.filter((x) => x.v > Math.max(4 * relMed, 0.1)).sort((a, b) => b.v - a.v);
+  const flicker = rel.length ? {
+    check: "flicker",
+    verdict: relMed > FLICKER_FAIL ? "fail" : relMed > FLICKER_WARN || spikes.length > 0 ? "warn" : "pass",
+    summary: relMed > FLICKER_WARN ? `The matte changes by ${r420(relMed * 100)}% of its own size from one frame to the next (median): more than motion explains. It flickers.` : spikes.length ? `${spikes.length} frame(s) change much more than their neighbours (worst at ${t(spikes[0].i)} s): a pop in the matte.` : `The matte is steady: it changes by ${r420(relMed * 100)}% of its own size a frame (median).`,
+    ...spikes.length || relMed > FLICKER_WARN ? { worst_times: (spikes.length ? spikes : [...rel].sort((a, b) => b.v - a.v)).slice(0, 5).map((x) => t(x.i)) } : {}
+  } : { check: "flicker", verdict: "not_verified", not_measurable: true, summary: "Fewer than two frames have a subject, so there is no change to measure." };
+  const checks = [matte, core2, flicker];
+  return { verdict: overallVerdict(checks), checks, range: [t(0), t(stats.length - 1)], frames_checked: stats.length };
+}
+function keyReport(p, layers) {
+  const worst = p.checks.filter((c) => c.verdict === "fail" || c.verdict === "warn").map((c) => c.summary);
+  const where = layers.length ? ` The layer${layers.length > 1 ? "s" : ""} ${layers.join(", ")} ${layers.length > 1 ? "are" : "is"} in the comp.` : "";
+  if (p.verdict === "pass") return `CorridorKey's matte passed its checks (a matte on every frame, a solid core, steady).${where} Look at the review sheet before relying on it.`;
+  if (p.verdict === "warn") return `The key is in the comp, with a warning: ${worst.join(" ")}${where} Look at the review sheet.`;
+  return `The key is in the comp, but it did not pass: ${worst.join(" ") || "the matte could not be checked."}${where} Look at the review sheet, then try a hint, a different despill, or ae_key_greenscreen.`;
+}
+function keyMismatches2(after, want) {
+  const m = [];
+  if (!after) return m;
+  const folder = normPath5(want.folder).replace(/\/?$/, "/");
+  const plateIndex = after.layer.index;
+  for (const kind of ["cutout", "matte"]) {
+    const w = want[kind];
+    const rows = after.existing.filter((e) => e.kind === kind);
+    if (!w) {
+      if (rows.length) m.push({ path: `layers.${kind}`, expected: "none", actual: rows.map((r) => r.name), message: `A ${kind} layer is in the comp that this run did not make: ${rows.map((r) => r.name).join(", ")}` });
+      continue;
+    }
+    if (rows.length !== 1) {
+      m.push({ path: `layers.${kind}`, expected: w.name, actual: rows.map((r) => r.name), message: rows.length ? `${rows.length} layers are named '${w.name}'` : `The '${w.name}' layer is not in the comp` });
+      continue;
+    }
+    const row = rows[0];
+    const wantOn = kind === "cutout" ? want.cutoutOn : false;
+    expectThat(m, row.enabled === wantOn, `layers.${kind}.enabled`, wantOn, row.enabled, `'${row.name}' is switched ${row.enabled ? "on" : "off"}, not ${wantOn ? "on" : "off"}`);
+    const onFirst = row.start_time <= want.start + 1e-6 && row.start_time > want.start - 0.5 / want.fps;
+    expectThat(m, onFirst, `layers.${kind}.start_time`, want.start, row.start_time, `'${row.name}' does not start on the run's first frame`);
+    expectThat(m, row.index < plateIndex, `layers.${kind}.index`, `above ${after.layer.name}`, row.index, `'${row.name}' is not above the plate`);
+    if (row.source) {
+      if (typeof row.source.frames === "number") expectThat(m, row.source.frames === w.frames, `layers.${kind}.frames`, w.frames, row.source.frames, `'${row.name}''s sequence has another number of frames`);
+      if (row.source.frame_rate !== null) expectThat(m, Math.abs(row.source.frame_rate - want.fps) < 1e-3, `layers.${kind}.frame_rate`, want.fps, row.source.frame_rate, `'${row.name}' is not conformed to the comp's frame rate`);
+      if (row.source.file) expectThat(m, normPath5(row.source.file).startsWith(folder), `layers.${kind}.file`, want.folder, row.source.file, `'${row.name}' reads another folder`);
+    }
+    expectThat(m, row.ours, `layers.${kind}.ours`, true, row.ours, `'${row.name}' does not read a sequence of this tool's`);
+    if (kind === "matte") {
+      const tm = after.layer.track_matte;
+      expectThat(m, !!tm && tm.id === row.id && tm.is_alpha, "plate.track_matte", `${row.name} (alpha)`, tm ? `${tm.name}${tm.is_alpha ? " (alpha)" : ""}` : null, `The plate's track matte is not '${row.name}' as an alpha matte`);
+    }
+  }
+  if (want.plateEnabled !== null) expectThat(m, after.layer.enabled === want.plateEnabled, "plate.enabled", want.plateEnabled, after.layer.enabled, `The plate is switched ${after.layer.enabled ? "on" : "off"}, not ${want.plateEnabled ? "on" : "off"}`);
+  return m;
+}
+function failureMessage(code, message) {
+  const known = FAILURES[code];
+  return known ? `${known} (${message})` : message;
+}
+function sizeRefusal(size, comp, what) {
+  if (!size || size.width === comp.width && size.height === comp.height) return null;
+  return `${what} rendered ${size.width}x${size.height} but the comp is ${comp.width}x${comp.height}: the frames must be the comp's size, or the keyed layer would be mis-sized. Set the comp's resolution to Full (the Resolution menu in the Composition panel) and run again. Nothing was changed.`;
+}
+function createKeyTools(options = {}) {
+  const jobs3 = options.jobs ?? new SegmentJobs();
+  const ck = {
+    root: options.ck?.root ?? defaultRoot,
+    installed: options.ck?.installed ?? defaultInstalled,
+    start: options.ck?.start ?? ((req, hooks) => startCkKey(req, { queue: gpuQueue(), onEvent: hooks.onEvent }))
+  };
+  function discard(job) {
+    try {
+      job.data.endUse();
+      dropWork(job.data);
+      removeOurs2(job.data.runDir);
+    } catch {
+    }
+  }
+  function dropWork(d) {
+    for (const dir of [d.inputDir, d.hintDir, path75.join(d.jobDir, "tmp")]) {
+      try {
+        fs79.rmSync(dir, { recursive: true, force: true });
+      } catch {
+      }
+    }
+  }
+  function progressOf(job) {
+    const p = job.progress;
+    if (!p) return null;
+    return { phase: p.phase, done: p.done, total: p.total, seconds: Math.round((Date.now() - job.started) / 1e3) };
+  }
+  async function renderAlone(ctx, o) {
+    const run2 = await compPlateRun(ctx, {
+      toolName: TOOL7,
+      label: o.label,
+      compId: o.compId,
+      expect: o.expect,
+      anyPixelAspect: true,
+      maxRenders: o.times.length + 10,
+      maxSeconds: o.maxSeconds,
+      prepare: async (opId, info) => {
+        const read4 = await readHost9(ctx, opId, "layer", "keyRead", { comp_id: o.compId, layer: { id: o.layerId } });
+        const l = read4.layer;
+        if (!l.has_video) return { refuse: { ok: false, error: "bad_args", message: `Layer "${l.name}" has no video, so it cannot be rendered.` } };
+        info.show.splice(0, info.show.length, { index: l.index, id: l.id });
+        return { prep: { layer: l } };
+      },
+      body: async (env, prep) => {
+        fs79.mkdirSync(o.dir, { recursive: true });
+        {
+          const id = `${env.opId}_copyprep`;
+          beginInflight({ ...env.note, opId: id });
+          try {
+            await env.ctx.bridge.evalRaw({
+              id,
+              script: buildJsxCall("keyPrepareCopy", { copy_id: env.plateId, layer_index: prep.layer.index, layer_name: prep.layer.name, keep: o.solo && o.solo.length ? o.solo : null, effects_off: o.effectsOff === true, expect: env.expect }),
+              label: `${TOOL7} copy`,
+              mutates: true,
+              toolName: TOOL7
+            });
+          } finally {
+            endInflight(id);
+          }
+        }
+        const t0 = Date.now();
+        let size = null;
+        for (let i = 0; i < o.times.length; i++) {
+          if (env.budget.exhausted()) return { rendered: i, budget: true, seconds: (Date.now() - t0) / 1e3, size };
+          const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: env.plateId, time: o.times[i], frameIndex: i, framesDir: env.framesDir, toolName: TOOL7 });
+          env.budget.spend();
+          if (!size) size = pngSize(shot.path);
+          moveFile2(shot.path, path75.join(o.dir, o.nameOf(i)));
+          await yieldLoop12();
+        }
+        return { rendered: o.times.length, budget: false, seconds: (Date.now() - t0) / 1e3, size };
+      }
+    });
+    if (run2.refused) return { refused: run2.refused };
+    const tail = { temp_comp: run2.temp ? { copy_removed: run2.temp.removed, ...run2.temp.error ? { error: run2.temp.error } : {} } : null, checkpoint: run2.checkpoint, receipt: run2.receipt, ...run2.sessionFields };
+    const v = run2.value;
+    return { tail, rendered: v?.rendered ?? 0, size: v?.size ?? null, seconds: v?.seconds ?? 0, budget: v?.budget ?? false, bodyError: v ? null : run2.bodyError ?? "the frames were not rendered" };
+  }
+  function outputFiles2(d, r) {
+    const out = {};
+    for (const kind of d.outputs) {
+      const o = r.outputs?.[kind];
+      if (!o) continue;
+      out[kind] = { first: firstFileOf(o), frames: o.count, dir: o.dir };
+    }
+    return out;
+  }
+  async function findWritten(job, ctx) {
+    const d = job.data;
+    let read4;
+    try {
+      read4 = await readHost9(ctx, ctx.bridge.newOpId(), "recheck", "keyRead", { comp_id: d.compId, layer: { id: d.plate.id }, names: d.names, folder_name: SEG_FOLDER_NAME });
+    } catch {
+      return null;
+    }
+    const folder = normPath5(d.runDir).replace(/\/?$/, "/");
+    const rows = d.outputs.map((k) => read4.existing.find((e) => e.kind === k && e.ours && e.source?.file && normPath5(e.source.file).startsWith(folder)));
+    if (!rows.every((r) => r)) return null;
+    const found = rows;
+    const mismatches = keyMismatches2(read4, wantOf(d, job.result));
+    return {
+      applied: true,
+      outcome: "applied",
+      already_applied: true,
+      layers: found.map((l) => ({ kind: l.kind, id: l.id, name: l.name, index: l.index, enabled: l.enabled })),
+      sequences: found.map((l) => ({ kind: l.kind, id: l.source?.id ?? 0, name: l.source?.name ?? l.name, file: l.source?.file ?? null, frames: l.source?.frames ?? d.frames })),
+      removed_layers: [],
+      removed_items: [],
+      folder: read4.folder ? { ...read4.folder, created: false } : void 0,
+      receipt: buildReceipt({ before: null, after: read4, customMismatches: mismatches })
+    };
+  }
+  function wantOf(d, r) {
+    const files = outputFiles2(d, r);
+    return {
+      cutout: d.outputs.includes("cutout") ? { name: d.names.cutout, frames: files.cutout?.frames ?? d.frames } : null,
+      matte: d.outputs.includes("matte") ? { name: d.names.matte, frames: files.matte?.frames ?? d.frames } : null,
+      start: d.f0 / d.fps,
+      fps: d.fps,
+      folder: d.runDir,
+      cutoutOn: d.cutoutOn,
+      plateEnabled: d.plateEnabled
+    };
+  }
+  async function writeRun(job, args, ctx) {
+    const d = job.data;
+    const r = job.result;
+    const files = outputFiles2(d, r);
+    const missing = [];
+    for (const kind of d.outputs) {
+      const f = files[kind];
+      if (!f) missing.push(`the ${kind} sequence is not in the helper's answer`);
+      else if (!fs79.existsSync(f.first)) missing.push(`the first ${kind} frame is not on disk (${f.first})`);
+      else if (f.frames !== d.frames) missing.push(`the ${kind} sequence has ${f.frames} frames, not ${d.frames}`);
+    }
+    if (missing.length) {
+      return { ok: false, state: "done", job_id: job.id, error: "write_failed", message: `The key finished but its output is not usable: ${missing.join("; ")}. Run again.` };
+    }
+    const label2 = `${TOOL7}(${d.compId}) write`;
+    let written;
+    try {
+      const already = d.writeMaybeApplied ? await findWritten(job, ctx) : null;
+      written = already ?? await runGuardedWrite(ctx, {
+        toolName: TOOL7,
+        label: label2,
+        expect: { project_path: args.expect.project_path, comp_id: d.compId },
+        compId: d.compId,
+        read: () => ({ host: "keyRead", args: { comp_id: d.compId, layer: { id: d.plate.id }, names: d.names, folder_name: SEG_FOLDER_NAME } }),
+        write: {
+          host: "keyApply",
+          args: {
+            comp_id: d.compId,
+            plate_id: d.plate.id,
+            names: d.names,
+            ...files.cutout ? { cutout: { first_file: files.cutout.first, frames: files.cutout.frames } } : {},
+            ...files.matte ? { matte: { first_file: files.matte.first, frames: files.matte.frames } } : {},
+            mode: d.mode,
+            fps: d.fps,
+            // exact, never rounded: a layer that starts a hair after its first frame is off on it
+            start_time: d.f0 / d.fps,
+            pixel_aspect: d.pixelAspect,
+            cutout_on: d.cutoutOn,
+            plate_enabled: d.plateEnabled,
+            replace_existing: d.replaceExisting,
+            folder_name: SEG_FOLDER_NAME
+          },
+          timeoutMs: SLOW_TIMEOUT_MS
+        },
+        check: (_b, after) => keyMismatches2(after, wantOf(d, r))
+      });
+    } catch (err) {
+      const kind = err instanceof BridgeError ? err.kind : "write_failed";
+      const outcome = err?.outcome;
+      if ((err instanceof BridgeError || outcome !== void 0) && outcome !== "not_applied") d.writeMaybeApplied = true;
+      return { ok: false, state: "done", job_id: job.id, error: kind, message: `The key finished but its layers were not written: ${errMessage19(err)} Call again with this job_id to write them.`, key_folder: d.runDir };
+    }
+    d.writeMaybeApplied = false;
+    pruneJobs(d.root, KEEP_JOBS2, jobs3.list().filter((j) => j.state === "running" || jobs3.isHeld(j.id)).map((j) => j.id));
+    const earlier = ourKeyFolders(d.plates, d.fileBase).filter((p) => normPath5(p) !== normPath5(d.runDir));
+    const layers = written.layers ?? [];
+    const layerNames2 = layers.map((l) => `'${l.name}'`);
+    const notes = [...d.notes];
+    if (d.format === "exr") notes.push("The EXR sequence is scene-linear with straight alpha. Its colour interpretation is not scriptable: if it looks wrong, set the footage's colour profile to the plate's (Interpret Footage > Color Management).");
+    if (written.plate?.cleared_matte) notes.push(`The plate's track matte '${written.plate.cleared_matte}' (from the earlier run) was removed with its layer.`);
+    if (written.plate?.previous_matte && d.outputs.includes("matte")) notes.push(`The plate already had a track matte, '${written.plate.previous_matte.name}': it is replaced by the keyed matte (undo the write to get it back).`);
+    if (d.outputs.includes("cutout") && d.outputs.includes("matte") && d.plateEnabled === false) notes.push("The plate is off and the cut-out is on; the plate is also matted by the keyed matte, so switching the plate back on shows the keyed plate instead of the cut-out (switch the cut-out off then).");
+    if (earlier.length) notes.push(`This plate's earlier key folders are kept (undo and saved versions of the project may read them); delete them by hand once nothing needs them: ${earlier.join(", ")}.`);
+    const base = {
+      ok: true,
+      tool: TOOL7,
+      state: "written",
+      job_id: job.id,
+      plate: d.plate.name,
+      outputs: d.outputs,
+      layers,
+      frames: d.frames,
+      range: [r420(d.f0 / d.fps), r420((d.f0 + d.frames - 1) / d.fps)],
+      input: d.input,
+      hint: d.hint,
+      colour: d.format === "exr" ? "scene-linear EXR in and out, straight alpha, despilled" : "16-bit PNG, display-coded (sRGB), straight alpha, despilled",
+      device: r.device ?? null,
+      ...typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {},
+      ...typeof r.seconds === "number" ? { seconds: r.seconds } : {},
+      ...r.chunk !== void 0 ? { profile: { chunk: r.chunk, stride: r.stride, low_vram: r.low_vram, budget_gb: r.budget_gb } } : {},
+      review_path: r.review_path ?? null,
+      stats_path: r.stats_path ?? null,
+      key_folder: d.runDir,
+      ...d.render ? { render: d.render } : {},
+      write: written,
+      checkpoint: written.checkpoint,
+      next: [
+        "Look at review_path: four frames spread over the shot, each row the plate, the matte and the cut-out over a checker. Check the hair, the edge and the spill before using the layer.",
+        d.outputs.includes("matte") ? "The matte layer is the plate's ALPHA track matte: to use it for something else, ae_set_track_matte." : "A softer or harder edge is a different despill or hint; the cut-out layer is plain footage, so Levels or ae_matte_check work on it.",
+        "If the key took the wrong thing or missed some, run again with replace_existing and a hint (first_frame, sam from an ae_segment layer, or mask). For a quick key with AE's own Keylight, ae_key_greenscreen."
+      ],
+      notes
+    };
+    const stats = readKeyStats(r.stats_path);
+    if (!stats) {
+      return { ...base, picture: null, report_to_user: `The key is in the comp as ${layerNames2.join(", ")}; its statistics were not available, so the matte was not checked by number. Look at the review sheet.` };
+    }
+    const picture = keyPictureChecks(stats, d.f0, d.fps);
+    return withPicture(base, picture, keyReport(picture, layerNames2), { undoLabel: UNDO_LABEL });
+  }
+  async function respond2(job, args, ctx, extra2 = {}) {
+    const d = job.data;
+    if (job.state === "running") {
+      const pos = d.run ? d.run.position() : null;
+      const gpu = d.run?.gpu() ?? null;
+      return {
+        ok: true,
+        state: "running",
+        job_id: job.id,
+        frames: d.frames,
+        progress: progressOf(job),
+        ...gpu ? { gpu: gpu.name, gpu_uuid: gpu.uuid } : {},
+        ...pos !== null && pos > 0 ? { waiting_for_gpu: { position: pos } } : {},
+        message: pos !== null && pos > 0 ? `CorridorKey is waiting for a free GPU (${pos} run(s) ahead). Call ae_key again with action status and job_id "${job.id}" to wait for it and write the layers.` : `CorridorKey is keying ${d.frames} frames in the background (After Effects is free). Call ae_key again with action status and job_id "${job.id}" to wait for it and write the layers.`,
+        ...extra2
+      };
+    }
+    if (job.state !== "done") {
+      const err = job.error ?? { code: "failed", message: "the run failed" };
+      return { ok: false, state: job.state, job_id: job.id, error: err.code, message: err.code === "cancelled" ? "The run was cancelled: nothing was written, and its frames and output were deleted." : failureMessage(err.code, err.message), ...extra2 };
+    }
+    if (d.final) return { ...d.final, already_written: true };
+    if (!d.writing) {
+      if (d.cancelRequested) {
+        discard(job);
+        jobs3.release(job.id);
+        return { ok: false, state: "done", job_id: job.id, error: "cancelled", cancelled: true, written: false, message: "A cancel was requested as the run finished: nothing was written, and its output was deleted. Start the run again.", ...extra2 };
+      }
+      if (args.replace_existing !== void 0) d.replaceExisting = args.replace_existing;
+      d.writing = writeRun(job, args, ctx).then(
+        (res) => {
+          if (res.ok === true || res.applied === true) {
+            d.final = res;
+            jobs3.release(job.id);
+            d.endUse();
+          }
+          d.writing = null;
+          return res;
+        },
+        (err) => {
+          d.writing = null;
+          throw err;
+        }
+      );
+    }
+    return { ...await d.writing, ...extra2 };
+  }
+  function launch(job, req) {
+    const d = job.data;
+    let handle;
+    try {
+      handle = ck.start(req, {
+        onEvent: (ev) => {
+          if (ev.event === "progress") jobs3.progress(job.id, { phase: String(ev.phase ?? ""), done: Number(ev.done ?? 0), total: Number(ev.total ?? 0) });
+          else if (ev.event === "phase" && typeof ev.phase === "string") jobs3.progress(job.id, { phase: ev.phase, done: 0, total: d.frames });
+        }
+      });
+    } catch (err) {
+      discard(job);
+      jobs3.finish(job.id, "failed", { error: { code: "failed", message: errMessage19(err) } });
+      return;
+    }
+    d.run = handle;
+    const beat = setInterval(() => {
+      try {
+        const t = /* @__PURE__ */ new Date();
+        fs79.utimesSync(d.inputDir, t, t);
+      } catch {
+      }
+    }, 5 * 6e4);
+    beat.unref?.();
+    handle.promise.then(
+      (m) => {
+        clearInterval(beat);
+        dropWork(d);
+        if (m.ok) {
+          const end = d.endUse;
+          const expiry = setTimeout(end, HOLD_MAX_MS);
+          expiry.unref?.();
+          d.endUse = () => {
+            clearTimeout(expiry);
+            end();
+          };
+          jobs3.finish(job.id, "done", { result: m, hold: true });
+          return;
+        }
+        d.endUse();
+        removeOurs2(d.runDir);
+        jobs3.finish(job.id, m.error === "cancelled" ? "cancelled" : "failed", { error: { code: m.error, message: m.message } });
+      },
+      (err) => {
+        clearInterval(beat);
+        d.endUse();
+        dropWork(d);
+        removeOurs2(d.runDir);
+        const code = err?.code;
+        jobs3.finish(job.id, d.cancelRequested ? "cancelled" : "failed", { error: { code: d.cancelRequested ? "cancelled" : typeof code === "string" ? code : "failed", message: errMessage19(err) } });
+      }
+    );
+  }
+  async function newRun(args, ctx) {
+    const root = ck.root(ctx);
+    const moving2 = moveRefusal(root);
+    if (moving2) return { ok: false, error: "folder_moving", message: `${moving2} Nothing was changed.` };
+    const jobId = newKeyJobId();
+    const endUse = beginRootUse(root, `ae_key job ${jobId}`);
+    const held = { job: false };
+    try {
+      return await startRun(args, ctx, root, jobId, endUse, held);
+    } finally {
+      if (!held.job) endUse();
+    }
+  }
+  async function startRun(args, ctx, root, jobId, endUse, held) {
+    const compId = args.comp_id;
+    const layerSel = args.layer;
+    const inst = ck.installed(root);
+    if (!inst.ok) {
+      return { ok: false, error: "corridorkey_missing", message: `CorridorKey is not available: ${inst.why} Only the person can install it, in the panel: ${CK_PANEL_STEPS} Tell them that; no tool installs CorridorKey. ae_key_greenscreen (After Effects' own Keylight) works without it. Nothing was changed.`, panel_steps: CK_PANEL_STEPS };
+    }
+    const plates = platesFolderFor(args.expect.project_path);
+    const opId0 = ctx.bridge.newOpId();
+    const first = await queued(
+      ctx,
+      `${TOOL7}(${compId}) read`,
+      opId0,
+      async () => readHost9(ctx, opId0, "read", "keyRead", {
+        comp_id: compId,
+        layer: layerSel,
+        ...args.hint === "first_frame" || args.hint === "sam" ? { hint_layer: args.hint_layer } : {}
+      })
+    );
+    const plate = first.layer;
+    if (!plate.has_video) return { ok: false, error: "bad_args", message: `Layer "${plate.name}" has no video, so there is nothing to key. Nothing was changed.` };
+    if (!plate.source || plate.source.kind === "other") return { ok: false, error: "bad_args", message: `Layer "${plate.name}" has no picture source (a camera, light or text layer). Pick the footage layer with the green screen. Nothing was changed.` };
+    const plan2 = planKeyFrames(first, args.range, args.max_frames);
+    const names = { cutout: `${plate.name} KEY`, matte: `${plate.name} KEY MATTE` };
+    const outputs = args.outputs === "both" ? ["cutout", "matte"] : [args.outputs];
+    const again = await queued(ctx, `${TOOL7}(${compId}) read`, opId0, async () => readHost9(ctx, opId0, "existing", "keyRead", { comp_id: compId, layer: { id: plate.id }, names, folder_name: SEG_FOLDER_NAME }));
+    const clash = again.existing.filter((e) => !e.ours);
+    if (clash.length) return { ok: false, error: "bad_args", message: `${clash.map((c) => `'${c.name}'`).join(", ")} is in the comp but ae_key did not make it: rename it, or key another plate. Nothing was changed.` };
+    if (again.existing.length && !args.replace_existing) {
+      return { ok: false, error: "bad_args", message: `${again.existing.map((l) => `'${l.name}'`).join(", ")} ${again.existing.length === 1 ? "is" : "are"} already in the comp from an earlier key of this plate: pass replace_existing (they and their footage go), or key another plate. Nothing was changed.` };
+    }
+    if (again.existing.some((e) => e.locked)) return { ok: false, error: "bad_args", message: `An earlier key layer is locked (${again.existing.filter((e) => e.locked).map((e) => `'${e.name}'`).join(", ")}): unlock it first. Nothing was changed.` };
+    if (plate.locked) return { ok: false, error: "bad_args", message: `The plate layer "${plate.name}" is locked: the write switches it and sets its track matte, so unlock it first. Nothing was changed.` };
+    const dir = jobDir(root, jobId);
+    const inputDir = path75.join(dir, "input");
+    const hintDir = path75.join(dir, "hint");
+    const cleanup = () => {
+      try {
+        fs79.rmSync(dir, { recursive: true, force: true });
+      } catch {
+      }
+    };
+    const decided = decideInput(first, plan2, args.hint);
+    const times = Array.from({ length: plan2.n }, (_, k) => (plan2.f0 + k) / plan2.fps);
+    let renderInfo = null;
+    let tail = {};
+    let ext2 = "png";
+    if (decided.mode === "direct") {
+      ext2 = decided.ext === "jpeg" || decided.ext === "jpg" ? "jpg" : decided.ext;
+      fs79.mkdirSync(inputDir, { recursive: true });
+      let copied = 0;
+      try {
+        decided.files.forEach((f, i) => {
+          if (linkOrCopy(f, path75.join(inputDir, inputName(i, ext2))) === "copy") copied++;
+        });
+      } catch (err) {
+        cleanup();
+        return { ok: false, error: "failed", message: `The plate's frames could not be linked into the job folder: ${errMessage19(err)}. Nothing was changed.` };
+      }
+      if (copied) renderInfo = { copied_frames: copied, note: "The plate is on another volume than the AI models folder, so its frames were copied." };
+    } else {
+      if (!plate.enabled && !plate.has_video) return { ok: false, error: "bad_args", message: "The plate has no video. Nothing was changed." };
+      const rendered = await renderAlone(ctx, { label: `${TOOL7}(${compId}) render`, compId, expect: args.expect, layerId: plate.id, times, dir: inputDir, nameOf: (i) => inputName(i, "png"), maxSeconds: args.max_seconds });
+      if ("refused" in rendered) {
+        cleanup();
+        return rendered.refused;
+      }
+      tail = rendered.tail;
+      const wrongSize = sizeRefusal(rendered.size, first.comp, "The plate");
+      if (wrongSize) {
+        cleanup();
+        return { ok: false, error: "render_failed", message: wrongSize, ...tail };
+      }
+      if (rendered.bodyError || rendered.budget) {
+        cleanup();
+        const fit = Math.max(1, Math.floor(rendered.rendered * 0.9));
+        return rendered.budget ? { ok: false, error: "render_budget", message: `Rendered ${rendered.rendered} of ${plan2.n} frames in ${args.max_seconds} s, the most one call renders for (it holds the AE queue). Narrow range to about ${fit} frames per run${args.max_seconds < 540 ? " or raise max_seconds (up to 540)" : ""}.`, rendered: rendered.rendered, frames: plan2.n, ...tail } : { ok: false, error: "render_failed", message: rendered.bodyError, ...tail };
+      }
+      renderInfo = { frames: plan2.n, seconds: Math.round(rendered.seconds * 10) / 10, size: rendered.size };
+    }
+    let hintPrep = null;
+    let hintInfo = { hint: "none" };
+    try {
+      if (args.hint === "sam") {
+        hintPrep = prepareSamHint(first, plan2, args.hint_frames === "all", hintDir);
+      } else if (args.hint === "first_frame" || args.hint === "mask") {
+        const id = args.hint === "first_frame" ? first.hint_layer.id : plate.id;
+        const solo = args.hint === "mask" ? selectMasks(plate, args.mask) : null;
+        const all = args.hint === "mask" && args.hint_frames === "all";
+        const hintTimes = all ? times : [times[0]];
+        const rendered = await renderAlone(ctx, { label: `${TOOL7}(${compId}) hint`, compId, expect: args.expect, layerId: id, times: hintTimes, dir: hintDir, nameOf: (i) => all ? hintName(i) : "hint_first.png", maxSeconds: args.max_seconds, solo: solo && solo.length < plate.masks.length ? solo : null, effectsOff: args.hint === "mask" });
+        if ("refused" in rendered) {
+          cleanup();
+          return rendered.refused;
+        }
+        tail = { ...tail, hint_render: rendered.tail };
+        const wrongSize = sizeRefusal(rendered.size, first.comp, "The hint");
+        if (wrongSize) {
+          cleanup();
+          return { ok: false, error: "render_failed", message: wrongSize, ...tail };
+        }
+        if (rendered.bodyError || rendered.budget) {
+          cleanup();
+          return { ok: false, error: rendered.budget ? "render_budget" : "render_failed", message: rendered.bodyError ?? `The hint frames were not all rendered in ${args.max_seconds} s: use hint_frames first, or narrow range.`, ...tail };
+        }
+        hintPrep = {
+          first: all ? null : path75.join(hintDir, "hint_first.png"),
+          dir: all ? hintDir : null,
+          describe: args.hint === "first_frame" ? `"${first.hint_layer.name}"'s alpha on the first frame` : `the plate's ${solo && solo.length < plate.masks.length ? `mask${solo.length > 1 ? "s" : ""} ${solo.join(", ")}` : "masks"} rendered as alpha${all ? " on every frame" : " on the first frame"}`
+        };
+      }
+    } catch (err) {
+      cleanup();
+      if (err instanceof PlanarError) return { ok: false, error: err.code, message: `${err.message} Nothing was changed.` };
+      throw err;
+    }
+    if (hintPrep) hintInfo = { hint: args.hint, what: hintPrep.describe, frames: hintPrep.dir ? plan2.n : 1, quality: args.hint_quality ?? defaultHintQuality(Boolean(hintPrep.dir)) };
+    let runDir;
+    try {
+      runDir = freshKeyFolder(plates, fileSafe2(plate.name), jobId, { plate: plate.name, comp_id: compId });
+    } catch (err) {
+      cleanup();
+      return { ok: false, error: err instanceof PlanarError ? err.code : "failed", message: errMessage19(err), ...tail };
+    }
+    const inputInfo = decided.mode === "direct" ? { mode: "direct", frames: "the plate's own files, linked", format: decided.format, linear: decided.linear, why: decided.why } : { mode: "render", format: "png16", why: decided.why.length ? decided.why : ["the plate is rendered alone in comp space"] };
+    const notes = [];
+    if (decided.mode === "direct" && (plate.effects > 0 || plate.masks.length > 0) && args.hint !== "mask") notes.push(`The plate's own ${[plate.effects ? `${plate.effects} effect(s)` : "", plate.masks.length ? `${plate.masks.length} mask(s)` : ""].filter(Boolean).join(" and ")} are not in what CorridorKey saw: it keyed the source frames. The keyed layer is a copy of the plate without them.`);
+    if (plan2.clamped) notes.push("The range was cut to the plate layer's own in and out points.");
+    if (decided.mode === "render") notes.push("The plate was rendered in comp space (8-bit, through the project's colour management), so the keyed layer is a plain comp-sized layer.");
+    if (plate.transform && decided.mode === "direct" && !plate.transform.identity) notes.push("The keyed layer is a duplicate of the plate with the keyed sequence in place of its picture, so it follows the plate's transform and parent.");
+    const data = {
+      projectPath: args.expect.project_path,
+      compId,
+      plate: { id: plate.id, name: plate.name },
+      names,
+      fileBase: fileSafe2(plate.name),
+      outputs,
+      fps: plan2.fps,
+      f0: plan2.f0,
+      frames: plan2.n,
+      pixelAspect: Number(first.comp.pixel_aspect) || 1,
+      cutoutOn: outputs.includes("cutout"),
+      plateEnabled: outputs.includes("cutout") && args.plate !== "keep" ? false : null,
+      replaceExisting: args.replace_existing === true,
+      root,
+      jobDir: dir,
+      inputDir,
+      hintDir,
+      runDir,
+      plates,
+      mode: decided.mode,
+      format: decided.format,
+      linear: decided.linear,
+      input: inputInfo,
+      hint: hintInfo,
+      render: renderInfo,
+      run: null,
+      endUse,
+      cancelRequested: false,
+      writing: null,
+      final: null,
+      writeMaybeApplied: false,
+      notes
+    };
+    const job = jobs3.create("key", data, jobId);
+    held.job = true;
+    launch(job, {
+      root,
+      jobId,
+      input: inputDir,
+      output: runDir,
+      format: decided.format,
+      linear: decided.linear,
+      outputs,
+      despill: args.despill,
+      hintFirst: hintPrep?.first ?? null,
+      hintDir: hintPrep?.dir ?? null,
+      hintQuality: args.hint_quality ?? defaultHintQuality(Boolean(hintPrep?.dir)),
+      fps: plan2.fps,
+      temp: path75.join(dir, "tmp"),
+      lowVram: args.low_vram,
+      review: path75.join(dir, "review.png"),
+      stats: path75.join(dir, "stats.json"),
+      name: fileSafe2(plate.name),
+      ...args.gpu ? { prefer: args.gpu } : {}
+    });
+    await jobs3.wait(job.id, args.wait_s);
+    return respond2(job, args, ctx, { input: inputInfo, hint: hintInfo, ...renderInfo ? { render: renderInfo } : {}, ...tail });
+  }
+  async function continueRun(args, ctx) {
+    const job = jobs3.get(args.job_id);
+    if (!job || job.kind !== "key") return { ok: false, error: "unknown_job", message: `No ae_key run ${args.job_id} (runs live in memory until the panel restarts). Start it again.` };
+    if (job.data.projectPath !== args.expect.project_path) {
+      return { ok: false, error: "guard", message: `Run ${job.id} belongs to ${job.data.projectPath}, not ${args.expect.project_path}. Open that project, or start a new run.` };
+    }
+    if ((args.action ?? "status") === "cancel") {
+      if (job.state === "running") {
+        job.data.cancelRequested = true;
+        job.data.run?.cancel();
+        await jobs3.wait(job.id, Math.min(args.wait_s, 15));
+      }
+      if (job.state === "done") {
+        if (!job.data.final && job.data.cancelRequested) {
+          discard(job);
+          jobs3.release(job.id);
+          return { ok: true, state: "done", job_id: job.id, cancelled: true, written: false, message: "The run finished as the cancel arrived; nothing is written, and its output was deleted. Start the run again." };
+        }
+        return job.data.final ? { ok: true, state: "written", job_id: job.id, cancelled: false, message: "The run had already been written; cancel changes nothing (its layers are in the comp: undo that step in After Effects to remove them)." } : { ok: true, state: "done", job_id: job.id, cancelled: false, written: false, message: "The run had already finished; nothing was written. Call again with action status and this job_id to write its layers, or leave it." };
+      }
+      if (job.state === "cancelled") return { ok: true, state: "cancelled", job_id: job.id, cancelled: true, written: false, message: "The run was cancelled: nothing was written, and its frames and output were deleted." };
+      return respond2(job, args, ctx);
+    }
+    await jobs3.wait(job.id, args.wait_s);
+    return respond2(job, args, ctx);
+  }
+  return [
+    {
+      name: TOOL7,
+      description: "Key a green or blue screen plate with CorridorKey 2.0 (Corridor Digital's AI keyer), run on this machine's NVIDIA GPU: nothing is uploaded. It keeps hair, motion blur and semi-transparent edges that a chroma key loses, and despills the subject. Use ae_key when the key matters and a few minutes of GPU time a hundred frames are fine: hair, smoke, glass, a screen that is uneven or has wrinkles, a subject in a green costume detail. Use ae_key_greenscreen (After Effects' own Keylight, seconds, no GPU, works on any machine, with a measured check) for a quick key, a preview, an even well-lit screen, or when CorridorKey is not installed. CorridorKey is installed only by the person, in the panel (settings gear menu > AI models > CorridorKey: tick its licence and press Install; it needs an NVIDIA RTX 30-series or newer with 8 GB or more of card memory, and downloads about 8 GB). Without it the answer is corridorkey_missing with those steps: tell them, and never try to install it; use ae_key_greenscreen meanwhile. start (comp_id, layer): the plate's frames go straight to CorridorKey when the layer is an EXR / PNG / JPG file sequence with no time remap or stretch (an EXR plate is keyed scene-linear and comes back as EXR); otherwise (a movie, a precomp, a retimed or stretched layer, or a hint on a layer that is moved or scaled) the plate is rendered alone in comp space from a temporary copy of the comp and keyed as 16-bit PNG. The result's `input` says which and why. The job runs in the background, one to a GPU (a second job waits its turn, also across After Effects windows): the call waits up to wait_s (default 45), then returns state 'running' and a job_id; call again with action 'status' and that job_id (and expect) to wait and write the layers; action 'cancel' stops it. A long run is minutes to an hour: tell the user before waiting. outputs: cutout (default) adds '<plate> KEY', the keyed subject with straight alpha, above the plate, and switches the plate off (plate 'keep' leaves it on); matte adds '<plate> KEY MATTE', switched off, as the plate's ALPHA track matte, so the plate keeps its own picture and effects; both makes both. The layers go in one guarded write with a read-back and the sequences into 'Chroma/MCP/<project> plates/<plate> key/'; a run again writes a new folder and, with replace_existing, replaces the layers. A plain screen needs no hint. When the first try keys the wrong thing or misses part of the subject, add a hint: hint first_frame with hint_layer (a layer whose alpha marks the subject on the first frame), hint sam with an ae_segment SEG layer (its matte on disk; hint_frames 'all' for every frame), or hint mask for the plate's own masks. The result gives review_path (four frames spread over the shot: plate, matte and cut-out over a checker: look at it, or show the user) and a picture check from the keyer's own statistics (a matte that is not empty or whole, a solid core, no flicker): a failed check means the layers are in the project and need fixing or the user's word, never a retry of the write. A saved project is needed. At most max_frames frames a run (default 1500). A GPU out of memory is answered with what to change (low_vram, a shorter range). Folders can be moved only while no key or install runs. " + AGENT_SAFETY_GUIDANCE,
+      schema: AeKeySchema,
+      handler: async (args, ctx) => {
+        try {
+          if (args.job_id !== void 0 || args.action !== void 0 && args.action !== "start") {
+            if (args.job_id === void 0) return { ok: false, error: "bad_args", message: `${args.action} needs job_id.` };
+            return await continueRun(args, ctx);
+          }
+          return await newRun(args, ctx);
+        } catch (err) {
+          if (err instanceof PlanarError || err instanceof KeyRefusal) return { ok: false, error: err.code, message: `${err.message} Nothing was changed.` };
+          throw err;
+        }
+      }
+    }
+  ];
+}
+function moveFile2(from, to) {
+  try {
+    fs79.renameSync(from, to);
+  } catch (err) {
+    if (err.code !== "EXDEV") throw err;
+    fs79.copyFileSync(from, to);
+    fs79.rmSync(from, { force: true });
+  }
+}
+var crypto24, fs79, path75, import_pngjs13, TOOL7, MAX_FRAMES_CAP, DEFAULT_MAX_FRAMES, MARKER2, KEEP_JOBS2, SEG_MARKER, UNDO_LABEL, r420, errMessage19, yieldLoop12, normPath5, HINT_QUALITY_FIRST, HINT_QUALITY_EVERY_FRAME, AeKeySchema, KeyRefusal, DIRECT_EXTS, inputName, hintName, keyFolderName, pick5, median13, EMPTY_BELOW, FULL_ABOVE, SOFT_WARN, SOFT_FAIL, FLICKER_WARN, FLICKER_FAIL, FAILURES, keyAiTools;
+var init_key_ai = __esm({
+  "src/tools/ext/key-ai.ts"() {
+    "use strict";
+    crypto24 = __toESM(require("node:crypto"), 1);
+    fs79 = __toESM(require("node:fs"), 1);
+    path75 = __toESM(require("node:path"), 1);
+    import_pngjs13 = __toESM(require_png(), 1);
+    init_zod();
+    init_host();
+    init_jsx();
+    init_receipts();
+    init_picture_verdict();
+    init_activity();
+    init_ck_manifest();
+    init_ck_run();
+    init_gpu_queue();
+    init_jobs();
+    init_paths2();
+    init_common();
+    init_session();
+    init_frames();
+    init_patchfit();
+    init_planar();
+    init_track();
+    init_segment();
+    init_write_runner();
+    TOOL7 = "ae_key";
+    MAX_FRAMES_CAP = 6e3;
+    DEFAULT_MAX_FRAMES = 1500;
+    MARKER2 = ".chroma-key.json";
+    KEEP_JOBS2 = 5;
+    SEG_MARKER = ".chroma-segment.json";
+    UNDO_LABEL = "Chroma AE MCP: key";
+    r420 = (v) => Math.round(v * 1e4) / 1e4;
+    errMessage19 = (err) => err instanceof Error ? err.message : String(err);
+    yieldLoop12 = () => new Promise((r) => setImmediate(r));
+    normPath5 = (p) => {
+      const s = p.replace(/\\/g, "/");
+      return process.platform === "win32" ? s.toLowerCase() : s;
+    };
+    HINT_QUALITY_FIRST = 0.95;
+    HINT_QUALITY_EVERY_FRAME = 0.75;
+    AeKeySchema = external_exports.object({
+      expect: ExpectSchema,
+      action: external_exports.enum(["start", "status", "cancel"]).optional().describe("start (default without job_id): key a plate. status (default with job_id): wait for a run and write its layers when it is done. cancel: stop a run."),
+      comp_id: external_exports.number().int().optional().describe("The comp the plate is in. Needed to start."),
+      layer: LayerSelectorSchema.optional().describe("The green or blue screen plate layer (id, index or name). Needed to start."),
+      job_id: external_exports.string().min(1).max(100).optional().describe("status or cancel: the run's job_id (from start)."),
+      hint: external_exports.enum(["none", "first_frame", "sam", "mask"]).default("none").describe("Where the subject is, roughly, for CorridorKey (most plates need none; use one when the subject is small, there are other people or props in front of the screen, or the first try keyed the wrong thing). first_frame: `hint_layer`'s picture alpha at the first frame, as the layer renders, its own effects included (any layer that shows a white shape or matte, e.g. a shape layer you drew round the subject). sam: `hint_layer` is an ae_segment SEG layer, whose matte on disk is read on the first frame or, with hint_frames 'all', on every frame. mask: the plate's own masks, rendered as alpha with the plate's effects switched off in the temporary copy (`mask` picks some), first frame or every frame."),
+      hint_layer: LayerSelectorSchema.optional().describe("hint first_frame: the layer whose alpha is the hint. hint sam: the '<name> SEG <obj>' layer ae_segment made."),
+      hint_frames: external_exports.enum(["first", "all"]).optional().describe("hint sam or mask: 'first' (default) gives CorridorKey the first frame's matte, which it carries through the shot; 'all' gives it a matte on every frame (a subject that moves a lot, or is not in the first frame)."),
+      mask: external_exports.union([external_exports.number().int().min(1), external_exports.string().min(1)]).optional().describe("hint mask: the plate's mask, by 1-based index or name. Default: all of the plate's masks."),
+      hint_quality: external_exports.number().min(0).max(1).optional().describe(`How far CorridorKey trusts the hint, 0 to 1. Default ${HINT_QUALITY_FIRST} for a first-frame hint: only the first frame is hinted, so a rough hand-drawn shape is fine and it still finds the real edge. Default ${HINT_QUALITY_EVERY_FRAME} for a hint on every frame (hint_frames 'all'): the key follows such a hint closely, and higher trust copies its outline (a SAM matte's smooth edge loses the hair). Lower values let the hint go: at 0.5 it no longer keeps other people or props out.`),
+      outputs: external_exports.enum(["cutout", "matte", "both"]).default("cutout").describe("cutout: a layer of the keyed subject (straight alpha, despilled) above the plate. matte: a switched-off matte layer, set as the plate's ALPHA track matte (the plate keeps its own picture and colour work). both: both layers."),
+      despill: external_exports.number().min(0).max(1).default(0.5).describe("How much green or blue spill is removed from the subject, 0 to 1. Default 0.5."),
+      plate: external_exports.enum(["hide", "keep"]).default("hide").describe("With a cutout: 'hide' (default) switches the plate off, as the cutout replaces it; 'keep' leaves it on."),
+      range: external_exports.object({ start: external_exports.number().min(0).optional(), end: external_exports.number().min(0).optional() }).optional().describe("The comp seconds to key, first and last frame. Default: the plate layer's own in and out points."),
+      max_frames: external_exports.number().int().min(1).max(MAX_FRAMES_CAP).default(DEFAULT_MAX_FRAMES).describe(`The most frames this run may key (default ${DEFAULT_MAX_FRAMES}, at most ${MAX_FRAMES_CAP}): a longer range is refused before anything is rendered.`),
+      gpu: external_exports.string().min(1).max(100).optional().describe("Which GPU: an nvidia-smi UUID or a part of its name. Default: the fastest free card; two After Effects never put two jobs on one card."),
+      low_vram: external_exports.enum(["auto", "on", "off"]).default("auto").describe("auto (default): CorridorKey picks chunk sizes from the free video memory. on: smaller chunks, slower, less memory (when the card is shared or a run ran out of memory)."),
+      replace_existing: external_exports.boolean().optional().describe("Replace this plate's earlier KEY layers (and their footage when nothing else uses it). Default false: earlier layers stop the run before anything is done."),
+      wait_s: external_exports.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
+      max_seconds: external_exports.number().min(10).max(540).default(540).describe("The most seconds one call renders for when frames have to be rendered (it holds the AE queue). Default 540.")
+    }).superRefine((v, ctx) => {
+      const issue2 = (message, p = []) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, path: p, message });
+      const action = v.action ?? (v.job_id !== void 0 ? "status" : "start");
+      if (action !== "start") {
+        if (v.job_id === void 0) issue2(`${action} needs job_id: the run's id from start.`, ["job_id"]);
+        return;
+      }
+      if (v.job_id !== void 0) issue2("start does not take a job_id: leave it out, or use action status.", ["job_id"]);
+      if (v.comp_id === void 0 || v.layer === void 0) issue2("start needs comp_id and layer: the comp and the green screen plate layer.");
+      if (v.range?.start !== void 0 && v.range.end !== void 0 && v.range.end < v.range.start) issue2("range.end is before range.start.", ["range", "end"]);
+      if ((v.hint === "first_frame" || v.hint === "sam") && v.hint_layer === void 0) issue2(`hint ${v.hint} needs hint_layer.`, ["hint_layer"]);
+      if (v.hint === "mask" && v.hint_layer !== void 0) issue2("hint mask uses the plate's own masks: leave hint_layer out.", ["hint_layer"]);
+      if (v.hint === "none" && (v.hint_layer !== void 0 || v.mask !== void 0 || v.hint_frames !== void 0 || v.hint_quality !== void 0)) issue2("hint_layer, hint_frames, mask and hint_quality go with a hint: set hint to first_frame, sam or mask.", ["hint"]);
+      if (v.hint === "first_frame" && v.hint_frames === "all") issue2("hint first_frame is the first frame only. For a matte on every frame use sam (an ae_segment layer) or mask.", ["hint_frames"]);
+      if (v.mask !== void 0 && v.hint !== "mask") issue2("mask goes with hint mask.", ["mask"]);
+      if (v.plate === "keep" && v.outputs === "matte") issue2("plate applies to a cutout: with outputs matte the plate stays on, matted.", ["plate"]);
+    });
+    KeyRefusal = class extends Error {
+      constructor(code, message) {
+        super(message);
+        this.code = code;
+        this.name = "KeyRefusal";
+      }
+      code;
+    };
+    DIRECT_EXTS = ["exr", "png", "jpg", "jpeg"];
+    inputName = (i, ext2) => `f_${String(i).padStart(5, "0")}.${ext2}`;
+    hintName = (i) => `h_${String(i).padStart(5, "0")}.png`;
+    keyFolderName = (base, k) => k <= 1 ? `${base} key` : `${base} key ${k}`;
+    pick5 = (o, names) => {
+      for (const n of names) {
+        const v = o[n];
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+      }
+      return null;
+    };
+    median13 = (v) => {
+      if (!v.length) return 0;
+      const s = [...v].sort((a, b) => a - b);
+      const m = Math.floor(s.length / 2);
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    };
+    EMPTY_BELOW = 2e-3;
+    FULL_ABOVE = 0.995;
+    SOFT_WARN = 0.35;
+    SOFT_FAIL = 0.6;
+    FLICKER_WARN = 0.12;
+    FLICKER_FAIL = 0.25;
+    FAILURES = {
+      cuda_missing: "CorridorKey needs an NVIDIA GPU with CUDA (an RTX 30-series or newer) and none was usable. Nothing was written.",
+      weights_missing: `CorridorKey's model files are missing from its folder. Only the person can repair it: ${CK_PANEL_STEPS} Nothing was written.`,
+      out_of_memory: "The GPU ran out of memory. Close other GPU work (a second After Effects render, another AI job), or run again with low_vram on, a shorter range, or a smaller comp; the card may be too small for this resolution. Nothing was written.",
+      bad_input: "CorridorKey could not read the frames it was given. Nothing was written."
+    };
+    keyAiTools = createKeyTools();
+  }
+});
+
 // src/tools/ext/segment-setup.ts
 function defaultInstallModels(seg) {
   const m = seg?.model ?? DEFAULT_SEGMENT_MODEL;
@@ -103555,7 +105722,7 @@ function defaultInstallModels(seg) {
 }
 function sameDir(a, b) {
   const norm5 = (p) => {
-    const r = path71.resolve(p);
+    const r = path76.resolve(p);
     return process.platform === "win32" || process.platform === "darwin" ? r.toLowerCase() : r;
   };
   return norm5(a) === norm5(b);
@@ -103617,7 +105784,7 @@ function createSegmentSetupTools(options = {}) {
   const workers = options.workers ?? (() => segmentWorkers());
   const onShutdown = options.onShutdown ?? onSegmentShutdown;
   const records = /* @__PURE__ */ new Map();
-  let shutdownHooked = false;
+  let shutdownHooked2 = false;
   const helperPath = () => options.helper !== void 0 ? options.helper : locateHelper();
   const installOpts = () => ({ lockDir: options.lockDir, deps: options.installDeps, timeouts: options.timeouts });
   const platform = () => options.installDeps?.platform ?? process.platform;
@@ -103654,7 +105821,7 @@ function createSegmentSetupTools(options = {}) {
     if (!o) {
       return {
         ok: true,
-        tool: TOOL7,
+        tool: TOOL8,
         action: "install",
         state: "running",
         job_id: rec.job.id,
@@ -103669,7 +105836,7 @@ function createSegmentSetupTools(options = {}) {
       if (rec.python) notes.push(`The segment.python setting (${rec.python}) is set: ae_segment runs that Python, not this install, until the user removes the setting from settings.json.`);
       return {
         ok: true,
-        tool: TOOL7,
+        tool: TOOL8,
         action: "install",
         state: o.already_installed ? "already_installed" : o.stopped_after ? "stopped" : "installed",
         job_id: rec.job.id,
@@ -103691,7 +105858,7 @@ function createSegmentSetupTools(options = {}) {
     if (err.code === "cancelled") {
       return {
         ok: false,
-        tool: TOOL7,
+        tool: TOOL8,
         action: "install",
         state: "cancelled",
         error: "cancelled",
@@ -103705,7 +105872,7 @@ function createSegmentSetupTools(options = {}) {
     const preflight = err.step === "preflight";
     return {
       ok: false,
-      tool: TOOL7,
+      tool: TOOL8,
       action: "install",
       state: preflight ? "refused" : "failed",
       error: err.code,
@@ -103755,7 +105922,7 @@ function createSegmentSetupTools(options = {}) {
     if (w.settingsError) next.push(`settings.json could not be read (${w.settingsError}): the segment settings from before that edit apply. Tell the user; the file is theirs to fix.`);
     return {
       ok: true,
-      tool: TOOL7,
+      tool: TOOL8,
       action: "status",
       folder: w.root,
       state: st.state,
@@ -103797,12 +105964,14 @@ function createSegmentSetupTools(options = {}) {
   async function install(args, ctx) {
     if (args.job_id !== void 0) {
       const rec2 = records.get(args.job_id);
-      if (!rec2) return { ok: false, tool: TOOL7, error: "unknown_job", message: `No install job ${args.job_id} (jobs live in memory until the panel restarts). ae_segment_setup { action: "status" } shows the runtime's state.` };
+      if (!rec2) return { ok: false, tool: TOOL8, error: "unknown_job", message: `No install job ${args.job_id} (jobs live in memory until the panel restarts). ae_segment_setup { action: "status" } shows the runtime's state.` };
       await waitFor(rec2, args.wait_s);
       return report2(rec2);
     }
     const w = where(ctx);
     const helper = helperPath();
+    const moving2 = moveRefusal(w.root, platform());
+    if (moving2) return { ok: false, tool: TOOL8, action: "install", error: "folder_moving", folder: w.root, message: `${moving2} Nothing was installed.` };
     const running2 = api.runningInstall(w.root, platform());
     if (running2?.state === "running") {
       const rec2 = records.get(running2.id);
@@ -103810,14 +105979,14 @@ function createSegmentSetupTools(options = {}) {
         await waitFor(rec2, args.wait_s);
         return report2(rec2, { already_running: true });
       }
-      return { ok: true, tool: TOOL7, action: "install", state: "running", already_running: true, folder: w.root, progress: progressView(running2), message: "An install into this folder is already running." };
+      return { ok: true, tool: TOOL8, action: "install", state: "running", already_running: true, folder: w.root, progress: progressView(running2), message: "An install into this folder is already running." };
     }
     const models = args.models ?? defaultInstallModels(w.seg);
     if (w.seg?.allow_install !== true) {
       const plan2 = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device }).catch(() => null);
       return {
         ok: false,
-        tool: TOOL7,
+        tool: TOOL8,
         action: "install",
         state: "refused",
         error: "install_not_allowed",
@@ -103829,11 +105998,11 @@ function createSegmentSetupTools(options = {}) {
     if (args.user_confirmed !== true) {
       const plan2 = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device });
       if (!plan2.ok) {
-        return { ok: false, tool: TOOL7, action: "install", state: "refused", error: plan2.refusal?.code ?? "refused", message: `${plan2.refusal?.message ?? "The install cannot run here."} Nothing was downloaded.`, install: planView(plan2) };
+        return { ok: false, tool: TOOL8, action: "install", state: "refused", error: plan2.refusal?.code ?? "refused", message: `${plan2.refusal?.message ?? "The install cannot run here."} Nothing was downloaded.`, install: planView(plan2) };
       }
       return {
         ok: false,
-        tool: TOOL7,
+        tool: TOOL8,
         action: "install",
         error: "user_confirmation_required",
         message: `Nothing was installed. Ask the user in the chat first (never in After Effects: no dialog, no panel): ${plan2.summary} Call again with user_confirmed: true only once they said yes in this conversation.`,
@@ -103844,11 +106013,11 @@ function createSegmentSetupTools(options = {}) {
     try {
       job = api.startInstall(w.root, helper, { ...installOpts(), models, device: args.device, reinstall: args.reinstall });
     } catch (err) {
-      if (err instanceof InstallError && err.code === "install_running") return { ok: true, tool: TOOL7, action: "install", state: "running", already_running: true, folder: w.root, message: err.message };
+      if (err instanceof InstallError && err.code === "install_running") return { ok: true, tool: TOOL8, action: "install", state: "running", already_running: true, folder: w.root, message: err.message };
       throw err;
     }
-    if (!shutdownHooked) {
-      shutdownHooked = true;
+    if (!shutdownHooked2) {
+      shutdownHooked2 = true;
       onShutdown(() => {
         api.killInstallsSync();
       });
@@ -103861,14 +106030,14 @@ function createSegmentSetupTools(options = {}) {
     const w = where(ctx);
     const running2 = api.runningInstall(w.root, platform());
     if (!running2 || running2.state !== "running") {
-      return { ok: true, tool: TOOL7, action: "cancel", cancelled: false, folder: w.root, message: "No install is running in this folder.", ...running2 ? { last: progressView(running2) } : {} };
+      return { ok: true, tool: TOOL8, action: "cancel", cancelled: false, folder: w.root, message: "No install is running in this folder.", ...running2 ? { last: progressView(running2) } : {} };
     }
     const r = await api.cancelInstall(w.root, { platform: platform(), waitMs: Math.min(Math.max(args.wait_s, 1), MAX_JOB_WAIT_S) * 1e3 });
     const p = r.progress;
     const done = p?.state !== "running";
     return {
       ok: true,
-      tool: TOOL7,
+      tool: TOOL8,
       action: "cancel",
       cancelled: r.cancelled,
       folder: w.root,
@@ -103879,14 +106048,16 @@ function createSegmentSetupTools(options = {}) {
   async function remove(args, ctx) {
     const w = where(ctx);
     const scope = w.seg?.python ? "managed" : "all";
+    const moving2 = moveRefusal(w.root, platform());
+    if (moving2) return { ok: false, tool: TOOL8, action: "remove", error: "folder_moving", folder: w.root, message: `${moving2} Nothing was deleted.` };
     if (scope === "all" && await api.sam3Installed(w.root, options.installDeps)) {
-      return { ok: false, tool: TOOL7, action: "remove", error: "sam3_remove_in_panel", folder: w.root, message: `${SAM3_REMOVE_IN_PANEL_MESSAGE} SAM 3 is installed in ${w.root}, and removing the runtime would delete it too: ask the person to remove SAM 3 in the panel first, then call remove again.` };
+      return { ok: false, tool: TOOL8, action: "remove", error: "sam3_remove_in_panel", folder: w.root, message: `${SAM3_REMOVE_IN_PANEL_MESSAGE} SAM 3 is installed in ${w.root}, and removing the runtime would delete it too: ask the person to remove SAM 3 in the panel first, then call remove again.` };
     }
     const what = scope === "managed" ? "the managed Python, packages and caches (the segment.python setting is set: the weights it uses stay)" : "the Python, the packages, the weights, the run files and the logs";
     if (args.user_confirmed !== true) {
       return {
         ok: false,
-        tool: TOOL7,
+        tool: TOOL8,
         action: "remove",
         error: "user_confirmation_required",
         folder: w.root,
@@ -103896,21 +106067,21 @@ function createSegmentSetupTools(options = {}) {
     }
     const running2 = api.runningInstall(w.root, platform());
     if (running2?.state === "running") {
-      return { ok: false, tool: TOOL7, action: "remove", error: "install_running", folder: w.root, message: `An install is running into ${w.root} (job ${running2.id}): cancel it first (action "cancel").` };
+      return { ok: false, tool: TOOL8, action: "remove", error: "install_running", folder: w.root, message: `An install is running into ${w.root} (job ${running2.id}): cancel it first (action "cancel").` };
     }
     const helpers = workersFor(w.root);
     if (helpers.some((h) => h.busy)) {
-      return { ok: false, tool: TOOL7, action: "remove", error: "segment_running", folder: w.root, message: "An ae_segment run is using the helper now: wait for it to end (or stop it with ae_segment job_id + cancel), then remove." };
+      return { ok: false, tool: TOOL8, action: "remove", error: "segment_running", folder: w.root, message: "An ae_segment run is using the helper now: wait for it to end (or stop it with ae_segment job_id + cancel), then remove." };
     }
     for (const h of helpers) await h.stop();
     const out = await api.removeRuntime(w.root, { scope, deps: options.installDeps });
     if (!out.ok) {
-      return { ok: false, tool: TOOL7, action: "remove", error: out.error?.code ?? "failed", message: out.error?.message ?? "Nothing was deleted.", folder: w.root, scope, ...out.kept.length ? { kept: out.kept } : {} };
+      return { ok: false, tool: TOOL8, action: "remove", error: out.error?.code ?? "failed", message: out.error?.message ?? "Nothing was deleted.", folder: w.root, scope, ...out.kept.length ? { kept: out.kept } : {} };
     }
     const nothing = out.removed.length === 0;
     return {
       ok: true,
-      tool: TOOL7,
+      tool: TOOL8,
       action: "remove",
       folder: w.root,
       scope,
@@ -103924,7 +106095,7 @@ function createSegmentSetupTools(options = {}) {
   }
   return [
     {
-      name: TOOL7,
+      name: TOOL8,
       description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. The person installs SAM themselves with the panel's own button (settings (gear) menu \u2192 SAM \u2192 Install): tell them that first. `install` here works only where the person set `segment.allow_install` in settings.json by hand (a machine nobody opens the panel on; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0) is not installed or removed by this tool: `install` with `sam3` in `models` refuses with `sam3_install_in_panel` before anything is downloaded, `remove` refuses with `sam3_remove_in_panel` while SAM 3 is installed. Tell the user where the button is: panel settings \u2192 SAM \u2192 tick the SAM 3 licence \u2192 Install, or Add SAM 3 when SAM 2.1 is installed (no Hugging Face account needed; it downloads a public, unmodified copy of Meta's files). `status` shows under `sam3` whether it is installed, its revision, size, source and licence. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args, ctx) => {
@@ -103932,7 +106103,7 @@ function createSegmentSetupTools(options = {}) {
           const install_ = args.action === "install";
           return {
             ok: false,
-            tool: TOOL7,
+            tool: TOOL8,
             action: args.action,
             state: "refused",
             error: install_ ? "sam3_install_in_panel" : "sam3_remove_in_panel",
@@ -103942,7 +106113,7 @@ function createSegmentSetupTools(options = {}) {
         if ((args.action === "install" || args.action === "remove") && instanceId() !== null) {
           return {
             ok: false,
-            tool: TOOL7,
+            tool: TOOL8,
             action: args.action,
             error: "fleet_instance",
             message: `This is a hidden instance of a Chroma AE fleet, and the segmentation runtime is shared by every After Effects on this machine: ${args.action === "install" ? "installing" : "removing"} it from here could corrupt it for the others. Tell the user to ${args.action} it from their own After Effects (not a fleet instance); action "status" works here and shows what is installed. Nothing was changed.`
@@ -103956,13 +106127,14 @@ function createSegmentSetupTools(options = {}) {
     }
   ];
 }
-var path71, TOOL7, SETUP_MODELS, SAM3_INSTALL_IN_PANEL_MESSAGE, SAM3_REMOVE_IN_PANEL_MESSAGE, AeSegmentSetupSchema, gb3, mb, segmentSetupTools;
+var path76, TOOL8, SETUP_MODELS, SAM3_INSTALL_IN_PANEL_MESSAGE, SAM3_REMOVE_IN_PANEL_MESSAGE, AeSegmentSetupSchema, gb3, mb, segmentSetupTools;
 var init_segment_setup = __esm({
   "src/tools/ext/segment-setup.ts"() {
     "use strict";
-    path71 = __toESM(require("node:path"), 1);
+    path76 = __toESM(require("node:path"), 1);
     init_zod();
     init_install();
+    init_activity();
     init_jobs();
     init_manifest2();
     init_paths2();
@@ -103970,7 +106142,7 @@ var init_segment_setup = __esm({
     init_worker();
     init_settings();
     init_common();
-    TOOL7 = "ae_segment_setup";
+    TOOL8 = "ae_segment_setup";
     SETUP_MODELS = ["tiny", "small", "base-plus", "large", "sam3"];
     SAM3_INSTALL_IN_PANEL_MESSAGE = `SAM 3 is not installed by this tool: the person installs it themselves in the panel, after accepting Meta's licence (panel settings \u2192 SAM \u2192 tick the SAM 3 licence \u2192 Install). ${SAM3_PANEL_STEPS} Tell them that, and do not try another way. Nothing was downloaded. SAM 2.1 installs through this tool as before (leave sam3 out of models).`;
     SAM3_REMOVE_IN_PANEL_MESSAGE = "SAM 3 is removed in the panel only (panel settings \u2192 SAM \u2192 Remove SAM 3). Nothing was deleted.";
@@ -104098,14 +106270,14 @@ function referencesToRenamed(expressions, renames) {
 function renamedReferenceWarnings(expressions, renames, names) {
   const out = [];
   if (!names || names.truncated) return out;
-  const current = { comp: new Set(names.comp), footage: new Set(names.footage) };
+  const current2 = { comp: new Set(names.comp), footage: new Set(names.footage) };
   const to = new Map(renames.map((r) => [`${r.kind}:${r.from}`, r.to]));
   for (const ex of expressions) {
     if (!ex.enabled) continue;
     if (ex.text_truncated && out.length < MAX_WARNINGS3) out.push(warnPartial(ex));
     for (const ref3 of findItemReferences(ex.text)) {
       const renamedTo = to.get(`${ref3.kind}:${ref3.name}`);
-      if (renamedTo === void 0 || current[ref3.kind].has(ref3.name)) continue;
+      if (renamedTo === void 0 || current2[ref3.kind].has(ref3.name)) continue;
       if (out.length >= MAX_WARNINGS3) return out;
       out.push({
         comp_id: ex.comp_id,
@@ -104262,7 +106434,7 @@ function pickOpFields(v) {
 }
 function opProblems(op) {
   const out = [];
-  const bad4 = (message, path86) => out.push({ message, path: path86 });
+  const bad4 = (message, path92) => out.push({ message, path: path92 });
   const allowed = new Set(ACTION_FIELDS[op.action]);
   for (const k of ALL_OP_FIELDS) {
     if (!allowed.has(k) && op[k] !== void 0) bad4(`${k} does not apply to the ${op.action} action.`, k);
@@ -104316,9 +106488,9 @@ function idsOfOps(ops) {
   return [...new Set(ids)].slice(0, 500);
 }
 function lastPerId(list3) {
-  const last = /* @__PURE__ */ new Map();
-  list3.forEach((x, i) => last.set(x.id, i));
-  return list3.map((x, i) => ({ x, i })).filter((e) => last.get(e.x.id) === e.i);
+  const last2 = /* @__PURE__ */ new Map();
+  list3.forEach((x, i) => last2.set(x.id, i));
+  return list3.map((x, i) => ({ x, i })).filter((e) => last2.get(e.x.id) === e.i);
 }
 function projectItemsMismatches(beforeRaw, afterRaw, w, ops) {
   const m = [];
@@ -104551,7 +106723,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("true: report what would be made and every refusal, change nothing. Default false, except deep duplicates (default true)."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path86) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path86] });
+      const bad4 = (message, path92) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path92] });
       if (v.duration !== void 0 && v.duration_frames !== void 0) bad4("Give duration (seconds) or duration_frames, not both.", "duration_frames");
       if (v.bg_color !== void 0 && parseBgColor(v.bg_color) === null) bad4("bg_color must be [r, g, b] in 0..1 or '#rrggbb'.", "bg_color");
       if (v.mode === "new") {
@@ -104625,7 +106797,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("Default TRUE: report the plan and every refusal and change nothing. Pass false to apply it."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path86) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path86 });
+      const bad4 = (message, path92) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path92 });
       const flatKeys = ALL_OP_FIELDS.filter((k) => v[k] !== void 0);
       if (v.ops !== void 0) {
         if (v.action !== void 0 || flatKeys.length > 0) bad4("Give ops or a single action with its fields, not both.", ["ops"]);
@@ -106030,7 +108202,7 @@ var init_layerops = __esm({
       expect: ExpectSchema
     });
     AeLayerOpsSchema = BaseObject.superRefine((v, ctx) => {
-      const bad4 = (message, path86) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path86 ? [path86] : void 0 });
+      const bad4 = (message, path92) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path92 ? [path92] : void 0 });
       const allowed = new Set(ACTION_FIELDS2[v.action]);
       for (const key of ALL_ACTION_FIELDS) {
         if (!allowed.has(key) && v[key] !== void 0) bad4(`${key} does not apply to the ${v.action} action.`, key);
@@ -106264,8 +108436,8 @@ function transformMismatches(op, beforeRaw, afterRaw, written) {
   if (!before || !after || !Array.isArray(w.targets) || w.no_op) return m;
   const find = (r, t) => r.properties.find((p) => keyOf4(p.layer_id, p.path, p.follower) === keyOf4(t.layer_id, t.path, t.follower));
   const ctx = { snap: w.snap, frame_duration: w.frame_duration, span: w.span, pivot: w.pivot };
-  const push2 = (path86, expected, actual, message) => {
-    if (m.length < MAX_MISMATCHES2) m.push({ path: path86, expected, actual, message });
+  const push2 = (path92, expected, actual, message) => {
+    if (m.length < MAX_MISMATCHES2) m.push({ path: path92, expected, actual, message });
   };
   const source = w.targets.find((t) => t.role === "source");
   for (const t of w.targets) {
@@ -106444,7 +108616,7 @@ var init_timeline = __esm({
     });
     readOf5 = (v) => v && typeof v === "object" && Array.isArray(v.properties) ? v : null;
     closeNumber = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
-    keyOf4 = (layerId, path86, follower) => `${layerId}|${path86.join("")}|${follower ?? ""}`;
+    keyOf4 = (layerId, path92, follower) => `${layerId}|${path92.join("")}|${follower ?? ""}`;
     transformTool = {
       name: "ae_keyframes_transform",
       description: "Retime keyframes without losing anything: shift (seconds or frames), scale time around a pivot, reverse, move so the first key lands at a time, or copy to another property (optionally relative to its value). Targets are {layer, path} pairs, or keys: 'selected' for the keys selected in the timeline (resolved to explicit properties and indexes; check them in the dry run). A filter narrows to a time range or key indexes. All moved keys move together as one block (a reverse mirrors the whole span, move_to puts the earliest key at the time), across every target. AE has no move-key call, so each property's keys are rebuilt: value, in and out interpolation, ease per dimension, spatial tangents, continuity, auto-bezier, roving, label and selection are kept; a reverse swaps in and out (and flips the sign of ease speed on non-spatial one-, two- and three-dimensional properties; spatial, Color and Shape speeds have no sign and stay as they are), a scale divides ease speed by the factor and keeps influence. Moved keys snap to whole frames unless snap is false. Two keys landing on one frame, a locked layer, a keyframe-less target or a property with over 500 keys are refused before anything changes. A separated Position (X/Y/Z) moves per dimension. Warns about expressions that read key(n) / nearestKey, roving keys (AE retimes those), and keys landing outside the comp. dry_run returns the planned times per key. The read-back (a separate evalScript) compares each key's time (roving keys excepted: AE retimes those), value, interpolation, eases and tangents. expect is required unless dry_run. " + AGENT_SAFETY_GUIDANCE,
@@ -107188,7 +109360,7 @@ function compSettingsMismatches(args, beforeRaw, afterRaw, written) {
   }
   return m;
 }
-var infoOf4, Color3, ANCHORS, CompSizeSchema, CompDurationSchema, CompSettingsValuesSchema, GuideOpSchema, AeCompSettingsSchema, AeGetCompSettingsSchema, BOOL_KEYS, INT_KEYS, FRAME_KEYS, sameList2, layerMap2, rounded, needsLayerState, slowEdit, keysOf, pick5, stripLayerState, compsettingsTools;
+var infoOf4, Color3, ANCHORS, CompSizeSchema, CompDurationSchema, CompSettingsValuesSchema, GuideOpSchema, AeCompSettingsSchema, AeGetCompSettingsSchema, BOOL_KEYS, INT_KEYS, FRAME_KEYS, sameList2, layerMap2, rounded, needsLayerState, slowEdit, keysOf, pick6, stripLayerState, compsettingsTools;
 var init_compsettings = __esm({
   "src/tools/ext/compsettings.ts"() {
     "use strict";
@@ -107318,7 +109490,7 @@ var init_compsettings = __esm({
       if (args.guides && args.guides.length > 0) keys.push("guides");
       return keys;
     };
-    pick5 = (w, keys) => {
+    pick6 = (w, keys) => {
       const out = {};
       for (const k of keys) if (w[k] !== void 0) out[k] = w[k];
       return out;
@@ -107366,7 +109538,7 @@ var init_compsettings = __esm({
             settings: stripLayerState(after),
             guide_api: w.guide_api,
             ...w.no_op ? { no_op: true } : {},
-            ...pick5(w, ["resize", "duration_change", "keys_off_frame", "trim", "notes"]),
+            ...pick6(w, ["resize", "duration_change", "keys_off_frame", "trim", "notes"]),
             ...w.guide_orientation_unverified ? { guide_orientation_unverified: true, note: "This build may use different guide orientation integers; the direction of the added guides was not verified." } : {},
             ...w.resolution_factor_written ? { warning: "resolution_factor was changed: snapshots and renders use it until it is set back (the comp's previous value is in the receipt's before)." } : {}
           })
@@ -107438,7 +109610,7 @@ function parseCsv(text) {
   });
 }
 function parseDataFile(filePath) {
-  const text = fs76.readFileSync(filePath, "utf8");
+  const text = fs80.readFileSync(filePath, "utf8");
   if (/\.csv$/i.test(filePath)) return parseCsv(text);
   const parsed = JSON.parse(text.replace(/^﻿/, ""));
   const rows = Array.isArray(parsed) ? parsed : parsed?.rows;
@@ -107459,8 +109631,8 @@ function cellValue(target, cell) {
   if (target === "text") return { value: String(cell) };
   if (target === "footage") {
     const p = String(cell).trim();
-    if (!path72.isAbsolute(p)) return { error: `"${p}" is not an absolute path` };
-    if (!fs76.existsSync(p)) return { error: `file not found: ${p}` };
+    if (!path77.isAbsolute(p)) return { error: `"${p}" is not an absolute path` };
+    if (!fs80.existsSync(p)) return { error: `file not found: ${p}` };
     return { value: p.replace(/\\/g, "/") };
   }
   if (target === "color") {
@@ -107627,12 +109799,12 @@ async function templateInfo(ctx, compId) {
   });
   return res.result;
 }
-var fs76, path72, DataMappingSchema, AeBuildFromDataSchema, dataTools;
+var fs80, path77, DataMappingSchema, AeBuildFromDataSchema, dataTools;
 var init_data = __esm({
   "src/tools/ext/data.ts"() {
     "use strict";
-    fs76 = __toESM(require("node:fs"), 1);
-    path72 = __toESM(require("node:path"), 1);
+    fs80 = __toESM(require("node:fs"), 1);
+    path77 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -107671,7 +109843,7 @@ var init_data = __esm({
         handler: async (args, ctx) => {
           let rows;
           if (args.data_path) {
-            if (!path72.isAbsolute(args.data_path) || !fs76.existsSync(args.data_path)) {
+            if (!path77.isAbsolute(args.data_path) || !fs80.existsSync(args.data_path)) {
               return { ok: false, error: "bad_data", message: `Not an existing absolute path: ${args.data_path}` };
             }
             try {
@@ -107723,7 +109895,7 @@ var init_data = __esm({
             return await ctx.queue.run("ae_build_from_data", async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, expect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_build_from_data");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_build_from_data");
               const before = await projectSnapshot("before");
               const write = await ctx.bridge.evalRaw({
                 id: opId,
@@ -107778,7 +109950,7 @@ var init_data = __esm({
                 comps: built2.comps,
                 skipped,
                 off_frame,
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt: buildReceipt({ before: before.result, after: after?.result ?? null, customMismatches: mismatches })
               };
             });
@@ -107872,12 +110044,12 @@ function stackMismatches(args, beforeRaw, afterRaw, w) {
   }
   return m;
 }
-function effectAt(snapshot, index2) {
-  const effects = snapshot?.effects ?? [];
+function effectAt(snapshot2, index2) {
+  const effects = snapshot2?.effects ?? [];
   return effects.find((e) => e.index === index2);
 }
-function effectCount(snapshot) {
-  return (snapshot?.effects ?? []).length;
+function effectCount(snapshot2) {
+  return (snapshot2?.effects ?? []).length;
 }
 async function runEffectWrite(args, ctx, spec) {
   ctx.quarantine.assertClear();
@@ -107897,7 +110069,7 @@ async function runEffectWrite(args, ctx, spec) {
     return await ctx.queue.run(spec.label, async () => {
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, effectiveExpect, opId);
-      const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
+      const checkpoint2 = await autoCheckpoint(ctx, guard, spec.toolName);
       const before = await readEffects("before");
       const write = await ctx.bridge.evalRaw({
         id: opId,
@@ -107913,7 +110085,7 @@ async function runEffectWrite(args, ctx, spec) {
           op_id: opId,
           applied: true,
           ...written,
-          checkpoint,
+          checkpoint: checkpoint2,
           receipt: buildReceipt({ before: before.result, after: null, customMismatches: [afterRead.failure] })
         };
       }
@@ -107931,7 +110103,7 @@ async function runEffectWrite(args, ctx, spec) {
         op_id: opId,
         applied: true,
         ...shown,
-        checkpoint,
+        checkpoint: checkpoint2,
         receipt
       };
     });
@@ -107952,22 +110124,22 @@ function walkPresetsUnfiltered(folders, source) {
       if (depth > MAX_PRESET_DEPTH || scanned >= MAX_PRESET_FILES) return;
       let entries2;
       try {
-        entries2 = fs77.readdirSync(dir, { withFileTypes: true });
+        entries2 = fs81.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
       for (const e of entries2) {
-        const full = path73.join(dir, e.name);
+        const full = path78.join(dir, e.name);
         if (e.isDirectory()) {
           walk(full, depth + 1);
         } else if (/\.ffx$/i.test(e.name)) {
           scanned++;
-          const rawCategory = path73.relative(folder.path, dir).split(path73.sep).join("/");
+          const rawCategory = path78.relative(folder.path, dir).split(path78.sep).join("/");
           const name = e.name.replace(/\.ffx$/i, "");
           all.push({
             name,
             path: full,
-            category: rawCategory || path73.basename(folder.path),
+            category: rawCategory || path78.basename(folder.path),
             matchKey: `${rawCategory}/${name}`.toLowerCase(),
             source: kind
           });
@@ -107994,12 +110166,12 @@ function findPresets(folders, filter, source) {
   const presets = matched.map(({ matchKey, ...rest }) => rest);
   return { presets, scanned: cached3.scanned };
 }
-var fs77, path73, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
+var fs81, path78, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
 var init_effects = __esm({
   "src/tools/ext/effects.ts"() {
     "use strict";
-    fs77 = __toESM(require("node:fs"), 1);
-    path73 = __toESM(require("node:path"), 1);
+    fs81 = __toESM(require("node:fs"), 1);
+    path78 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -108168,12 +110340,12 @@ var init_effects = __esm({
         description: "Apply an animation preset (.ffx) to one layer, as Animation > Apply Animation Preset does, in one undo group guarded by `expect`. AE applies presets to the selected layers, so the target is selected alone for the call and the user's selection is restored. Presets can add effects, keyframes and expressions; the result lists the effects added (read back in a separate evalScript). This is how custom-data parameters such as Colorama's Output Cycle get in, and (best-known route, not yet probed live) how Layer Styles get onto a layer: save the layer with the style as an .ffx preset in AE, apply it here, then edit the style with ae_set_property on ['ADBE Layer Styles', '<style>/enabled', ...]. Find presets with ae_list_presets. " + AGENT_SAFETY_GUIDANCE,
         schema: AeApplyPresetSchema,
         handler: async (args, ctx) => {
-          if (!path73.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs77.existsSync(args.preset_path)) {
+          if (!path78.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs81.existsSync(args.preset_path)) {
             return { ok: false, error: "bad_preset", message: `Not an existing absolute .ffx path: ${args.preset_path}` };
           }
           return runEffectWrite(args, ctx, {
             toolName: "ae_apply_preset",
-            label: `ae_apply_preset(${path73.basename(args.preset_path)})`,
+            label: `ae_apply_preset(${path78.basename(args.preset_path)})`,
             host: "applyPreset",
             hostArgs: (a, expect) => ({ comp_id: a.comp_id, layer: a.layer, preset_path: a.preset_path.replace(/\\/g, "/"), expect }),
             check: (_a3, before, after) => effectCount(after) >= effectCount(before) ? [] : [{ path: "effects.length", expected: `>= ${effectCount(before)}`, actual: effectCount(after), message: "Applying the preset removed effects" }],
@@ -108303,13 +110475,13 @@ function parseExrHeader(buf) {
   return { multipart, parts };
 }
 function readExrHeader(file2, maxBytes = 256 * 1024 * 1024) {
-  const fd = fs78.openSync(file2, "r");
+  const fd = fs82.openSync(file2, "r");
   try {
-    const total2 = fs78.fstatSync(fd).size;
+    const total2 = fs82.fstatSync(fd).size;
     let want = Math.min(total2, 1024 * 1024);
     for (; ; ) {
       const buf = Buffer.alloc(want);
-      const got = fs78.readSync(fd, buf, 0, want, 0);
+      const got = fs82.readSync(fd, buf, 0, want, 0);
       try {
         return parseExrHeader(buf.subarray(0, got));
       } catch (e) {
@@ -108318,7 +110490,7 @@ function readExrHeader(file2, maxBytes = 256 * 1024 * 1024) {
       }
     }
   } finally {
-    fs78.closeSync(fd);
+    fs82.closeSync(fd);
   }
 }
 function stringAttr(p, key) {
@@ -108343,17 +110515,17 @@ function parseManifest(text) {
 function readSidecar(file2, dir, cap2 = MAX_SIDECAR_BYTES) {
   let fd = null;
   try {
-    const real = fs78.realpathSync(file2);
-    if (!isInside4(fs78.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
-    fd = fs78.openSync(real, "r");
-    const st = fs78.fstatSync(fd);
+    const real = fs82.realpathSync(file2);
+    if (!isInside4(fs82.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
+    fd = fs82.openSync(real, "r");
+    const st = fs82.fstatSync(fd);
     if (!st.isFile()) throw new Error("the sidecar manifest is not a regular file");
     if (st.size > cap2) throw new Error(sidecarTooLarge(cap2));
     const chunks = [];
     let got = 0;
     while (got <= cap2) {
       const chunk2 = Buffer.alloc(Math.min(1024 * 1024, cap2 + 1 - got));
-      const n = fs78.readSync(fd, chunk2, 0, chunk2.length, null);
+      const n = fs82.readSync(fd, chunk2, 0, chunk2.length, null);
       if (n === 0) break;
       chunks.push(n === chunk2.length ? chunk2 : chunk2.subarray(0, n));
       got += n;
@@ -108367,15 +110539,15 @@ function readSidecar(file2, dir, cap2 = MAX_SIDECAR_BYTES) {
   } finally {
     if (fd !== null) {
       try {
-        fs78.closeSync(fd);
+        fs82.closeSync(fd);
       } catch {
       }
     }
   }
 }
 function isInside4(dir, p) {
-  const rel = path74.relative(dir, p);
-  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path74.sep) && !path74.isAbsolute(rel);
+  const rel = path79.relative(dir, p);
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path79.sep) && !path79.isAbsolute(rel);
 }
 function cryptomatteLayers(header, exrPath, readFile) {
   const out = [];
@@ -108409,8 +110581,8 @@ function cryptomatteLayers(header, exrPath, readFile) {
           layer.manifest = parseManifest(inHeader);
           layer.manifest_source = "header";
         } else if (sidecar && exrPath) {
-          const dir = path74.resolve(path74.dirname(exrPath));
-          const target = path74.resolve(dir, sidecar);
+          const dir = path79.resolve(path79.dirname(exrPath));
+          const target = path79.resolve(dir, sidecar);
           if (!isInside4(dir, target)) throw new Error("the sidecar manifest's path leaves the EXR's folder: not read");
           layer.sidecar = target;
           layer.manifest = parseManifest(readFile ? readFile(target) : readSidecar(target, dir));
@@ -108426,10 +110598,10 @@ function cryptomatteLayers(header, exrPath, readFile) {
   }
   return out;
 }
-function sequenceSamples(file2, isStill, list3 = (d) => fs78.readdirSync(d)) {
+function sequenceSamples(file2, isStill, list3 = (d) => fs82.readdirSync(d)) {
   if (isStill) return [file2];
-  const dir = path74.dirname(file2);
-  const base = path74.basename(file2);
+  const dir = path79.dirname(file2);
+  const base = path79.basename(file2);
   const m = /^(.*?)(\d+)(\.[^.]+)$/.exec(base);
   if (!m) return [file2];
   const [, head3, digits, ext2] = m;
@@ -108443,7 +110615,7 @@ function sequenceSamples(file2, isStill, list3 = (d) => fs78.readdirSync(d)) {
   names.sort((a, b) => Number(re.exec(a)[1]) - Number(re.exec(b)[1]));
   if (names.length < 2) return [file2];
   const picks = [base, names[Math.floor((names.length - 1) / 2)], names[names.length - 1]];
-  return [...new Set(picks)].map((n) => path74.join(dir, n));
+  return [...new Set(picks)].map((n) => path79.join(dir, n));
 }
 function nameParts(name) {
   return name.split(/[./:|\\]+/).filter((s) => s.length > 0);
@@ -108541,12 +110713,12 @@ function cryptomatteFfx(arb) {
   if (replaced !== 1) throw new Error(`Cryptomatte template has ${replaced} custom data values, expected 1`);
   return oneEffectPreset({ head: FFX_HEAD, matchName: CRYPTOMATTE_MATCH_NAME, tdsn: chunk("tdsn", utf8Text("Cryptomatte")), sspc: writeRiff([sspc]) });
 }
-var fs78, path74, ExrHeaderTruncated, EXR_MAGIC, MAX_SIDECAR_BYTES, sidecarTooLarge, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, FFX_HEAD, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
+var fs82, path79, ExrHeaderTruncated, EXR_MAGIC, MAX_SIDECAR_BYTES, sidecarTooLarge, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, FFX_HEAD, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
 var init_cryptomatte_math = __esm({
   "src/tools/ext/cryptomatte-math.ts"() {
     "use strict";
-    fs78 = __toESM(require("node:fs"), 1);
-    path74 = __toESM(require("node:path"), 1);
+    fs82 = __toESM(require("node:fs"), 1);
+    path79 = __toESM(require("node:path"), 1);
     init_ffx_writer();
     ExrHeaderTruncated = class extends Error {
     };
@@ -108573,9 +110745,9 @@ function readCryptoLayers(src, read4 = (f) => cryptomatteLayers(readExrHeader(f)
   }
   const file2 = src.footage.path;
   if (!/\.(exr|sxr)$/i.test(file2)) {
-    return { ok: false, error: "not_exr_footage", message: `Layer "${src.layer_name}" shows ${path75.basename(file2)}, not an OpenEXR file. Cryptomatte travels in EXR renders.` };
+    return { ok: false, error: "not_exr_footage", message: `Layer "${src.layer_name}" shows ${path80.basename(file2)}, not an OpenEXR file. Cryptomatte travels in EXR renders.` };
   }
-  if (src.footage.missing || !fs79.existsSync(file2)) {
+  if (src.footage.missing || !fs83.existsSync(file2)) {
     return { ok: false, error: "footage_missing", message: `The footage file ${file2} is missing: relink it first (ae_collect_relink).` };
   }
   const samples = sequenceSamples(file2, src.footage.still);
@@ -108587,7 +110759,7 @@ function readCryptoLayers(src, read4 = (f) => cryptomatteLayers(readExrHeader(f)
     try {
       found = read4(f);
     } catch (e) {
-      notes.push(`${path75.basename(f)} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+      notes.push(`${path80.basename(f)} could not be read: ${e instanceof Error ? e.message : String(e)}`);
       continue;
     }
     files.push(f);
@@ -108609,7 +110781,7 @@ function readCryptoLayers(src, read4 = (f) => cryptomatteLayers(readExrHeader(f)
     return {
       ok: false,
       error: "no_cryptomatte",
-      message: `${path75.basename(file2)} has no Cryptomatte layer (no cryptomatte/<id>/name in its header). Render a Cryptomatte AOV (CryptoObject, CryptoMaterial or CryptoAsset) into the EXR, or import the file that has it.`,
+      message: `${path80.basename(file2)} has no Cryptomatte layer (no cryptomatte/<id>/name in its header). Render a Cryptomatte AOV (CryptoObject, CryptoMaterial or CryptoAsset) into the EXR, or import the file that has it.`,
       files_read: files
     };
   }
@@ -108633,8 +110805,8 @@ async function readSource(ctx, args, toolName) {
 }
 function defaultEffectName(names) {
   const parts = nameParts(names[0] ?? "");
-  const last = (parts[parts.length - 1] ?? names[0] ?? "").replace(/@[0-9a-f]{6,}$/i, "");
-  const base = `Cryptomatte: ${last}`.slice(0, 60);
+  const last2 = (parts[parts.length - 1] ?? names[0] ?? "").replace(/@[0-9a-f]{6,}$/i, "");
+  const base = `Cryptomatte: ${last2}`.slice(0, 60);
   return names.length > 1 ? `${base} +${names.length - 1}` : base;
 }
 function pickLayer(layers, wanted) {
@@ -108660,13 +110832,13 @@ function outputName(v) {
   const hit = Object.entries(CRYPTO_OUTPUT).find(([, n]) => n === v);
   return hit ? hit[0] : null;
 }
-var fs79, os7, path75, CRYPTO_OUTPUT_PARAM, DEFAULT_MAX_NAMES, AeCryptomatteListSchema, AeCryptomatteSelectSchema, cryptomatteTools;
+var fs83, os8, path80, CRYPTO_OUTPUT_PARAM, DEFAULT_MAX_NAMES, AeCryptomatteListSchema, AeCryptomatteSelectSchema, cryptomatteTools;
 var init_cryptomatte = __esm({
   "src/tools/ext/cryptomatte.ts"() {
     "use strict";
-    fs79 = __toESM(require("node:fs"), 1);
-    os7 = __toESM(require("node:os"), 1);
-    path75 = __toESM(require("node:path"), 1);
+    fs83 = __toESM(require("node:fs"), 1);
+    os8 = __toESM(require("node:os"), 1);
+    path80 = __toESM(require("node:path"), 1);
     init_zod();
     init_common();
     init_jsx();
@@ -108795,10 +110967,10 @@ var init_cryptomatte = __esm({
           const effectName = args.name ?? defaultEffectName(names);
           const manifest = layer.manifest ? JSON.stringify(layer.manifest) : "";
           const selection2 = selectionText(names);
-          const dir = path75.join(os7.tmpdir(), "chroma-ae-mcp", "cryptomatte");
-          fs79.mkdirSync(dir, { recursive: true });
-          const ffxPath = path75.join(dir, `crypto_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.ffx`);
-          fs79.writeFileSync(ffxPath, cryptomatteFfx(cryptomatteArb(layer.name, selection2, manifest)));
+          const dir = path80.join(os8.tmpdir(), "chroma-ae-mcp", "cryptomatte");
+          fs83.mkdirSync(dir, { recursive: true });
+          const ffxPath = path80.join(dir, `crypto_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.ffx`);
+          fs83.writeFileSync(ffxPath, cryptomatteFfx(cryptomatteArb(layer.name, selection2, manifest)));
           try {
             return await runEffectWrite(args, ctx, {
               toolName: "ae_cryptomatte_select",
@@ -108843,7 +111015,7 @@ var init_cryptomatte = __esm({
             });
           } finally {
             try {
-              fs79.rmSync(ffxPath, { force: true });
+              fs83.rmSync(ffxPath, { force: true });
             } catch {
             }
           }
@@ -109288,7 +111460,7 @@ function fontFileProblem(location, adobe) {
   if (!location) return { problem: "no_location", detail: "After Effects gives no file for this font." };
   let st;
   try {
-    st = fs80.statSync(location);
+    st = fs84.statSync(location);
   } catch (e) {
     const code = e.code ?? "";
     if (code === "ENOENT" || code === "ENOTDIR") return { problem: "missing", detail: "The file is not there (deleted, moved, or on a drive that is not connected)." };
@@ -109299,14 +111471,14 @@ function fontFileProblem(location, adobe) {
   let head3 = Buffer.alloc(0);
   let fd = null;
   try {
-    fd = fs80.openSync(location, "r");
+    fd = fs84.openSync(location, "r");
     const buf = Buffer.alloc(4);
-    const n = fs80.readSync(fd, buf, 0, 4, 0);
+    const n = fs84.readSync(fd, buf, 0, 4, 0);
     head3 = buf.subarray(0, n);
   } catch (e) {
     return { problem: "unreadable", detail: `The file cannot be read (${e.code ?? e.message}).` };
   } finally {
-    if (fd !== null) fs80.closeSync(fd);
+    if (fd !== null) fs84.closeSync(fd);
   }
   if (adobe !== true && /\.(ttf|otf|ttc|otc)$/i.test(location) && !FONT_SIGNATURES.some((sig) => head3.length === 4 && head3.equals(sig))) {
     return { problem: "not_a_font", detail: `The file does not start like a TrueType or OpenType font (first bytes ${head3.toString("hex") || "none"}).` };
@@ -109383,11 +111555,11 @@ async function checkFontFiles(ctx, budgetMs = FONT_SEARCH_BUDGET_MS) {
     note: total2 > 0 ? FONT_FILES_NOTE : "Every font file After Effects lists is there and readable. " + FONT_FILES_NOTE
   };
 }
-var fs80, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm4, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
+var fs84, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm4, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
 var init_inventory = __esm({
   "src/tools/ext/inventory.ts"() {
     "use strict";
-    fs80 = __toESM(require("node:fs"), 1);
+    fs84 = __toESM(require("node:fs"), 1);
     init_zod();
     init_host();
     init_queue();
@@ -109500,7 +111672,7 @@ function screenLean(r, g, b, dominant, screenLeanValue) {
 }
 function detectScreenColor(img, minCoverage = 0.1) {
   const n = img.width * img.height;
-  const pick6 = (dominant) => {
+  const pick7 = (dominant) => {
     const rs = [];
     const gs = [];
     const bs = [];
@@ -109519,16 +111691,16 @@ function detectScreenColor(img, minCoverage = 0.1) {
     }
     return { rs, gs, bs, coverage: rs.length / n };
   };
-  const green = pick6(1);
-  const blue = pick6(2);
+  const green = pick7(1);
+  const blue = pick7(2);
   const best = green.coverage >= blue.coverage ? { ...green, kind: "green" } : { ...blue, kind: "blue" };
   if (best.coverage < minCoverage) return null;
-  const median13 = (v) => {
+  const median14 = (v) => {
     const s = [...v].sort((a, b) => a - b);
     return s[Math.floor(s.length / 2)];
   };
   const round6 = (v) => Math.round(v * 1e3) / 1e3;
-  return { color: [round6(median13(best.rs)), round6(median13(best.gs)), round6(median13(best.bs))], kind: best.kind, coverage: round6(best.coverage) };
+  return { color: [round6(median14(best.rs)), round6(median14(best.gs)), round6(median14(best.bs))], kind: best.kind, coverage: round6(best.coverage) };
 }
 function measureKey(before, after, screen, edge = 3) {
   const { width: w, height: h } = before;
@@ -109592,16 +111764,16 @@ function measureKey(before, after, screen, edge = 3) {
     }
   }
   const pct4 = (v, of) => of > 0 ? Math.round(v / of * 1e4) / 100 : 0;
-  const r420 = (v) => Math.round(v * 1e4) / 1e4;
+  const r421 = (v) => Math.round(v * 1e4) / 1e4;
   return {
     screen_pixels_pct: pct4(screenCount, n),
     subject_pixels_pct: pct4(subject, n),
     screen_left_pct: pct4(screenLeft, screenCount),
-    screen_residual_alpha: screenCount ? r420(residual / screenCount) : 0,
+    screen_residual_alpha: screenCount ? r421(residual / screenCount) : 0,
     holes_pct: pct4(holes, subject),
-    spill_before: spillN ? r420(spillB / spillN) : 0,
-    spill_after: spillN ? r420(spillA / spillN) : 0,
-    subject_color_shift: spillN ? r420(shift / spillN) : 0,
+    spill_before: spillN ? r421(spillB / spillN) : 0,
+    spill_after: spillN ? r421(spillA / spillN) : 0,
+    subject_color_shift: spillN ? r421(shift / spillN) : 0,
     recoloured_pct: pct4(recoloured, spillN)
   };
 }
@@ -109688,12 +111860,12 @@ async function queued10(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var fs81, path76, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
+var fs85, path81, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
 var init_key = __esm({
   "src/tools/ext/key.ts"() {
     "use strict";
-    fs81 = __toESM(require("node:fs"), 1);
-    path76 = __toESM(require("node:path"), 1);
+    fs85 = __toESM(require("node:fs"), 1);
+    path81 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -109731,7 +111903,7 @@ var init_key = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs81.mkdirSync(framesDir, { recursive: true });
+          fs85.mkdirSync(framesDir, { recursive: true });
           const label2 = `ae_key_greenscreen(${args.comp_id})`;
           const readInfo2 = async (times, suffix) => (await ctx.bridge.evalRaw({
             id: `${opId}_${suffix}`,
@@ -109771,7 +111943,7 @@ var init_key = __esm({
               }
               const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
               const guard = await verifyTargetGuard(ctx, expect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_key_greenscreen");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_key_greenscreen");
               const params = {};
               for (const k of KEYLIGHT_ARG_KEYS) if (args[k] !== void 0) params[k] = args[k];
               const res = await ctx.bridge.evalRaw({
@@ -109789,7 +111961,7 @@ var init_key = __esm({
                 toolName: "ae_key_greenscreen"
               });
               const afterRead = await readAfterWrite(opId, () => readInfo2(times, "after"));
-              write = { checkpoint, result: res.result, after: afterRead.value, failure: afterRead.failure };
+              write = { checkpoint: checkpoint2, result: res.result, after: afterRead.value, failure: afterRead.failure };
             }
             const after = [];
             let renderFailure = null;
@@ -109826,8 +111998,8 @@ var init_key = __esm({
           const analyse = () => {
             const kl = run2.info.keylight;
             const pairs2 = run2.after.map((a, i) => ({ before: run2.before[i] ? decodePngFile(run2.before[i]) : null, after: decodePngFile(a) }));
-            const previewPath = path76.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
-            fs81.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
+            const previewPath = path81.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
+            fs85.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
             const below = run2.info.layers_below_visible;
             const canMeasure = below.length === 0 && pairs2.every((p) => p.before !== null) && run2.screen !== null;
             const perFrame = canMeasure ? pairs2.map((p) => measureKey(p.before, p.after, run2.screen)) : [];
@@ -110036,9 +112208,9 @@ var init_keyframes = __esm({
             resolvedFromSelection = { keys: picked.selected_keys, times: picked.times };
             selectedNumKeys = picked.numKeys;
           }
-          const snapshot = { host: "keysSnapshotStatic", args: { comp_id: args.comp_id, layer: args.layer, path: args.path } };
+          const snapshot2 = { host: "keysSnapshotStatic", args: { comp_id: args.comp_id, layer: args.layer, path: args.path } };
           const rangeOnly = args.all !== true && !(args.keys?.length ?? 0);
-          const selectionArgs = { ...snapshot.args, ...rangeOnly ? { start: args.start, end: args.end } : {} };
+          const selectionArgs = { ...snapshot2.args, ...rangeOnly ? { start: args.start, end: args.end } : {} };
           const readSelection = (label2) => ctx.bridge.callHost("keysSnapshot", selectionArgs, { label: label2, mutates: false, toolName: "ae_remove_keyframes" });
           const badIndex = (snap) => (args.keys ?? []).find((i) => i > snap.numKeys);
           if (args.dry_run) {
@@ -110085,7 +112257,7 @@ var init_keyframes = __esm({
             label: `ae_remove_keyframes(${args.path.join(".")})`,
             expect: args.expect,
             compId: args.comp_id,
-            read: () => snapshot,
+            read: () => snapshot2,
             write: {
               host: "removeKeys",
               args: {
@@ -110753,12 +112925,12 @@ function removeEmptyDirs(dir, top) {
   let cur = dir;
   for (; ; ) {
     try {
-      fs82.rmdirSync(cur);
+      fs86.rmdirSync(cur);
     } catch {
       return;
     }
-    if (path77.resolve(cur) === path77.resolve(top)) return;
-    const up = path77.dirname(cur);
+    if (path82.resolve(cur) === path82.resolve(top)) return;
+    const up = path82.dirname(cur);
     if (up === cur) return;
     cur = up;
   }
@@ -110903,12 +113075,12 @@ async function reduceProjectMode(args, ctx) {
     })
   });
 }
-var fs82, path77, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
+var fs86, path82, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
 var init_layout = __esm({
   "src/tools/ext/layout.ts"() {
     "use strict";
-    fs82 = __toESM(require("node:fs"), 1);
-    path77 = __toESM(require("node:path"), 1);
+    fs86 = __toESM(require("node:fs"), 1);
+    path82 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -111040,8 +113212,8 @@ var init_layout = __esm({
         schema: AeExportMogrtSchema,
         handler: async (args, ctx) => {
           if (args.path !== void 0) {
-            if (!path77.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
-            if (fs82.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
+            if (!path82.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
+            if (fs86.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
           }
           ctx.quarantine.assertClear();
           const opId = ctx.bridge.newOpId();
@@ -111049,7 +113221,7 @@ var init_layout = __esm({
           try {
             return await ctx.queue.run(`ae_export_mogrt(${args.comp_id})`, async () => {
               await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
-              const createdDir = args.path !== void 0 ? fs82.mkdirSync(path77.dirname(args.path), { recursive: true }) : void 0;
+              const createdDir = args.path !== void 0 ? fs86.mkdirSync(path82.dirname(args.path), { recursive: true }) : void 0;
               let res;
               try {
                 res = await ctx.bridge.evalRaw({
@@ -111061,15 +113233,15 @@ var init_layout = __esm({
                 });
               } catch (err) {
                 const refused = err instanceof BridgeError && (err.kind === "evalscript_error" || err.kind === "guard");
-                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path77.dirname(args.path), createdDir);
+                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path82.dirname(args.path), createdDir);
                 throw err;
               }
               const r = res.result;
-              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path77.dirname(args.path), createdDir);
+              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path82.dirname(args.path), createdDir);
               let file2 = null;
               if (args.path) {
                 try {
-                  const st = fs82.statSync(args.path);
+                  const st = fs86.statSync(args.path);
                   file2 = { path: args.path, size: st.size, fresh: st.mtimeMs >= started - 2e3 };
                 } catch {
                   file2 = null;
@@ -111200,15 +113372,15 @@ var init_layout = __esm({
 function cuesFromTranscript(t) {
   let text = t.text;
   if (t.path !== void 0) {
-    if (!path78.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
+    if (!path83.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
     let stat;
     try {
-      stat = fs83.statSync(t.path);
+      stat = fs87.statSync(t.path);
     } catch {
       throw new TranscriptError(`No transcript at ${t.path}`);
     }
     if (stat.size > MAX_TRANSCRIPT_BYTES2) throw new TranscriptError(`Transcript is over 5 MB: ${t.path}`);
-    text = fs83.readFileSync(t.path, "utf8").replace(/^﻿/, "");
+    text = fs87.readFileSync(t.path, "utf8").replace(/^﻿/, "");
   }
   const segments = parseTranscript(text ?? "", t.format ?? detectFormat(text ?? "", t.path));
   return transcriptCues(segments, { unit: t.unit, speaker_labels: t.speaker_labels, offset: t.offset });
@@ -111405,12 +113577,12 @@ async function editMarkers(args, ctx) {
     })
   });
 }
-var fs83, path78, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near9, listRead, markersTools;
+var fs87, path83, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near9, listRead, markersTools;
 var init_markers = __esm({
   "src/tools/ext/markers.ts"() {
     "use strict";
-    fs83 = __toESM(require("node:fs"), 1);
-    path78 = __toESM(require("node:path"), 1);
+    fs87 = __toESM(require("node:fs"), 1);
+    path83 = __toESM(require("node:path"), 1);
     init_zod();
     init_transcript();
     init_common();
@@ -112209,7 +114381,7 @@ function summarize(comps) {
   return s;
 }
 function hashFingerprint(fp) {
-  return crypto24.createHash("sha1").update(JSON.stringify(fp)).digest("hex").slice(0, 16);
+  return crypto25.createHash("sha1").update(JSON.stringify(fp)).digest("hex").slice(0, 16);
 }
 function jobsPath(projectPath) {
   return projectStateFile(projectPath, ".jobs.json");
@@ -112226,7 +114398,7 @@ function rememberJob(job) {
 function readJobFile(file2) {
   let raw;
   try {
-    raw = fs84.readFileSync(file2, "utf8");
+    raw = fs88.readFileSync(file2, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return { jobs: [] };
     throw e;
@@ -112236,7 +114408,7 @@ function readJobFile(file2) {
     if (parsed && Array.isArray(parsed.jobs)) return parsed;
   } catch {
   }
-  fs84.renameSync(file2, `${file2}.${Date.now()}.bak`);
+  fs88.renameSync(file2, `${file2}.${Date.now()}.bak`);
   return { jobs: [] };
 }
 function saveJob(job) {
@@ -112250,9 +114422,9 @@ function saveJob(job) {
     store.jobs.push(job);
     if (store.jobs.length > KEPT_JOBS) store.jobs = store.jobs.slice(-KEPT_JOBS);
     const tmp = `${file2}.${process.pid}.tmp`;
-    fs84.mkdirSync(path79.dirname(file2), { recursive: true });
-    fs84.writeFileSync(tmp, JSON.stringify(store, null, 2));
-    fs84.renameSync(tmp, file2);
+    fs88.mkdirSync(path84.dirname(file2), { recursive: true });
+    fs88.writeFileSync(tmp, JSON.stringify(store, null, 2));
+    fs88.renameSync(tmp, file2);
     return { file: file2 };
   } catch (e) {
     return { file: null, error: e.message };
@@ -112269,7 +114441,7 @@ function loadJob(projectPath, id) {
   return memoryJobs.get(id) ?? null;
 }
 function newJobId() {
-  return `mc_${Date.now().toString(36)}_${crypto24.randomBytes(3).toString("hex")}`;
+  return `mc_${Date.now().toString(36)}_${crypto25.randomBytes(3).toString("hex")}`;
 }
 function planFromProbe(comps, names, probe) {
   const byId3 = new Map(probe.map((p) => [p.id, p]));
@@ -112520,7 +114692,7 @@ async function multiCompApply(args, ctx) {
       }
       let outcome;
       let fatal = false;
-      let checkpoint;
+      let checkpoint2;
       let skippedCheckpoint;
       let userChanged;
       let undoSteps2;
@@ -112532,7 +114704,7 @@ async function multiCompApply(args, ctx) {
         const r = result;
         const candidates = [r?.checkpoint];
         if (Array.isArray(r?.chunks)) for (const ch of r.chunks) candidates.push(ch?.checkpoint);
-        checkpoint = candidates.find(isRealCheckpoint);
+        checkpoint2 = candidates.find(isRealCheckpoint);
         skippedCheckpoint = candidates.find((c) => c !== void 0 && c !== null && !isRealCheckpoint(c));
         if (typeof r?.user_changed === "string" && r.user_changed.length > 0) userChanged = r.user_changed.slice(0, 500);
         if (Array.isArray(r?.chunks)) undoSteps2 = Math.max(1, r.chunks.filter((ch) => (ch?.done ?? 0) > 0).length);
@@ -112543,8 +114715,8 @@ async function multiCompApply(args, ctx) {
         fatal = c.fatal;
         wrote = wrote || outcome.applied !== false;
       }
-      if (job.checkpoint === void 0 && checkpoint !== void 0) {
-        job.checkpoint = checkpoint;
+      if (job.checkpoint === void 0 && checkpoint2 !== void 0) {
+        job.checkpoint = checkpoint2;
         delete job.checkpoint_skipped_reason;
       } else if (job.checkpoint === void 0 && job.checkpoint_skipped_reason === void 0 && skippedCheckpoint !== void 0) {
         const reason = skippedCheckpoint.reason;
@@ -112624,13 +114796,13 @@ function jobFileNotes(job, store) {
   }
   return {};
 }
-var crypto24, fs84, path79, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
+var crypto25, fs88, path84, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
 var init_multicomp = __esm({
   "src/tools/ext/multicomp.ts"() {
     "use strict";
-    crypto24 = __toESM(require("node:crypto"), 1);
-    fs84 = __toESM(require("node:fs"), 1);
-    path79 = __toESM(require("node:path"), 1);
+    crypto25 = __toESM(require("node:crypto"), 1);
+    fs88 = __toESM(require("node:fs"), 1);
+    path84 = __toESM(require("node:path"), 1);
     init_project_files();
     init_zod();
     init_host();
@@ -112751,7 +114923,7 @@ function defaultUiDir() {
   if (runtimeOverrides2.uiDir) {
     return runtimeOverrides2.uiDir;
   }
-  return path80.join(defaultDataDir(), "ui");
+  return path85.join(defaultDataDir(), "ui");
 }
 function execText2(cmd, args, timeoutMs = 15e3) {
   return new Promise((resolve15) => {
@@ -112764,10 +114936,10 @@ function execText2(cmd, args, timeoutMs = 15e3) {
 }
 function pngSize2(file2) {
   try {
-    const fd = fs85.openSync(file2, "r");
+    const fd = fs89.openSync(file2, "r");
     const buf = Buffer.alloc(24);
-    fs85.readSync(fd, buf, 0, 24, 0);
-    fs85.closeSync(fd);
+    fs89.readSync(fd, buf, 0, 24, 0);
+    fs89.closeSync(fd);
     if (buf.readUInt32BE(0) !== 2303741511 || buf.toString("ascii", 12, 16) !== "IHDR") return null;
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
   } catch {
@@ -112787,13 +114959,13 @@ async function captureMacMainWindow(outDir) {
     if (!info.ok || !info.window) return { ok: false, error: info.error ?? "ae_window_not_found" };
     if (info.can_record === false) return { ok: false, error: "screen_recording_permission_needed" };
     if (!info.window.onscreen) return { ok: false, error: "ae_minimized" };
-    const out = path80.join(outDir, `ae_main_${Date.now()}.png`);
+    const out = path85.join(outDir, `ae_main_${Date.now()}.png`);
     const shot = await execText2("/usr/sbin/screencapture", ["-x", "-o", "-l", String(info.window.window_id), out]);
     const size = pngSize2(out);
     if (shot.ok && size) return { ok: true, path: out, width: size.width, height: size.height };
     lastError = shot.error ? `screencapture_failed: ${shot.error}` : "screencapture_failed";
     try {
-      fs85.rmSync(out, { force: true });
+      fs89.rmSync(out, { force: true });
     } catch {
     }
     if (attempt === 1) await new Promise((r) => setTimeout(r, 500));
@@ -112847,14 +115019,14 @@ function runPowerShellScript2(ps1Args) {
     );
   });
 }
-var import_node_child_process4, fs85, path80, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
+var import_node_child_process4, fs89, path85, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
 var init_panels = __esm({
   "src/tools/ext/panels.ts"() {
     "use strict";
     init_win_exe();
     import_node_child_process4 = require("node:child_process");
-    fs85 = __toESM(require("node:fs"), 1);
-    path80 = __toESM(require("node:path"), 1);
+    fs89 = __toESM(require("node:fs"), 1);
+    path85 = __toESM(require("node:path"), 1);
     init_zod();
     init_quarantine();
     init_render_gate();
@@ -113034,7 +115206,7 @@ var init_panels = __esm({
           }
           const outDir = defaultUiDir();
           try {
-            fs85.mkdirSync(outDir, { recursive: true });
+            fs89.mkdirSync(outDir, { recursive: true });
           } catch {
           }
           if (platform === "darwin") {
@@ -113543,7 +115715,7 @@ function layoutMismatches2(plan2, args, before, after, w) {
   if (capped3 > 0) m.push({ path: "mismatches", expected: "no more mismatches", actual: capped3, message: `${capped3} more mismatch(es) are not listed (the first ${CHECKS} are shown)` });
   return m;
 }
-async function readHost9(ctx, host, args, label2) {
+async function readHost10(ctx, host, args, label2) {
   const res = await ctx.bridge.callHost(host, args, { label: label2, mutates: false, toolName: CALL });
   return res.result;
 }
@@ -113638,14 +115810,14 @@ var init_placement = __esm({
             await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, ctx.bridge.newOpId());
           }
           const request3 = factsRequest(args);
-          const facts = await readHost9(ctx, "layoutFacts", { ...request3, expect: { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } }, `${CALL} (${args.dry_run ? "dry run" : "plan"})`);
+          const facts = await readHost10(ctx, "layoutFacts", { ...request3, expect: { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } }, `${CALL} (${args.dry_run ? "dry run" : "plan"})`);
           const templates = {};
           const times = /* @__PURE__ */ new Set();
           for (const r of args.regions ?? []) if (r.from) times.add(String(r.from.time ?? args.time ?? "now"));
           if (times.size > 5) return { ok: false, error: "layout_rejected", applied: false, no_op: true, problems: [`\`from\` asks for ${times.size} different times; at most 5.`] };
           if (args.comp_id !== void 0) {
             for (const key of times) {
-              const raw = await readHost9(
+              const raw = await readHost10(
                 ctx,
                 "describeRead",
                 { comp_id: args.comp_id, layout: true, layout_time: key === "now" ? void 0 : Number(key), max_layers: 500, max_masks_per_layer: 50 },
@@ -113707,16 +115879,16 @@ var init_placement = __esm({
 // src/versions.ts
 function versionToken(name) {
   let m;
-  let last = null;
+  let last2 = null;
   VERSION_RE2.lastIndex = 0;
-  while (m = VERSION_RE2.exec(name)) last = m;
-  if (!last) return null;
-  const start = last.index + last[1].length;
+  while (m = VERSION_RE2.exec(name)) last2 = m;
+  if (!last2) return null;
+  const start = last2.index + last2[1].length;
   return {
     before: name.slice(0, start + 1),
-    number: Number(last[3]),
-    digits: last[3].length,
-    after: name.slice(start + 1 + last[3].length)
+    number: Number(last2[3]),
+    digits: last2[3].length,
+    after: name.slice(start + 1 + last2[3].length)
   };
 }
 function namePattern(name, sequence) {
@@ -113735,28 +115907,28 @@ function namePattern(name, sequence) {
 }
 function listDir(dir) {
   try {
-    return fs86.readdirSync(dir);
+    return fs90.readdirSync(dir);
   } catch {
     return [];
   }
 }
 function findVersions(file2, sequence) {
-  const dir = path81.dirname(file2);
-  const base = path81.basename(file2);
+  const dir = path86.dirname(file2);
+  const base = path86.basename(file2);
   const own2 = versionToken(base);
-  const dirName = path81.basename(dir);
+  const dirName = path86.basename(dir);
   const dirTok = versionToken(dirName);
   const byVersion = /* @__PURE__ */ new Map();
   const add = (v, p) => byVersion.set(v, [...byVersion.get(v) ?? [], p]);
   if (dirTok && sequence && (!own2 || own2.number === dirTok.number)) {
-    const parent = path81.dirname(dir);
+    const parent = path86.dirname(dir);
     const dirRe = new RegExp(`^${escapeRe4(dirTok.before)}(\\d{1,5})${escapeRe4(dirTok.after)}$`, process.platform === "win32" ? "i" : "");
     for (const sib of listDir(parent)) {
       const m = dirRe.exec(sib);
       if (!m) continue;
-      const ext2 = path81.extname(base).toLowerCase();
-      for (const f of listDir(path81.join(parent, sib))) {
-        if (path81.extname(f).toLowerCase() === ext2) add(Number(m[1]), path81.join(parent, sib, f));
+      const ext2 = path86.extname(base).toLowerCase();
+      for (const f of listDir(path86.join(parent, sib))) {
+        if (path86.extname(f).toLowerCase() === ext2) add(Number(m[1]), path86.join(parent, sib, f));
       }
     }
     return { current: dirTok.number, versions: firstOfEach(byVersion) };
@@ -113766,7 +115938,7 @@ function findVersions(file2, sequence) {
   if (!pat) return { current: null, versions: [] };
   for (const n of listDir(dir)) {
     const m = pat.re.exec(n);
-    if (m) add(Number(m[1]), path81.join(dir, n));
+    if (m) add(Number(m[1]), path86.join(dir, n));
   }
   return { current: own2.number, versions: firstOfEach(byVersion) };
 }
@@ -113774,11 +115946,11 @@ function firstOfEach(byVersion) {
   return [...byVersion.entries()].map(([version2, files]) => ({ version: version2, path: files.sort((a, b) => a.localeCompare(b, void 0, { numeric: true }))[0] })).sort((a, b) => a.version - b.version);
 }
 function planVersion(file2, sequence, want) {
-  const { current, versions } = findVersions(file2, sequence);
+  const { current: current2, versions } = findVersions(file2, sequence);
   const latest = versions.length ? versions[versions.length - 1].version : null;
   const target = want !== void 0 ? versions.find((v) => v.version === want) ?? null : versions[versions.length - 1] ?? null;
-  const newer = target !== null && current !== null && (want !== void 0 ? target.version !== current : target.version > current);
-  return { current, latest, target, newer };
+  const newer = target !== null && current2 !== null && (want !== void 0 ? target.version !== current2 : target.version > current2);
+  return { current: current2, latest, target, newer };
 }
 function versionLogPath(projectPath) {
   return projectStateFile(projectPath, ".versions.json");
@@ -113788,7 +115960,7 @@ function appendVersionLog(projectPath, entries2, notes) {
   let log = { entries: [] };
   let raw = null;
   try {
-    raw = fs86.readFileSync(file2, "utf8");
+    raw = fs90.readFileSync(file2, "utf8");
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -113803,23 +115975,23 @@ function appendVersionLog(projectPath, entries2, notes) {
       log = parsed;
     } else {
       const aside = `${file2}.${Date.now()}.bak`;
-      fs86.renameSync(file2, aside);
+      fs90.renameSync(file2, aside);
       if (notes) notes.aside = aside;
     }
   }
   log.entries.push(...entries2);
   const tmp = `${file2}.${process.pid}.tmp`;
-  fs86.mkdirSync(path81.dirname(file2), { recursive: true });
-  fs86.writeFileSync(tmp, JSON.stringify(log, null, 2));
-  fs86.renameSync(tmp, file2);
+  fs90.mkdirSync(path86.dirname(file2), { recursive: true });
+  fs90.writeFileSync(tmp, JSON.stringify(log, null, 2));
+  fs90.renameSync(tmp, file2);
   return file2;
 }
-var fs86, path81, VERSION_RE2, escapeRe4;
+var fs90, path86, VERSION_RE2, escapeRe4;
 var init_versions2 = __esm({
   "src/versions.ts"() {
     "use strict";
-    fs86 = __toESM(require("node:fs"), 1);
-    path81 = __toESM(require("node:path"), 1);
+    fs90 = __toESM(require("node:fs"), 1);
+    path86 = __toESM(require("node:path"), 1);
     init_project_files();
     VERSION_RE2 = /(^|[^A-Za-z0-9])([vV])(\d{1,5})(?=$|[^0-9])/g;
     escapeRe4 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -113885,16 +116057,16 @@ function sameFootage(a, b, sequence) {
   const ver = (p) => versionToken(p.split(/[\\/]/).pop() ?? "")?.number ?? null;
   return dir(a) === dir(b) && ver(a) === ver(b);
 }
-function shapeValueMismatches(want, got, path86) {
+function shapeValueMismatches(want, got, path92) {
   const m = [];
   if (!isObject2(got) || !Array.isArray(got.vertices)) {
-    m.push({ path: path86, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
+    m.push({ path: path92, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
     return m;
   }
   const gotVerts = got.vertices;
   const total2 = typeof got.num_vertices === "number" ? got.num_vertices : gotVerts.length;
   if (total2 !== want.vertices.length) {
-    m.push({ path: `${path86}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
+    m.push({ path: `${path92}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
     return m;
   }
   const lists = [["vertices", want.vertices], ["inTangents", want.inTangents], ["outTangents", want.outTangents]];
@@ -113904,27 +116076,27 @@ function shapeValueMismatches(want, got, path86) {
     if (!Array.isArray(gotList)) continue;
     for (let i = 0; i < wantList.length && i < gotList.length; i++) {
       if (!closeEnough2(wantList[i][0], gotList[i][0]) || !closeEnough2(wantList[i][1], gotList[i][1])) {
-        m.push({ path: `${path86}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
+        m.push({ path: `${path92}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
         break;
       }
     }
   }
   if (want.closed !== void 0 && typeof got.closed === "boolean") {
-    expectThat(m, got.closed === want.closed, `${path86}.closed`, want.closed, got.closed, "The path's closed flag differs");
+    expectThat(m, got.closed === want.closed, `${path92}.closed`, want.closed, got.closed, "The path's closed flag differs");
   }
   return m;
 }
-function markerValueMismatches(want, got, path86) {
+function markerValueMismatches(want, got, path92) {
   const m = [];
   if (!isObject2(got)) {
-    m.push({ path: path86, expected: "a marker", actual: got, message: "The marker could not be read back" });
+    m.push({ path: path92, expected: "a marker", actual: got, message: "The marker could not be read back" });
     return m;
   }
-  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path86}.comment`, want.comment, got.comment, "Marker comment differs");
-  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path86}.duration`, want.duration, got.duration, "Marker duration differs");
-  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path86}.label`, want.label, got.label, "Marker label differs");
+  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path92}.comment`, want.comment, got.comment, "Marker comment differs");
+  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path92}.duration`, want.duration, got.duration, "Marker duration differs");
+  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path92}.label`, want.label, got.label, "Marker label differs");
   for (const f of ["chapter", "url", "cuePointName"]) {
-    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path86}.${f}`, want[f], got[f], `Marker ${f} differs`);
+    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path92}.${f}`, want[f], got[f], `Marker ${f} differs`);
   }
   return m;
 }
@@ -114217,18 +116389,18 @@ var init_production = __esm({
           if (!args.update || args.dry_run || outdated.length === 0) {
             return { ok: true, ...args.dry_run ? { dry_run: true } : {}, checked: report2.length, outdated: outdated.length, ...extra2, items: args.update ? outdated : report2 };
           }
-          const jobs2 = outdated.map((r) => ({ item_id: r.item_id, path: r.target, sequence: r.sequence }));
-          const ids = jobs2.map((j) => j.item_id);
+          const jobs3 = outdated.map((r) => ({ item_id: r.item_id, path: r.target, sequence: r.sequence }));
+          const ids = jobs3.map((j) => j.item_id);
           const out = await runGuardedWrite(ctx, {
             toolName: "ae_version_footage",
-            label: `ae_version_footage(${jobs2.length})`,
+            label: `ae_version_footage(${jobs3.length})`,
             expect: args.expect,
             read: () => ({ host: "footageFiles", args: { item_ids: ids } }),
-            write: { host: "versionFootage", args: { items: jobs2, label: `Version up ${jobs2.length} footage item${jobs2.length === 1 ? "" : "s"}` } },
+            write: { host: "versionFootage", args: { items: jobs3, label: `Version up ${jobs3.length} footage item${jobs3.length === 1 ? "" : "s"}` } },
             check: (_before, after) => {
               const m = [];
               const now = after?.items ?? [];
-              for (const j of jobs2) {
+              for (const j of jobs3) {
                 const got = now.find((x) => x.item_id === j.item_id);
                 if (!got || !sameFootage(got.file, j.path, j.sequence)) {
                   m.push({ path: `items[${j.item_id}].file`, expected: j.path, actual: got?.file, message: `Item ${j.item_id} does not point at the new version` });
@@ -114562,7 +116734,7 @@ function stableStringify(v) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(v[k])}`).join(",")}}`;
 }
 function argumentsHash(tool, key, args) {
-  return crypto25.createHash("sha256").update(`${tool}
+  return crypto26.createHash("sha256").update(`${tool}
 ${key}
 ${stableStringify(args)}`).digest("hex");
 }
@@ -114669,11 +116841,11 @@ function recentOps(opts = {}) {
   const list3 = opts.tool ? recent.filter((o) => o.tool === opts.tool) : recent;
   return list3.slice().reverse().slice(0, Math.max(1, Math.min(opts.limit ?? 20, RECENT_OPS_MAX)));
 }
-var crypto25, IDEMPOTENCY_MAX_ENTRIES, IDEMPOTENCY_TTL_MS, IDEMPOTENCY_KEY_MAX, RECENT_OPS_MAX, entries, recent;
+var crypto26, IDEMPOTENCY_MAX_ENTRIES, IDEMPOTENCY_TTL_MS, IDEMPOTENCY_KEY_MAX, RECENT_OPS_MAX, entries, recent;
 var init_idempotency = __esm({
   "src/idempotency.ts"() {
     "use strict";
-    crypto25 = __toESM(require("node:crypto"), 1);
+    crypto26 = __toESM(require("node:crypto"), 1);
     IDEMPOTENCY_MAX_ENTRIES = 200;
     IDEMPOTENCY_TTL_MS = 60 * 60 * 1e3;
     IDEMPOTENCY_KEY_MAX = 128;
@@ -115140,11 +117312,11 @@ async function checkNamedThings(ctx, opId, label2, result) {
 function requestIdFields(opId, requestId) {
   return requestId !== opId ? { request_id: requestId } : {};
 }
-function nextStepsProductUnknown(opId, checkpoint, first = []) {
+function nextStepsProductUnknown(opId, checkpoint2, first = []) {
   return [
     ...first,
     "Do not resend this action: read the state first (ae_get_project, and ae_get_comp on the comp it names).",
-    "The action may have made several undo steps, so Edit > Undo is not a reliable way back. " + (checkpoint ? `The checkpoint taken just before it holds the project as it was: ${checkpoint}` : "No checkpoint was made for this call (the project is unsaved, too large or checkpoints are off); ae_checkpoint_list shows the earlier ones."),
+    "The action may have made several undo steps, so Edit > Undo is not a reliable way back. " + (checkpoint2 ? `The checkpoint taken just before it holds the project as it was: ${checkpoint2}` : "No checkpoint was made for this call (the project is unsaved, too large or checkpoints are off); ae_checkpoint_list shows the earlier ones."),
     `When you know what state the project is in, ae_acknowledge { op_id: "${opId}", note } clears the quarantine. Tell the user before doing anything else.`
   ];
 }
@@ -115165,8 +117337,8 @@ async function runWriteAction(ctx, t, args, opId, label2, timeoutMs) {
       try {
         ctx.quarantine.assertClear();
         const guard = await verifyTargetGuard(ctx, expect, opId);
-        const checkpoint = await autoCheckpoint(ctx, guard, checkpointTool);
-        checkpointPath = checkpoint?.path ?? null;
+        const checkpoint2 = await autoCheckpoint(ctx, guard, checkpointTool);
+        checkpointPath = checkpoint2?.path ?? null;
         const note = { opId, toolName: TOOL_NAME, label: label2, expect, checkpoint: checkpointPath };
         const sessionFields = await noteBeforeWrite(ctx, note);
         const before = await readProjectState(ctx, opId, "before", label2);
@@ -115206,12 +117378,12 @@ async function runWriteAction(ctx, t, args, opId, label2, timeoutMs) {
         }
         if (res.kind === "not_ready") t.rt.noteNotReady(identity, requestId);
         else t.rt.forgetNotReady(identity);
-        const extraBase = { product: t.product.product, action: t.action.name, op_id: opId, ...requestIdFields(opId, requestId), checkpoint };
+        const extraBase = { product: t.product.product, action: t.action.name, op_id: opId, ...requestIdFields(opId, requestId), checkpoint: checkpoint2 };
         switch (res.kind) {
           case "rejected":
-            throw rejectedError(opId, t, res.error, { checkpoint });
+            throw rejectedError(opId, t, res.error, { checkpoint: checkpoint2 });
           case "not_ready":
-            throw notReadyError(opId, t, res, { checkpoint, ...requestIdFields(opId, requestId) });
+            throw notReadyError(opId, t, res, { checkpoint: checkpoint2, ...requestIdFields(opId, requestId) });
           case "timeout": {
             const s = Math.round(res.waitedMs / 1e3);
             ctx.quarantine.add({
@@ -115327,7 +117499,7 @@ async function runWriteAction(ctx, t, args, opId, label2, timeoutMs) {
           wrote: wroteFinal,
           ...response.undo_steps !== void 0 ? { undo_steps: response.undo_steps } : {},
           undo: UNDO_SENTENCE(response.undo_steps),
-          checkpoint,
+          checkpoint: checkpoint2,
           receipt,
           changes,
           ms: res.ms,
@@ -115479,12 +117651,12 @@ function collectLeafProperties(nodes, prefix, out) {
   }
   for (const node2 of nodes) {
     const seg = node2.matchName || node2.name || String(node2.propertyIndex ?? "");
-    const nodePath = node2.path ?? `${prefix}/${seg}`;
+    const nodePath3 = node2.path ?? `${prefix}/${seg}`;
     if (node2.kind === "group" || "properties" in node2 && Array.isArray(node2.properties)) {
       const grp = node2;
-      collectLeafProperties(grp.properties, nodePath, out);
+      collectLeafProperties(grp.properties, nodePath3, out);
     } else {
-      out.set(nodePath, node2);
+      out.set(nodePath3, node2);
     }
   }
 }
@@ -115653,12 +117825,12 @@ function sanitizeCheckpointLabel(label2) {
   if (/^auto-/i.test(cleaned)) cleaned = `manual-${cleaned}`;
   return cleaned;
 }
-var fs87, path82, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
+var fs91, path87, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
 var init_receipts2 = __esm({
   "src/tools/ext/receipts.ts"() {
     "use strict";
-    fs87 = __toESM(require("node:fs"), 1);
-    path82 = __toESM(require("node:path"), 1);
+    fs91 = __toESM(require("node:fs"), 1);
+    path87 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -115828,6 +118000,7 @@ var init_receipts2 = __esm({
       "ae_screen_replace",
       "ae_screen_foreground",
       "ae_segment",
+      "ae_key",
       "ae_occluder_matte",
       // With isolate_layers (the temporary comp); without it the tool reads only.
       "ae_track_edges",
@@ -115946,7 +118119,7 @@ var init_receipts2 = __esm({
                   actual: { project_path: "<unsaved>" }
                 });
               }
-              if (!fs87.existsSync(actualProjectPath)) {
+              if (!fs91.existsSync(actualProjectPath)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -115955,16 +118128,16 @@ var init_receipts2 = __esm({
                   actual: { project_path: actualProjectPath }
                 });
               }
-              const ext2 = path82.extname(actualProjectPath) || ".aep";
-              const baseName = path82.basename(actualProjectPath, ext2);
+              const ext2 = path87.extname(actualProjectPath) || ".aep";
+              const baseName = path87.basename(actualProjectPath, ext2);
               const checkpointDir = checkpointDirFor(actualProjectPath);
-              fs87.mkdirSync(checkpointDir, { recursive: true });
+              fs91.mkdirSync(checkpointDir, { recursive: true });
               const stamp3 = formatBackupTimestamp(/* @__PURE__ */ new Date());
               const safeLabel = sanitizeCheckpointLabel(args.label);
               const checkpointFileName = `${baseName}_${stamp3}_${safeLabel}${ext2}`;
-              const checkpointPath = path82.join(checkpointDir, checkpointFileName);
-              fs87.copyFileSync(actualProjectPath, checkpointPath);
-              const stat = fs87.statSync(checkpointPath);
+              const checkpointPath = path87.join(checkpointDir, checkpointFileName);
+              fs91.copyFileSync(actualProjectPath, checkpointPath);
+              const stat = fs91.statSync(checkpointPath);
               const receipt = buildReceipt({
                 before: {
                   project_path: actualProjectPath,
@@ -115980,7 +118153,7 @@ var init_receipts2 = __esm({
                   checkpoint_exists: true
                 },
                 actualForExpected: {
-                  checkpoint_exists: fs87.existsSync(checkpointPath)
+                  checkpoint_exists: fs91.existsSync(checkpointPath)
                 }
               });
               return {
@@ -116023,7 +118196,7 @@ var init_receipts2 = __esm({
             });
           }
           const checkpointDir = checkpointDirFor(actualProjectPath);
-          const dirs = readableSubfolders(actualProjectPath, "checkpoints").filter((d) => fs87.existsSync(d));
+          const dirs = readableSubfolders(actualProjectPath, "checkpoints").filter((d) => fs91.existsSync(d));
           const olderDirs = dirs.filter((d) => d !== checkpointDir);
           const olderField = olderDirs.length ? { older_checkpoint_dir: olderDirs[0], ...olderDirs.length > 1 ? { older_checkpoint_dirs: olderDirs } : {} } : {};
           if (dirs.length === 0) {
@@ -116035,11 +118208,11 @@ var init_receipts2 = __esm({
             };
           }
           const entries2 = dirs.flatMap(
-            (dir) => fs87.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep")).map((e) => ({ dir, name: e.name }))
+            (dir) => fs91.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep")).map((e) => ({ dir, name: e.name }))
           );
           const items = entries2.map((e) => {
-            const fullPath = path82.join(e.dir, e.name);
-            const stat = fs87.statSync(fullPath);
+            const fullPath = path87.join(e.dir, e.name);
+            const stat = fs91.statSync(fullPath);
             return {
               name: e.name,
               path: fullPath,
@@ -116093,7 +118266,7 @@ var init_receipts2 = __esm({
               ctx.quarantine.assertClear();
               const guardInfo = await verifyTargetGuard(ctx, args.expect, opId);
               const actualProjectPath = guardInfo.project_path ?? args.expect.project_path;
-              if (!fs87.existsSync(args.checkpoint_path)) {
+              if (!fs91.existsSync(args.checkpoint_path)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -116699,7 +118872,7 @@ ${args.description}`,
           ctx.quarantine.assertClear();
           const expect = args.expect;
           const opId = ctx.bridge.newOpId();
-          const snapshot = (suffix) => ctx.bridge.evalRaw({
+          const snapshot2 = (suffix) => ctx.bridge.evalRaw({
             id: `${opId}_${suffix}`,
             script: buildJsxCall("snapshotForReceipt", { comp_id: expect.comp_id }),
             label: `${label2} (${suffix} snapshot)`,
@@ -116710,8 +118883,8 @@ ${args.description}`,
             return await ctx.queue.run(`ae_skill_run: ${skill.name}`, async () => {
               ctx.quarantine.assertClear();
               const guard = await verifyTargetGuard(ctx, expect, opId);
-              const checkpoint = await autoCheckpoint(ctx, guard, "ae_skill_run");
-              const before = await snapshot("before");
+              const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_skill_run");
+              const before = await snapshot2("before");
               const write = await ctx.bridge.evalRaw({
                 id: opId,
                 script: buildJsxCall("runSkill", { ...hostArgs2, expect }),
@@ -116719,14 +118892,14 @@ ${args.description}`,
                 mutates: true,
                 toolName: "ae_skill_run"
               });
-              const afterRead = await readAfterWrite(opId, () => snapshot("after"));
+              const afterRead = await readAfterWrite(opId, () => snapshot2("after"));
               return {
                 ok: true,
                 op_id: opId,
                 applied: true,
                 ...about,
                 ...write.result ?? {},
-                checkpoint,
+                checkpoint: checkpoint2,
                 receipt: buildReceipt({
                   before: before.result,
                   after: afterRead.value?.result ?? null,
@@ -116795,6 +118968,7 @@ var init_ext = __esm({
     init_photoshop();
     init_occluder();
     init_segment();
+    init_key_ai();
     init_segment_setup();
     init_projectitems();
     init_projectsettings();
@@ -116920,6 +119094,7 @@ var init_ext = __esm({
       ...photoshopTools,
       ...occluderTools,
       ...segmentTools,
+      ...keyAiTools,
       ...segmentSetupTools,
       ...projectitemsTools,
       ...projectsettingsTools,
@@ -117919,7 +120094,7 @@ function popupSaid(title, text) {
 }
 
 // src/panel-entry.ts
-var path85 = __toESM(require("node:path"), 1);
+var path91 = __toESM(require("node:path"), 1);
 
 // src/tool-families.ts
 init_zod();
@@ -118183,6 +120358,7 @@ var ADDITIVE = /* @__PURE__ */ new Set([
   "ae_track_point",
   "ae_track_multi",
   "ae_segment",
+  "ae_key",
   "ae_variants",
   // start background work whose output goes to new files
   "ae_aerender_start",
@@ -118307,9 +120483,9 @@ function callWrites(tool, args) {
 init_draft_hide();
 
 // src/usage-log.ts
-var fs88 = __toESM(require("node:fs"), 1);
+var fs92 = __toESM(require("node:fs"), 1);
 var fsp = __toESM(require("node:fs/promises"), 1);
-var path83 = __toESM(require("node:path"), 1);
+var path88 = __toESM(require("node:path"), 1);
 init_common();
 var USAGE_DIR_NAME = "usage";
 var RETENTION_MONTHS = 3;
@@ -118420,11 +120596,11 @@ function pruneOld(dir, now) {
   try {
     const cutoff = new Date(now.getFullYear(), now.getMonth() - RETENTION_MONTHS, 1);
     const keepFrom = monthOf(cutoff);
-    for (const name of fs88.readdirSync(dir)) {
+    for (const name of fs92.readdirSync(dir)) {
       const m = /^usage-(\d{4}-\d{2})\.jsonl$/.exec(name);
       if (m && m[1] < keepFrom) {
         try {
-          fs88.unlinkSync(path83.join(dir, name));
+          fs92.unlinkSync(path88.join(dir, name));
         } catch {
         }
       }
@@ -118444,7 +120620,7 @@ function startDrain() {
             madeDirs.add(item.dir);
             pruneOld(item.dir, item.now);
           }
-          await fsp.appendFile(path83.join(item.dir, item.file), item.text);
+          await fsp.appendFile(path88.join(item.dir, item.file), item.text);
         } catch {
           madeDirs.delete(item.dir);
         }
@@ -118494,7 +120670,7 @@ function recordUsage(ctx, entry, now = /* @__PURE__ */ new Date()) {
       return;
     }
     queue.push({
-      dir: path83.join(dataDirOf(ctx), USAGE_DIR_NAME),
+      dir: path88.join(dataDirOf(ctx), USAGE_DIR_NAME),
       file: `usage-${monthOf(now)}.jsonl`,
       text: JSON.stringify(line) + "\n",
       now
@@ -118804,8 +120980,8 @@ var TOOL_GROUPS = {
     ]
   },
   effects: {
-    blurb: "Add, change, remove effects, apply presets, key a green screen, Cryptomatte selections.",
-    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_cryptomatte_list", "ae_cryptomatte_select"]
+    blurb: "Add, change, remove effects, apply presets, key a green screen (Keylight or AI), Cryptomatte.",
+    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_key", "ae_cryptomatte_list", "ae_cryptomatte_select"]
   },
   text: {
     blurb: "Text layers: content and styling, animators, fitting, measuring, backdrops, fonts, legibility.",
@@ -119039,6 +121215,7 @@ var SEARCH_HINTS = {
   ae_screen_foreground: "hand finger in front of screen keep over insert green screen key light wrap spill",
   ae_occluder_matte: "person walks in front hand over sign occluder foreground matte keep in front difference matte clean plate roto alternative holdout",
   ae_segment: "segment roto matte sam rotoscope mask object track occluder hand person cut out isolate select subject ml ai",
+  ae_key: "key green screen blue screen chroma key corridorkey corridor ai keyer hair motion blur despill cut out subject matte gpu keylight alternative",
   ae_segment_setup: "segment segmentation setup install uninstall remove runtime sam python pytorch torch cuda gpu weights model download helper status",
   ae_track_join: "join merge two tracks reference frames keyframes close-up to wide zoom dolly scale change multiple references",
   ae_photoshop_fill: "photoshop content aware fill clean plate remove sign logo neon letters paint still fill hole inpaint",
@@ -119197,9 +121374,9 @@ function fieldListOf(node2) {
   add(node2);
   return out;
 }
-function collapseLargeArgument(full, trimmed, path86) {
-  if (path86.split(".").length !== 2 || path86.endsWith(".expect")) return trimmed;
-  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path86 || k.startsWith(`${path86}.`) || k.startsWith(`${path86}[]`))) return trimmed;
+function collapseLargeArgument(full, trimmed, path92) {
+  if (path92.split(".").length !== 2 || path92.endsWith(".expect")) return trimmed;
+  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path92 || k.startsWith(`${path92}.`) || k.startsWith(`${path92}[]`))) return trimmed;
   if (!isJson(full) || !isJson(trimmed) || JSON.stringify(trimmed).length <= CORE_COLLAPSE_MIN_CHARS) return trimmed;
   const fields = fieldListOf(full);
   if (fields.length === 0) return trimmed;
@@ -119214,8 +121391,8 @@ function trimToolDescription(tool) {
   const body = override ?? firstSentences(stripSafety2(tool.description), TOOL_DESC_MAX);
   return `${body} ${SCHEMA_POINTER}`;
 }
-function trimSchema(node2, path86 = "") {
-  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path86));
+function trimSchema(node2, path92 = "") {
+  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path92));
   if (node2 === null || typeof node2 !== "object") return node2;
   const src = node2;
   const out = {};
@@ -119223,23 +121400,23 @@ function trimSchema(node2, path86 = "") {
   const untyped = src.type === void 0 && src.enum === void 0 && src.properties === void 0 || itemsUntyped;
   for (const [key, value] of Object.entries(src)) {
     if (key === "description" && typeof value === "string") {
-      if (EXPECT_FIELD.test(path86)) continue;
-      const cap2 = CORE_PROPERTY_CAPS[path86];
+      if (EXPECT_FIELD.test(path92)) continue;
+      const cap2 = CORE_PROPERTY_CAPS[path92];
       const text = cap2 !== void 0 ? firstSentences(value, cap2, true) : untyped ? firstSentences(value, PROP_DESC_MAX_UNTYPED, true) : firstSentences(value, PROP_DESC_MAX);
       if (text) out.description = text;
     } else if (key === "properties" && value !== null && typeof value === "object" && !Array.isArray(value)) {
       const props = {};
       const required2 = Array.isArray(src.required) ? src.required.map(String) : [];
       for (const [name, sub] of Object.entries(value)) {
-        const subPath = path86 ? `${path86}.${name}` : name;
+        const subPath = path92 ? `${path92}.${name}` : name;
         const trimmed = trimSchema(sub, subPath);
         props[name] = required2.includes(name) ? trimmed : collapseLargeArgument(sub, trimmed, subPath);
       }
       out.properties = props;
     } else if (key === "items") {
-      out.items = trimSchema(value, `${path86}[]`);
+      out.items = trimSchema(value, `${path92}[]`);
     } else {
-      out[key] = trimSchema(value, path86);
+      out[key] = trimSchema(value, path92);
     }
   }
   return out;
@@ -120060,7 +122237,7 @@ function listTools(toolset) {
 var SUPPORTED_PROTOCOL_VERSIONS = LEGACY_PROTOCOL_VERSIONS;
 var DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 var SERVER_NAME = "chroma-ae-mcp";
-var SERVER_VERSION = "0.13.0";
+var SERVER_VERSION = "0.14.0";
 function makeErrorResponse(id, code, message, data) {
   const error62 = { code, message };
   if (data !== void 0) {
@@ -120379,7 +122556,7 @@ async function handleRpc(message, ctx, opts = {}) {
 
 // src/panel-host.ts
 init_call_context();
-var crypto26 = __toESM(require("node:crypto"), 1);
+var crypto27 = __toESM(require("node:crypto"), 1);
 init_dialogs();
 init_host();
 init_ae_activity();
@@ -120463,7 +122640,7 @@ var PanelHost = class {
     if (report2) throw busyError(report2, id);
   }
   newOpId() {
-    return `op_${Date.now()}_${crypto26.randomBytes(4).toString("hex")}`;
+    return `op_${Date.now()}_${crypto27.randomBytes(4).toString("hex")}`;
   }
   /**
    * Calls the panel's evalScript queue, racing against a timeout via setTimeout.
@@ -120642,25 +122819,1282 @@ init_queue();
 init_render_gate();
 
 // src/segment/sam2-panel.ts
-var os8 = __toESM(require("node:os"), 1);
-var path84 = __toESM(require("node:path"), 1);
 init_instance();
 init_settings();
 init_manifest2();
 init_install();
+init_activity();
+
+// src/segment/move.ts
+var crypto28 = __toESM(require("node:crypto"), 1);
+var fs93 = __toESM(require("node:fs"), 1);
+var path89 = __toESM(require("node:path"), 1);
+init_instance();
+init_activity();
+init_ck_manifest();
+init_install();
+init_manifest2();
+init_paths2();
+init_worker();
+var SAM_SUBFOLDER = "chroma-ae-mcp-seg";
+var MARKER3 = ".chroma-seg";
+var MOVE_MARKER = ".chroma-seg-move";
+var IN_USE = IN_USE_DIR;
+var RECORD_LIVE_MS = 2 * 6e4;
+var RECENT_MS = 10 * 6e4;
+var isRecent = (age) => age > -6e4 && age < RECENT_MS;
+var MOVE_ENTRIES = Array.from(/* @__PURE__ */ new Set([...KNOWN_ENTRIES, "ck"])).filter((n) => n !== IN_USE);
+var COPY_SKIP_TOP = ["tmp", "uv.partial", "state.json.tmp"];
+var DATA_ENTRIES = ["uv", "py", "cache", "hf", "venv", "ck", "bin", "state.json"];
+var MoveCancelled = class extends Error {
+  constructor() {
+    super("The move was cancelled.");
+    this.name = "MoveCancelled";
+  }
+};
+var MoveError = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+    this.name = "MoveError";
+  }
+  code;
+};
+var errText2 = (e) => e instanceof Error ? e.message : String(e);
+var errCode = (e) => e?.code;
+var sleep4 = (ms) => new Promise((r) => setTimeout(r, ms));
+var iso2 = (ms) => new Date(ms).toISOString();
+var gb4 = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+function pathApi2(platform) {
+  return platform === "win32" ? path89.win32 : path89.posix;
+}
+var nodeMoveFs = {
+  ...nodeFs,
+  copyFile: async (from, to, o) => {
+    const src = await fs93.promises.open(from, "r");
+    try {
+      const dst = await fs93.promises.open(to, "wx");
+      try {
+        const buf = Buffer.allocUnsafe(Math.max(1, Math.min(o.chunkBytes, Math.max(o.size, 1))));
+        for (; ; ) {
+          if (o.cancel.cancelled) throw new MoveCancelled();
+          const { bytesRead } = await src.read(buf, 0, buf.length, null);
+          if (bytesRead === 0) break;
+          let off = 0;
+          while (off < bytesRead) {
+            const { bytesWritten } = await dst.write(buf, off, bytesRead - off);
+            off += bytesWritten;
+          }
+          o.onBytes(bytesRead);
+        }
+      } finally {
+        await dst.close();
+      }
+    } finally {
+      await src.close();
+    }
+  },
+  link: (a, b) => fs93.promises.link(a, b),
+  symlink: (t, p, type) => fs93.promises.symlink(t, p, type),
+  readlink: (p) => fs93.promises.readlink(p),
+  utimes: (p, a, m) => fs93.promises.utimes(p, new Date(a), new Date(m)),
+  lstatBig: (p) => fs93.promises.lstat(p, { bigint: true }),
+  writeDurable: async (p, text, exclusive) => {
+    const h = await fs93.promises.open(p, exclusive ? "wx" : "w");
+    try {
+      await h.writeFile(text);
+      await h.sync();
+    } finally {
+      await h.close();
+    }
+  }
+};
+function fullDeps(partial2) {
+  const d = { ...defaultDeps(), ...partial2 ?? {} };
+  if (!partial2?.checkModel) d.checkModel = (hfHome, name, hash2) => checkModel(hfHome, name, d.fs, d.platform, hash2);
+  if (partial2?.spawn && !partial2.spawnSync) d.spawnSync = void 0;
+  return d;
+}
+function engine(o) {
+  const deps = fullDeps(o.installDeps);
+  const d = o.deps ?? {};
+  const mfs = { ...nodeMoveFs, ...deps.fs ?? {}, ...d.fs ?? {} };
+  deps.fs = mfs;
+  const p = pathApi2(deps.platform);
+  const hostStatDev = async (x) => {
+    let probe = x;
+    while (!await mfs.stat(probe).then(() => true, () => false)) {
+      const up = p.dirname(probe);
+      if (up === probe) return null;
+      probe = up;
+    }
+    return (await mfs.stat(probe)).dev;
+  };
+  return {
+    deps,
+    mfs,
+    p,
+    platform: deps.platform,
+    now: d.now ?? deps.now,
+    pid: d.pid ?? process.pid,
+    pidAlive: d.pidAlive ?? ((pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return errCode(e) === "EPERM";
+      }
+    }),
+    chunkBytes: d.chunkBytes ?? 8 << 20,
+    retries: d.renameRetries ?? { tries: 5, delayMs: 400 },
+    heartbeatMs: d.heartbeatMs ?? 3e4,
+    copyConcurrency: Math.max(1, d.copyConcurrency ?? 4),
+    recordFile: path89.join(o.dataDir, "seg-move.json"),
+    chain: Promise.resolve(),
+    log: o.log ?? (() => void 0),
+    hook: async (point, info = {}) => {
+      await d.hook?.(point, info);
+    },
+    sameVolume: d.sameVolume ?? (async (a, b) => {
+      const [x, y] = await Promise.all([hostStatDev(a), hostStatDev(b)]);
+      return x !== null && y !== null && x === y;
+    }),
+    free: d.freeBytes ?? ((dir) => freeBytes(dir, deps)),
+    workers: d.workers ?? (() => segmentWorkers()),
+    onShutdown: d.onShutdown ?? onSegmentShutdown
+  };
+}
+var venvPathOf = (root, venv, platform = process.platform) => pathApi2(platform).join(root, ...venv);
+var isInsideCI = (child, parent, platform) => platform === "win32" || platform === "darwin" ? isInside3(child.toLowerCase(), parent.toLowerCase(), platform) : isInside3(child, parent, platform);
+var withinOrEqual = (child, parent, platform) => folderKey(child, platform) === folderKey(parent, platform) || isInsideCI(child, parent, platform);
+function samMoveEnv(o = {}) {
+  const d = () => fullDeps(o.deps);
+  const helperPath = () => o.helper !== void 0 ? o.helper : locateHelper();
+  const venvOf = (root, platform) => venvPathOf(root, ["venv"], platform);
+  async function sha256(file2, fsx) {
+    return crypto28.createHash("sha256").update(await fsx.readFile(file2)).digest("hex");
+  }
+  async function uv(deps, exe, args, env, timeoutMs, ctx) {
+    const r = await runProgram(deps, exe, args, { env, timeoutMs, cancel: ctx.cancel, onLine: (l) => ctx.log(l) });
+    if (r.cancelled) throw new MoveCancelled();
+    if (r.timedOut) throw new Error(`uv ${args.slice(0, 2).join(" ")} took longer than ${Math.round(timeoutMs / 1e3)} s and was stopped`);
+    if (r.code !== 0) throw new Error(`uv ${args.slice(0, 2).join(" ")} exited with ${r.code}: ${[...r.stderr, ...r.stdout].slice(-4).join(" | ")}`);
+    return r.stdout;
+  }
+  const indexArgs = (spec) => ["--index-url", spec.index_url, ...spec.extra_index_urls.flatMap((u) => ["--extra-index-url", u]), "--index-strategy", spec.index_strategy];
+  return {
+    name: "SAM runtime",
+    venv: ["venv"],
+    present: (root) => d().fs.existsSync(pathApi2(d().platform).join(root, "state.json")),
+    needsRebuild: (plan2) => plan2.kind !== "none",
+    async prepare(root) {
+      const deps = d();
+      const p = pathApi2(deps.platform);
+      const layout = rootLayout(root, deps.platform);
+      const state = await readState2(layout.state, deps.fs);
+      const outside2 = (given2, own2) => {
+        if (!given2 || withinOrEqual(given2, root, deps.platform) || folderKey(given2, deps.platform) === folderKey(own2, deps.platform)) return null;
+        return deps.fs.existsSync(given2) ? given2 : null;
+      };
+      const cacheDir = outside2(state?.paths?.cache, layout.cacheDir);
+      const hfOutside = outside2(state?.paths?.hf_home, layout.hfHome);
+      const notes = hfOutside ? [`The weights in ${hfOutside} stay where they are.`] : [];
+      if (cacheDir) notes.push(`The uv cache in ${cacheDir} stays where it is.`);
+      if (!deps.fs.existsSync(layout.venvPython)) {
+        const plan2 = { kind: "none", cacheDir, hfOutside };
+        return { ok: true, plan: plan2, notes };
+      }
+      const refuse6 = (why) => ({ ok: false, code: "env_not_rebuildable", message: `${why} The Python environment could not be rebuilt without the network after a move: Remove and Install SAM again, then move it. Nothing was moved.` });
+      if (!state?.lock) return refuse6(`${layout.state} does not say which package lock the install used.`);
+      if (!deps.fs.existsSync(layout.uvExe)) return refuse6(`uv is missing from ${layout.uvDir}.`);
+      const spec = Object.values(LOCKS).find((l) => l.file === state.lock?.file);
+      if (!spec) return refuse6(`The install's lock file (${state.lock.file}) is not one this version knows.`);
+      const cache3 = cacheDir ?? layout.cacheDir;
+      const entries2 = await deps.fs.readdir(cache3).catch(() => []);
+      if (entries2.length === 0) return refuse6(`The uv cache (${cache3}) is empty, so the packages are not on this computer outside the environment.`);
+      const helper = helperPath();
+      const lockDir = o.lockDir ?? (helper ? path89.dirname(helper) : null);
+      const lockPath = lockDir ? path89.join(lockDir, spec.file) : null;
+      if (lockPath && deps.fs.existsSync(lockPath) && await sha256(lockPath, deps.fs) === state.lock.sha256) {
+        const plan2 = { kind: "lock", spec, lockPath, cacheDir, hfOutside };
+        return { ok: true, plan: plan2, notes };
+      }
+      try {
+        const env = { ...uvEnv(deps, rootLayout(root, deps.platform, { cacheDir: cacheDir ?? void 0 })), UV_OFFLINE: "1" };
+        const lines = await uv(deps, layout.uvExe, ["pip", "freeze", "--python", layout.venvPython], env, DEFAULT_TIMEOUTS.uvMs, { cancel: new CancelSignal(), log: () => void 0 });
+        const pins = lines.map((l) => l.trim()).filter((l) => l.length > 0);
+        if (pins.length === 0 || pins.some((l) => !/^[A-Za-z0-9_.-]+==[^\s;]+$/.test(l))) return refuse6("The environment's packages could not be listed as exact versions.");
+        const plan2 = { kind: "freeze", spec, freeze: pins, cacheDir, hfOutside };
+        return { ok: true, plan: plan2, notes };
+      } catch (e) {
+        return refuse6(`The lock file changed since the install and the environment's packages could not be listed (${errText2(e)}).`);
+      }
+    },
+    async rebuild(target, rawPlan, ctx) {
+      const plan2 = rawPlan;
+      if (plan2.kind === "none") return;
+      const deps = d();
+      const p = pathApi2(deps.platform);
+      const layout = rootLayout(target, deps.platform, { cacheDir: plan2.cacheDir ?? void 0 });
+      const env = { ...uvEnv(deps, layout), UV_OFFLINE: "1" };
+      await deps.fs.mkdir(layout.tmp);
+      const mv = `${venvOf(target, deps.platform)}.move`;
+      const py = deps.platform === "win32" ? p.join(mv, "Scripts", "python.exe") : p.join(mv, "bin", "python");
+      const spec = plan2.spec;
+      ctx.log(`uv venv ${mv}`);
+      await uv(deps, layout.uvExe, ["venv", mv, "--python", PYTHON_VERSION, "--no-project", "--offline"], env, DEFAULT_TIMEOUTS.venvMs, ctx);
+      if (plan2.kind === "lock") {
+        ctx.log(`uv pip install from ${plan2.lockPath}`);
+        await uv(deps, layout.uvExe, ["pip", "install", "--offline", "--python", py, "--require-hashes", "--no-build", "--strict", "-r", plan2.lockPath, ...indexArgs(spec)], env, DEFAULT_TIMEOUTS.packagesMs, ctx);
+      } else {
+        const file2 = p.join(layout.tmp, "move-freeze.txt");
+        await deps.fs.writeFile(file2, `${(plan2.freeze ?? []).join("\n")}
+`);
+        ctx.log(`uv pip install ${plan2.freeze?.length ?? 0} pinned packages`);
+        await uv(deps, layout.uvExe, ["pip", "install", "--offline", "--python", py, "--no-deps", "-r", file2, ...indexArgs(spec)], env, DEFAULT_TIMEOUTS.packagesMs, ctx);
+      }
+    },
+    async verify(target, v) {
+      const deps = d();
+      const plan2 = v.plan ?? { kind: "none", cacheDir: null, hfOutside: null };
+      const layout = rootLayout(target, deps.platform, { cacheDir: plan2.cacheDir ?? void 0, hfHome: plan2.hfOutside ?? void 0 });
+      const state = await readState2(layout.state, deps.fs);
+      if (!state) return { ok: false, message: `state.json is missing or unreadable in ${target}.` };
+      const models = Object.keys(state.models ?? {});
+      const problems = [];
+      const python = managedPython(target, deps.platform);
+      if (deps.fs.existsSync(python) && state.status === "complete") {
+        const helper = helperPath();
+        if (!helper) problems.push("the segmentation helper script is not in this install of the extension");
+        else {
+          const pickGpu = async () => o.pickGpu ? o.pickGpu(state) : helperGpu(state.gpu ?? null, deps);
+          const make = o.worker ?? ((x) => new SegmentWorker(x));
+          const w = make({ python, helper, root: target, pickGpu, startTimeoutMs: o.startTimeoutMs, firstStartTimeoutMs: o.startTimeoutMs, ...plan2.hfOutside ? { env: { HF_HOME: plan2.hfOutside, HF_HUB_CACHE: deps.platform === "win32" ? `${plan2.hfOutside}\\hub` : `${plan2.hfOutside}/hub` } } : {} });
+          const off = v.cancel.onCancel(() => void w.stop());
+          try {
+            const ping = await w.start();
+            if (!ping.ok) problems.push("the helper started but reports it cannot run");
+            for (const m of models) if (ping.models?.[m] !== true) problems.push(`the helper does not find the ${m} weights`);
+            if (state.device === "cuda" && ping.device !== "cuda") problems.push(`the helper runs on ${ping.device ?? "no device"} but the install was for CUDA`);
+          } catch (e) {
+            if (v.cancel.cancelled) throw new MoveCancelled();
+            problems.push(`the helper did not start (${errText2(e)})`);
+          } finally {
+            off();
+            await w.stop().catch(() => void 0);
+          }
+          if (v.cancel.cancelled) throw new MoveCancelled();
+        }
+      }
+      const hash2 = v.copied && !plan2.hfOutside;
+      for (const m of models) {
+        if (v.cancel.cancelled) throw new MoveCancelled();
+        const c = await deps.checkModel(layout.hfHome, m, hash2);
+        if (!c.ok) problems.push(`the ${m} weights do not check out (${c.problems.slice(0, 2).join("; ") || "missing"})`);
+      }
+      if (state.sam3) {
+        if (v.cancel.cancelled) throw new MoveCancelled();
+        const s3 = await findSam3(layout.hfHome, deps, hash2);
+        if (!s3.ok) problems.push(`SAM 3's weights do not check out (${s3.problems.slice(0, 2).join("; ") || "missing"})`);
+      }
+      return problems.length === 0 ? { ok: true, message: "ok" } : { ok: false, message: problems.join("; ") };
+    }
+  };
+}
+async function resolveTarget2(r) {
+  const deps = fullDeps(r.deps);
+  const p = pathApi2(deps.platform);
+  const fsx = deps.fs;
+  const move = r.mode === "move";
+  const want = r.folder;
+  const suffix = move ? "Nothing was moved." : "Nothing was changed.";
+  if (typeof want !== "string" || !p.isAbsolute(want.trim())) return { ok: false, kind: "invalid_request", message: `Choose a folder by its full path, not "${want}". ${suffix}` };
+  const picked = p.resolve(want.trim());
+  const rp = { platform: deps.platform, homedir: deps.homedir };
+  const listing = async (dir) => {
+    try {
+      return await fsx.readdir(dir);
+    } catch {
+      return null;
+    }
+  };
+  const names = await listing(picked);
+  const hasMarker = fsx.existsSync(p.join(picked, MARKER3));
+  if (move && hasMarker) return { ok: false, kind: "target_has_models", message: `${picked} already holds an AI models folder (it has a .chroma-seg marker). Pick an empty folder, or remove that one first. ${suffix}` };
+  const usable = rootProblem(picked, rp) === null && (r.exact === true || names === null || names.length === 0 || !move && hasMarker);
+  const chosen = usable ? picked : r.exact ? picked : p.join(picked, SAM_SUBFOLDER);
+  const problem = rootProblem(chosen, rp);
+  if (problem) return { ok: false, kind: "root_invalid", message: `${problem} ${suffix}` };
+  const adopt = !move && fsx.existsSync(p.join(chosen, MARKER3));
+  if (move) {
+    const cur = p.resolve(r.currentRoot);
+    if (folderKey(chosen, deps.platform) === folderKey(cur, deps.platform)) return { ok: false, kind: "target_is_current", message: `The AI models are in ${cur} already. Pick another folder. ${suffix}` };
+    if (isInsideCI(chosen, cur, deps.platform)) return { ok: false, kind: "target_inside_current", message: `${chosen} is inside the folder being moved (${cur}). Pick a folder outside it. ${suffix}` };
+    if (isInsideCI(cur, chosen, deps.platform)) return { ok: false, kind: "target_contains_current", message: `The folder being moved (${cur}) is inside ${chosen}. Pick a folder that does not contain it. ${suffix}` };
+    const real = async (x) => {
+      let probe = x;
+      const tail = [];
+      for (; ; ) {
+        try {
+          return p.join(await fs93.promises.realpath(probe), ...tail.reverse());
+        } catch {
+          const up = p.dirname(probe);
+          if (up === probe) return null;
+          tail.push(p.basename(probe));
+          probe = up;
+        }
+      }
+    };
+    const [rc, rt] = await Promise.all([real(cur), real(chosen)]);
+    if (rc && rt && (withinOrEqual(rt, rc, deps.platform) || withinOrEqual(rc, rt, deps.platform))) return { ok: false, kind: "target_inside_current", message: `${chosen} and the current folder (${cur}) are the same place, or one holds the other, through a link. Pick another folder. ${suffix}` };
+    if (fsx.existsSync(p.join(chosen, MARKER3))) return { ok: false, kind: "target_has_models", message: `${chosen} already holds an AI models folder (it has a .chroma-seg marker). Pick another folder. ${suffix}` };
+    const inside = await listing(chosen);
+    if (inside !== null && inside.length > 0) return { ok: false, kind: "target_not_empty", message: `${chosen} is not empty (${inside.slice(0, 4).join(", ")}${inside.length > 4 ? ", ..." : ""}). Pick an empty folder: nothing in it was touched. ${suffix}` };
+    if (deps.platform === "win32") {
+      const needs = [];
+      if (r.lock) needs.push({ what: "torch's deepest file", ...longPathNeed(rootLayout(chosen, deps.platform), r.lock) });
+      if (fsx.existsSync(p.join(cur, "ck"))) {
+        const spec = ckLockFor(deps.platform, deps.arch) ?? CK_LOCKS["win-cu128"];
+        const sitePackages = p.join(ckLayout(chosen, deps.platform, null).venv, "Lib", "site-packages");
+        needs.push({ what: "CorridorKey's deepest file", ...longPathNeed({ sitePackages, cacheDir: rootLayout(chosen, deps.platform).cacheDir }, spec) });
+      }
+      const over = needs.filter((n) => n.needed).sort((x, y) => y.deepest - x.deepest)[0];
+      if (over) {
+        const enabled = await longPathsEnabled(deps);
+        if (enabled !== true) {
+          return {
+            ok: false,
+            kind: "long_paths",
+            message: `${chosen} is too deep for Windows' path limit: ${over.what} would be ${over.deepest} characters there, over 259, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). Pick a shorter folder such as C:\\chroma-seg. ${suffix}`
+          };
+        }
+      }
+    }
+  }
+  const isDefault = p.resolve(chosen) === p.resolve(r.dataDir, "seg") || folderKey(chosen, deps.platform) === folderKey(p.join(r.dataDir, "seg"), deps.platform);
+  return { ok: true, target: chosen, setting: isDefault ? null : chosen, adopt };
+}
+async function readRecord(eng) {
+  let text;
+  try {
+    text = (await eng.mfs.readFile(eng.recordFile)).toString("utf8");
+  } catch (e) {
+    return errCode(e) === "ENOENT" ? null : { corrupt: errText2(e), raw: "" };
+  }
+  try {
+    const j = JSON.parse(text);
+    if (j && j.schema === 1 && typeof j.from === "string" && typeof j.to === "string" && (j.mode === "rename" || j.mode === "copy")) return { rec: j };
+    return { corrupt: "it is not a move record", raw: text };
+  } catch (e) {
+    return { corrupt: errText2(e), raw: text };
+  }
+}
+function recordIsLive(eng, rec) {
+  if (rec.pid === eng.pid) return current?.id === rec.id;
+  return eng.pidAlive(rec.pid) && eng.now() - Date.parse(rec.updated_at) < RECORD_LIVE_MS;
+}
+async function unreadableText(eng, root, r) {
+  const named = (key) => {
+    const m = new RegExp(`"${key}"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(r.raw);
+    if (!m) return null;
+    try {
+      const v = JSON.parse(m[1]);
+      return typeof v === "string" && v ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const places = [];
+  for (const x of [root, named("from"), named("to")]) if (x && !places.some((y) => folderKey(y, eng.platform) === folderKey(x, eng.platform))) places.push(x);
+  const marked = [];
+  for (const x of places) if (await lexists2(eng.mfs, eng.p.join(x, MARKER3))) marked.push(x);
+  const where = marked.length === 0 ? `No folder with the .chroma-seg marker was found at ${places.join(" or ")}.` : marked.length === 1 ? `The AI models folder is ${marked[0]} (it has the .chroma-seg marker).` : `Both ${marked.join(" and ")} have the .chroma-seg marker: look at which one holds the models.`;
+  return `${eng.recordFile} is there but cannot be read (${r.corrupt}), so a move that did not finish cannot be told from none. The setting points at ${root}. ${where} Nothing was moved or deleted: once you have checked the folders, delete that file by hand.`;
+}
+async function renameRetry2(eng, from, to, tries = eng.retries.tries, delayMs = eng.retries.delayMs) {
+  for (let i = 1; ; i++) {
+    try {
+      await eng.mfs.rename(from, to);
+      return;
+    } catch (e) {
+      const c = errCode(e);
+      if (i >= tries || c !== "EPERM" && c !== "EACCES" && c !== "EBUSY") throw e;
+      await sleep4(delayMs * i);
+    }
+  }
+}
+function saveRecord(eng, rec) {
+  const write = async () => {
+    rec.updated_at = iso2(eng.now());
+    const tmp = `${eng.recordFile}.tmp`;
+    await eng.mfs.mkdir(path89.dirname(eng.recordFile));
+    await eng.mfs.writeDurable(tmp, JSON.stringify(rec, null, 1), false);
+    await renameRetry2(eng, tmp, eng.recordFile, 8, 50);
+  };
+  const p = eng.chain.then(write, write);
+  eng.chain = p.catch(() => void 0);
+  return p;
+}
+async function createRecord(eng, rec) {
+  rec.updated_at = iso2(eng.now());
+  await eng.mfs.mkdir(path89.dirname(eng.recordFile));
+  try {
+    await eng.mfs.writeDurable(eng.recordFile, JSON.stringify(rec, null, 1), true);
+  } catch (e) {
+    if (errCode(e) !== "EEXIST") throw e;
+    const other = await readRecord(eng);
+    const who = other && "rec" in other ? `a move to ${other.rec.to} (process ${other.rec.pid})` : "another move";
+    throw new MoveError("move_running", `${who} wrote its record at the same moment, so this one stopped before changing anything. Wait for it to end, then try again. Nothing was moved.`);
+  }
+}
+async function dropRecord(eng, run2) {
+  if (run2?.beat) {
+    clearInterval(run2.beat);
+    run2.beat = null;
+  }
+  await eng.chain;
+  await eng.mfs.unlink(eng.recordFile).catch(() => void 0);
+}
+function startBeat(run2, rec) {
+  const { eng } = run2;
+  run2.beat = setInterval(() => {
+    void saveRecord(eng, rec).catch(() => void 0);
+  }, eng.heartbeatMs);
+  run2.beat.unref?.();
+}
+async function lexists2(mfs, p) {
+  try {
+    await mfs.lstat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function walkTree(eng, base, tops, skip, keys = true) {
+  const out = [];
+  const limiter = new Limiter(32);
+  const { mfs, p } = eng;
+  async function visit2(rel) {
+    if (skip(rel)) return;
+    const abs = p.join(base, rel);
+    let st;
+    try {
+      st = await limiter.run(() => mfs.lstat(abs));
+    } catch (e) {
+      if (errCode(e) === "ENOENT") return;
+      throw e;
+    }
+    const node2 = { rel, kind: "file", size: st.size, mode: st.mode, atimeMs: st.atimeMs, mtimeMs: st.mtimeMs, nlink: st.nlink };
+    if (st.isSymbolicLink()) {
+      node2.kind = "link";
+      node2.target = await limiter.run(() => mfs.readlink(abs));
+      out.push(node2);
+      return;
+    }
+    if (st.isDirectory()) {
+      node2.kind = "dir";
+      out.push(node2);
+      const names = await limiter.run(() => mfs.readdir(abs));
+      await Promise.all(names.map((n) => visit2(p.join(rel, n))));
+      return;
+    }
+    if (keys && st.nlink > 1) {
+      const big = await limiter.run(() => mfs.lstatBig(abs));
+      node2.key = `${big.dev}:${big.ino}`;
+    }
+    out.push(node2);
+  }
+  await Promise.all(tops.map((t) => visit2(t)));
+  out.sort((a, b) => a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
+  const first = /* @__PURE__ */ new Map();
+  for (const n of out) {
+    if (n.kind !== "file" || !n.key) continue;
+    const m = first.get(n.key);
+    if (!m) first.set(n.key, n);
+    else if (m.size === n.size) n.master = m.rel;
+  }
+  return out;
+}
+var stripLinkPrefix = (t) => t.replace(/^\\\\\?\\/, "").replace(/^\\\?\?\\/, "");
+function repointText(eng, text, from, to) {
+  const clean = stripLinkPrefix(text);
+  if (!eng.p.isAbsolute(clean) || !withinOrEqual(clean, from, eng.platform)) return null;
+  return eng.p.join(to, eng.p.relative(from, clean));
+}
+async function replaceLink(eng, linkAbs, newTarget) {
+  const { mfs } = eng;
+  const old = await mfs.readlink(linkAbs);
+  const isDir = (await mfs.stat(newTarget).catch(() => null))?.isDirectory() === true;
+  const type = isDir ? eng.platform === "win32" ? "junction" : "dir" : "file";
+  try {
+    await mfs.unlink(linkAbs);
+  } catch {
+    await mfs.rmdir(linkAbs);
+  }
+  try {
+    await mfs.symlink(newTarget, linkAbs, type);
+  } catch (e) {
+    await mfs.symlink(old, linkAbs, isDir && eng.platform === "win32" ? "junction" : isDir ? "dir" : "file").catch(() => void 0);
+    throw e;
+  }
+}
+async function repointTree(eng, base, oldBase, newBase, venvs) {
+  const names = await eng.mfs.readdir(base);
+  const tops = names.filter((n2) => MOVE_ENTRIES.includes(n2));
+  const skipSet = new Set(venvs.map((v) => folderKey(eng.p.join(...v), eng.platform)));
+  const nodes = await walkTree(eng, base, tops, (rel) => skipSet.has(folderKey(rel, eng.platform)), false);
+  let n = 0;
+  for (const node2 of nodes) {
+    if (node2.kind !== "link" || node2.target === void 0) continue;
+    const next = repointText(eng, node2.target, oldBase, newBase);
+    if (next === null) continue;
+    await replaceLink(eng, eng.p.join(base, node2.rel), next);
+    n++;
+  }
+  return n;
+}
+async function rewriteStatePaths(eng, root, oldRoot) {
+  const file2 = eng.p.join(root, "state.json");
+  try {
+    const state = await readState2(file2, eng.mfs);
+    if (!state?.paths) return;
+    let changed = false;
+    for (const k of ["python", "uv", "cache", "hf_home"]) {
+      const v = state.paths[k];
+      if (typeof v === "string" && withinOrEqual(v, oldRoot, eng.platform)) {
+        state.paths[k] = eng.p.join(root, eng.p.relative(oldRoot, v));
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    const tmp = `${file2}.tmp`;
+    await eng.mfs.writeDurable(tmp, JSON.stringify(state, null, 1), false);
+    await renameRetry2(eng, tmp, file2, 8, 50);
+  } catch (e) {
+    eng.log("warn", `Could not update the paths in ${file2}: ${errText2(e)}`);
+  }
+}
+async function removeKnown(eng, dir, names, keepDir = false) {
+  const removed = [];
+  let error62 = null;
+  const order = [...names.filter((n) => n !== MARKER3 && n !== MOVE_MARKER), ...names.filter((n) => n === MARKER3), ...names.filter((n) => n === MOVE_MARKER)];
+  for (const name of order) {
+    const target = eng.p.join(dir, name);
+    if (!await lexists2(eng.mfs, target)) continue;
+    try {
+      await removeTree(target, dir, { fs: eng.mfs, platform: eng.platform });
+      removed.push(name);
+    } catch (e) {
+      error62 = `${name}: ${errText2(e)}`;
+      break;
+    }
+  }
+  if (!error62) await eng.mfs.rmdir(eng.p.join(dir, IN_USE)).catch(() => void 0);
+  const kept = await eng.mfs.readdir(dir).catch(() => []);
+  if (!error62 && !keepDir && kept.length === 0) {
+    await eng.mfs.rmdir(dir).catch((e) => {
+      error62 = `${dir}: ${errText2(e)}`;
+    });
+  }
+  return { removed, kept, error: error62 };
+}
+async function removeEmptyChain(eng, from, top) {
+  if (!top) return;
+  let dir = from;
+  for (let i = 0; i < 64; i++) {
+    if (!withinOrEqual(dir, top, eng.platform)) return;
+    const names = await eng.mfs.readdir(dir).catch(() => null);
+    if (names === null || names.length > 0) return;
+    await eng.mfs.rmdir(dir).catch(() => void 0);
+    if (folderKey(dir, eng.platform) === folderKey(top, eng.platform)) return;
+    dir = eng.p.dirname(dir);
+  }
+}
+async function highestMissingAbove(eng, target) {
+  let missing = null;
+  let dir = eng.p.dirname(target);
+  for (let i = 0; i < 64; i++) {
+    if (await lexists2(eng.mfs, dir)) break;
+    missing = dir;
+    const up = eng.p.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return missing;
+}
+var current = null;
+var last = null;
+var shutdownHooked = false;
+var snapshot = (p) => ({ ...p, notes: [...p.notes] });
+function runningMove() {
+  return current ? snapshot(current.progress) : null;
+}
+function lastMove() {
+  return current ? snapshot(current.progress) : last ? snapshot(last) : null;
+}
+function clearLastMove() {
+  last = null;
+}
+function say(run2, phase, message) {
+  run2.progress.phase = phase;
+  run2.progress.message = message;
+}
+async function checkpoint(run2, point, info = {}) {
+  await run2.eng.hook(point, info);
+  if (run2.cancel.cancelled && !run2.switched) throw new MoveCancelled();
+}
+function blockInMemory(eng, root) {
+  if (instanceId() !== null) return { code: "fleet_instance", message: "This is a hidden instance of a Chroma AE fleet, and the AI models folder is shared by every After Effects on this machine. Move it from your own After Effects. Nothing was moved." };
+  if (current) return { code: "move_running", message: `A move of the AI models folder is already running (${current.progress.from} to ${current.progress.to}). Wait for it to end. Nothing was moved.` };
+  if (runningInstall(root, eng.platform)?.state === "running") return { code: "install_running", message: "A segmentation install is running in that folder. Wait for it to end or cancel it, then move the folder. Nothing was moved." };
+  const uses2 = rootUses(root, eng.platform);
+  if (uses2.length > 0) return { code: "folder_in_use", message: `The folder is in use by ${uses2.join(", ")}. Wait for that to end, then move the folder. Nothing was moved.` };
+  if (eng.workers().some((w) => folderKey(w.root, eng.platform) === folderKey(root, eng.platform) && w.busy)) return { code: "segment_running", message: "An ae_segment run is using the model now. Wait for it to end, then move the folder. Nothing was moved." };
+  return null;
+}
+async function blockOnRecord(eng, root) {
+  const r = await readRecord(eng);
+  if (!r) return null;
+  if ("corrupt" in r) return { code: "move_record_unreadable", message: await unreadableText(eng, root, r) };
+  if (recordIsLive(eng, r.rec)) return { code: "move_running", message: `Another After Effects (process ${r.rec.pid}) is moving the AI models folder to ${r.rec.to}. Wait for it to end. Nothing was moved.` };
+  return { code: "move_unfinished", message: `A move to ${r.rec.to} did not finish and has not been cleaned up yet. Restart After Effects' panel so it can undo or finish it, then move the folder. Nothing was moved.` };
+}
+async function blockOnOtherProcesses(eng, root) {
+  const others = otherProcessUses(root, eng.platform);
+  if (others.length > 0) return { code: "folder_in_use", message: `The folder is in use by ${others.join(", ")}. Wait for that to end, then move the folder. Nothing was moved.` };
+  const mins = (ms) => `${Math.max(0, Math.round(ms / 6e4))} minute${Math.round(ms / 6e4) === 1 ? "" : "s"}`;
+  for (const f of [eng.p.join(root, "state.json"), eng.p.join(root, "ck", "state.json")]) {
+    try {
+      const j = JSON.parse((await eng.mfs.readFile(f)).toString("utf8"));
+      const age = eng.now() - Date.parse(j.updated_at ?? "");
+      if (j.status === "partial" && isRecent(age)) return { code: "install_running", message: `An install in ${root} wrote its progress ${mins(age)} ago (${f}): it is probably running in another After Effects. Wait for it to end, then move the folder. Nothing was moved.` };
+    } catch {
+    }
+  }
+  const jobs3 = eng.p.join(root, "jobs");
+  const own2 = new Set(ownJobIds(root, eng.platform));
+  for (const name of await eng.mfs.readdir(jobs3).catch(() => [])) {
+    if (!name.startsWith("seg_") && !name.startsWith("key_")) continue;
+    if (own2.has(name)) continue;
+    let newest = 0;
+    for (const sub of ["", "frames", "input"]) {
+      const st = await eng.mfs.stat(sub ? eng.p.join(jobs3, name, sub) : eng.p.join(jobs3, name)).catch(() => null);
+      if (st) newest = Math.max(newest, st.mtimeMs);
+    }
+    const age = eng.now() - newest;
+    if (newest > 0 && isRecent(age)) return { code: "folder_in_use", message: `The job folder ${eng.p.join(jobs3, name)} changed ${mins(age)} ago: an ae_segment or ae_key job may be running in another After Effects. Wait for it to end (or ten minutes), then move the folder. Nothing was moved.` };
+  }
+  return null;
+}
+async function moveBlock(o, root) {
+  const eng = engine(o);
+  return blockInMemory(eng, root) ?? await blockOnRecord(eng, root) ?? await blockOnOtherProcesses(eng, root);
+}
+async function startMove(o, req) {
+  const eng = engine(o);
+  o.settings.refreshIfChanged();
+  const seg = o.settings.get().segment;
+  const from = eng.p.resolve(segRoot(seg, o.dataDir));
+  const to = eng.p.resolve(req.target);
+  const refuse6 = (kind, message) => ({ ok: false, kind, message });
+  const sync = blockInMemory(eng, from);
+  if (sync) return refuse6(sync.code, sync.message);
+  if (folderKey(from, eng.platform) === folderKey(to, eng.platform) || isInsideCI(to, from, eng.platform) || isInsideCI(from, to, eng.platform)) {
+    return refuse6("target_invalid", `${to} and the current folder (${from}) are the same place, or one holds the other. Pick another folder. Nothing was moved.`);
+  }
+  const run2 = {
+    id: `mv_${eng.now().toString(36)}_${crypto28.randomBytes(3).toString("hex")}`,
+    eng,
+    o,
+    from,
+    to,
+    setting: req.setting,
+    settingBefore: seg.root ?? null,
+    mode: "copy",
+    envs: [],
+    cancel: new CancelSignal(),
+    progress: { id: "", state: "running", phase: "preparing", mode: "copy", from, to, bytes_done: 0, bytes_total: 0, message: "Checking the folder.", error: null, notes: [] },
+    rec: null,
+    switched: false,
+    beat: null
+  };
+  run2.progress.id = run2.id;
+  current = run2;
+  setMoving({ from, to });
+  const release3 = () => {
+    if (current === run2) current = null;
+    setMoving(null);
+  };
+  try {
+    if (!await lexists2(eng.mfs, eng.p.join(from, MARKER3))) {
+      release3();
+      return refuse6("root_not_ours", `${from} was not made by the segmentation installer (it has no .chroma-seg marker), so it is not moved. Nothing was moved.`);
+    }
+    const names = await eng.mfs.readdir(from).catch(() => []);
+    if (!names.some((n) => DATA_ENTRIES.includes(n))) {
+      release3();
+      return refuse6("nothing_installed", `Nothing is installed in ${from}: choose the folder with Change instead. Nothing was moved.`);
+    }
+    const rec = await blockOnRecord(eng, from) ?? await blockOnOtherProcesses(eng, from);
+    if (rec) {
+      release3();
+      return refuse6(rec.code, rec.message);
+    }
+    for (const env of o.envs) {
+      if (!env.present(from)) continue;
+      const prep = await env.prepare(from);
+      if (!prep.ok) {
+        release3();
+        return refuse6(prep.code, prep.message);
+      }
+      run2.envs.push({ env, plan: prep.plan });
+      if (prep.notes) run2.progress.notes.push(...prep.notes);
+    }
+    if (names.includes("ck") && !run2.envs.some((e) => e.env.venv.join("/") === "ck/venv") && await lexists2(eng.mfs, eng.p.join(from, "ck", "venv"))) {
+      release3();
+      return refuse6("env_not_rebuildable", `CorridorKey is installed in ${from}, and this version cannot rebuild its Python environment after a move. Nothing was moved.`);
+    }
+    for (const e of run2.envs) {
+      const v = venvPathOf(from, e.env.venv, eng.platform);
+      if (await lexists2(eng.mfs, `${v}.old`)) {
+        release3();
+        return refuse6("leftover_folder", `${v}.old is in the way (an earlier move left it). Look at it, delete it by hand if it is not needed, then move the folder. Nothing was moved.`);
+      }
+    }
+    for (const w of eng.workers().filter((x) => folderKey(x.root, eng.platform) === folderKey(from, eng.platform))) await w.stop();
+    if (run2.cancel.cancelled) throw new MoveCancelled();
+  } catch (e) {
+    release3();
+    if (e instanceof MoveCancelled) return refuse6("cancelled", "The move was cancelled before anything was moved.");
+    return refuse6("move_failed", `The move could not start: ${errText2(e)}. Nothing was moved.`);
+  }
+  if (!shutdownHooked) {
+    shutdownHooked = true;
+    eng.onShutdown(() => {
+      const c = current;
+      if (!c) return;
+      c.cancel.cancel();
+      for (const child of [...c.cancel.children]) if (child.pid !== void 0) killTreeSync(child.pid, c.eng.deps);
+    });
+  }
+  const promise2 = execute2(run2);
+  return { ok: true, id: run2.id, progress: snapshot(run2.progress), promise: promise2 };
+}
+function cancelMove() {
+  const run2 = current;
+  if (!run2) return { cancelled: false, message: "No move is running." };
+  if (run2.switched) return { cancelled: false, message: "The move is past the point where it can be undone: the folder is already in its new place and the old one is being deleted. It finishes in a moment." };
+  run2.cancel.cancel();
+  return { cancelled: true, message: "Cancelling. The folder and the setting are left as they were." };
+}
+async function execute2(run2) {
+  const eng = run2.eng;
+  try {
+    say(run2, "planning", "Checking the free space and what is in the folder.");
+    await eng.hook("planning", { from: run2.from, to: run2.to });
+    const nearest = async () => {
+      let probe = run2.to;
+      while (!await lexists2(eng.mfs, probe)) {
+        const up = eng.p.dirname(probe);
+        if (up === probe) break;
+        probe = up;
+      }
+      return probe;
+    };
+    run2.mode = await eng.sameVolume(run2.from, await nearest()) ? "rename" : "copy";
+    run2.progress.mode = run2.mode;
+    if (run2.mode === "rename") {
+      const r = await renameMode(run2);
+      if (r === "exdev") {
+        run2.mode = "copy";
+        run2.progress.mode = "copy";
+        run2.progress.notes.push("The two folders turned out to be on different volumes: the files were copied instead of renamed.");
+        await copyMode(run2);
+      }
+    } else await copyMode(run2);
+    run2.progress.state = "done";
+    say(run2, "done", run2.progress.message);
+  } catch (e) {
+    if (e instanceof MoveCancelled) {
+      run2.progress.state = "cancelled";
+      say(run2, "cancelled", "The move was cancelled. The folder and the setting are as they were; nothing was moved.");
+    } else {
+      run2.progress.state = "failed";
+      run2.progress.error = errText2(e);
+      say(run2, "failed", errText2(e));
+    }
+  } finally {
+    if (run2.beat) clearInterval(run2.beat);
+    last = snapshot(run2.progress);
+    if (current === run2) current = null;
+    setMoving(null);
+    eng.log(run2.progress.state === "done" ? "ok" : run2.progress.state === "cancelled" ? "warn" : "err", `AI models move ${run2.progress.state}: ${run2.progress.message}`);
+  }
+  return snapshot(run2.progress);
+}
+function newRecord(run2, mode, extra2) {
+  return {
+    schema: 1,
+    id: run2.id,
+    pid: run2.eng.pid,
+    from: run2.from,
+    to: run2.to,
+    mode,
+    phase: mode === "rename" ? "renaming" : "copying",
+    created_target: false,
+    created_parent: null,
+    target_existed: false,
+    setting_before: run2.settingBefore,
+    started_at: iso2(run2.eng.now()),
+    updated_at: iso2(run2.eng.now()),
+    envs: run2.envs.map((e) => ({ venv: e.env.venv })),
+    ...extra2
+  };
+}
+async function setPhase(run2, phase) {
+  if (!run2.rec) return;
+  run2.rec.phase = phase;
+  await saveRecord(run2.eng, run2.rec);
+}
+var rebuilt = (run2) => run2.envs.filter((e) => e.env.needsRebuild?.(e.plan) !== false);
+async function rebuildAll(run2) {
+  for (const e of rebuilt(run2)) {
+    say(run2, "rebuilding", `Rebuilding ${e.env.name}'s Python environment from the moved cache (no network).`);
+    await checkpoint(run2, "rebuild", { env: e.env.name });
+    const mv = `${venvPathOf(run2.to, e.env.venv, run2.eng.platform)}.move`;
+    if (await lexists2(run2.eng.mfs, mv)) await removeTree(mv, run2.to, { fs: run2.eng.mfs, platform: run2.eng.platform });
+    try {
+      await e.env.rebuild(run2.to, e.plan, { cancel: run2.cancel, log: (l) => run2.eng.log("info", `${e.env.name}: ${l}`) });
+    } catch (err) {
+      if (err instanceof MoveCancelled || run2.cancel.cancelled) throw new MoveCancelled();
+      throw new MoveError("rebuild_failed", `${e.env.name}'s Python environment could not be rebuilt at ${run2.to}: ${errText2(err)}. Nothing was moved.`);
+    }
+    if (!await lexists2(run2.eng.mfs, mv)) throw new MoveError("rebuild_failed", `${e.env.name}'s Python environment was not made at ${mv}. Nothing was moved.`);
+  }
+}
+async function verifyAll(run2, copied) {
+  say(run2, "verifying", "Checking that the moved folder works.");
+  await checkpoint(run2, "verify");
+  if (!await lexists2(run2.eng.mfs, run2.eng.p.join(run2.to, MARKER3))) throw new MoveError("verify_failed", `The moved folder ${run2.to} has no .chroma-seg marker. Nothing was moved.`);
+  for (const e of run2.envs) {
+    let v;
+    try {
+      v = await e.env.verify(run2.to, { copied, cancel: run2.cancel, plan: e.plan });
+    } catch (err) {
+      if (err instanceof MoveCancelled || run2.cancel.cancelled) throw new MoveCancelled();
+      v = { ok: false, message: errText2(err) };
+    }
+    if (!v.ok) throw new MoveError("verify_failed", `${e.env.name} does not work in the new place: ${v.message}. Nothing was moved.`);
+  }
+}
+async function switchSetting(run2) {
+  say(run2, "switching", "Switching the setting to the new folder.");
+  await checkpoint(run2, "before-switch");
+  run2.o.settings.updateSegment({ root: run2.setting });
+  run2.switched = true;
+  carryOwnJobs(run2.from, run2.to, run2.eng.platform);
+  try {
+    await setPhase(run2, "switched");
+  } catch (e) {
+    run2.eng.log("warn", `Move record not updated after the switch: ${errText2(e)}`);
+  }
+  await run2.eng.hook("switched").catch(() => void 0);
+}
+async function renameMode(run2) {
+  const { eng, from, to } = run2;
+  const { mfs } = eng;
+  const p = eng.p;
+  const venvs = run2.envs.map((e) => e.env.venv);
+  for (const e of run2.envs) {
+    const mv = `${venvPathOf(from, e.env.venv, eng.platform)}.move`;
+    if (await lexists2(mfs, mv)) await removeTree(mv, from, { fs: mfs, platform: eng.platform });
+  }
+  const existed = await lexists2(mfs, to);
+  if (existed) {
+    const inside = await mfs.readdir(to).catch(() => null);
+    if (inside === null || inside.length > 0) throw new MoveError("target_not_empty", `${to} is not empty. Nothing was moved.`);
+  }
+  const rec = newRecord(run2, "rename", { target_existed: existed, created_target: !existed, created_parent: existed ? null : await highestMissingAbove(eng, to) });
+  await createRecord(eng, rec);
+  run2.rec = rec;
+  startBeat(run2, rec);
+  let renamed = false;
+  try {
+    say(run2, "renaming", "Renaming the folder (same drive: this takes a moment).");
+    await checkpoint(run2, "renaming");
+    if (!await lexists2(mfs, p.dirname(to))) await mfs.mkdir(p.dirname(to));
+    if (existed) await mfs.rmdir(to);
+    try {
+      await renameRetry2(eng, from, to);
+    } catch (e) {
+      if (errCode(e) === "EXDEV") {
+        await rollbackRename(eng, rec).catch(() => void 0);
+        await dropRecord(eng, run2);
+        run2.rec = null;
+        return "exdev";
+      }
+      const c = errCode(e);
+      if (c === "EPERM" || c === "EACCES" || c === "EBUSY") {
+        throw new MoveError("folder_open", "A file in the folder is open (another After Effects, or a virus scanner): close it and try again. Nothing was moved.");
+      }
+      throw new MoveError("rename_failed", `The folder could not be renamed: ${errText2(e)}. Nothing was moved.`);
+    }
+    renamed = true;
+    await setPhase(run2, "renamed");
+    await checkpoint(run2, "renamed");
+    say(run2, "relinking", "Pointing the links inside the folder at its new place.");
+    await repointTree(eng, to, from, to, venvs);
+    await rebuildAll(run2);
+    for (const e of rebuilt(run2)) {
+      const v = venvPathOf(to, e.env.venv, eng.platform);
+      await checkpoint(run2, "swap", { env: e.env.name });
+      await renameRetry2(eng, v, `${v}.old`);
+      await renameRetry2(eng, `${v}.move`, v);
+    }
+    await setPhase(run2, "rebuilt");
+    await verifyAll(run2, false);
+    await setPhase(run2, "verified");
+    await switchSetting(run2);
+  } catch (e) {
+    if (run2.switched) throw e;
+    const where = renamed ? "undoing the rename" : "undoing";
+    say(run2, "rolling back", `Undoing the move (${where}).`);
+    const rb = await rollbackRename(eng, rec).then(
+      () => null,
+      (err) => errText2(err)
+    );
+    if (rb === null) await dropRecord(eng, run2);
+    if (e instanceof MoveCancelled) {
+      if (rb !== null) throw new MoveError("rollback_incomplete", rollbackText(rb, from, to));
+      throw e;
+    }
+    const base = e instanceof MoveError ? e.message : `The move failed: ${errText2(e)}. Nothing was moved.`;
+    throw new MoveError(e instanceof MoveError ? e.code : "move_failed", rb === null ? base : `${base} ${rollbackText(rb, from, to)}`);
+  }
+  say(run2, "cleaning", "Deleting the old environments.");
+  for (const e of rebuilt(run2)) {
+    const old = `${venvPathOf(to, e.env.venv, eng.platform)}.old`;
+    try {
+      if (await lexists2(mfs, old)) await removeTree(old, to, { fs: mfs, platform: eng.platform });
+    } catch (err) {
+      run2.progress.notes.push(`Could not delete ${old}: ${errText2(err)}. It is safe to delete by hand.`);
+    }
+  }
+  await rewriteStatePaths(eng, to, from);
+  await dropRecord(eng, run2);
+  run2.progress.message = `The AI models folder was moved to ${to}.`;
+  return "done";
+}
+var rollbackText = (reason, from, to) => `Undoing it did not finish (${reason}). Nothing is deleted: the folder is in ${from} or ${to}, and the next start of the panel tries again.`;
+async function rollbackRename(eng, rec) {
+  const { mfs, p } = eng;
+  const fromMarked = await lexists2(mfs, p.join(rec.from, MARKER3));
+  const toMarked = await lexists2(mfs, p.join(rec.to, MARKER3));
+  const both = `${rec.from} and ${rec.to}`;
+  if (fromMarked && toMarked) throw new Error(`both ${both} hold an AI models folder (each has a .chroma-seg marker), so which one is the move's is not guessed. Nothing was changed; look at them and remove the one that is not needed`);
+  if (!fromMarked && !toMarked) throw new Error(`neither ${rec.from} nor ${rec.to} holds the folder (no .chroma-seg marker in either)`);
+  const base = toMarked ? rec.to : rec.from;
+  if (base === rec.to) {
+    const there = await lexists2(mfs, rec.from);
+    if (there) {
+      const names = await mfs.readdir(rec.from).catch(() => null);
+      if (names === null || names.length > 0) throw new Error(`the AI models folder is in ${rec.to}, and ${rec.from} was made again and holds ${names ? names.slice(0, 4).join(", ") : "something"}, so it cannot be renamed back. Nothing was changed; move or delete what is in ${rec.from}, then restart the panel`);
+      await mfs.rmdir(rec.from);
+    }
+  }
+  for (const e of rec.envs) {
+    const v = venvPathOf(base, e.venv, eng.platform);
+    const old = `${v}.old`;
+    const mv = `${v}.move`;
+    if (await lexists2(mfs, old)) {
+      if (await lexists2(mfs, v)) await removeTree(v, base, { fs: mfs, platform: eng.platform });
+      await renameRetry2(eng, old, v);
+    }
+    if (await lexists2(mfs, mv)) await removeTree(mv, base, { fs: mfs, platform: eng.platform });
+  }
+  if (base === rec.to) {
+    await renameRetry2(eng, rec.to, rec.from);
+    await repointTree(eng, rec.from, rec.to, rec.from, rec.envs.map((e) => e.venv));
+  }
+  if (rec.target_existed) await mfs.mkdir(rec.to);
+  else await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
+}
+async function planCopy(run2) {
+  const { eng, from } = run2;
+  const names = await eng.mfs.readdir(from);
+  const known = names.filter((n) => MOVE_ENTRIES.includes(n) && !COPY_SKIP_TOP.includes(n));
+  const unknown2 = await unknownEntries(from, eng.mfs).then((u) => u.filter((n) => !MOVE_ENTRIES.includes(n) && n !== IN_USE));
+  const skip = new Set(run2.envs.map((e) => folderKey(eng.p.join(...e.env.venv), eng.platform)));
+  const nodes = await walkTree(eng, from, known, (rel) => skip.has(folderKey(rel, eng.platform)));
+  let total2 = 0;
+  for (const n of nodes) if (n.kind === "file" && !n.master) total2 += n.size;
+  return { nodes, total: total2, unknown: unknown2 };
+}
+function volumeOf(eng, dir) {
+  const m = /^([A-Za-z]:)/.exec(dir);
+  return eng.platform === "win32" && m ? m[1].toUpperCase() : dir;
+}
+async function copyMode(run2) {
+  const { eng, from, to } = run2;
+  const { mfs, p } = eng;
+  const plan2 = await planCopy(run2);
+  run2.progress.bytes_total = plan2.total;
+  if (plan2.unknown.length > 0) run2.progress.notes.push(`These files and folders in ${from} are not the installer's and are not copied or deleted: ${plan2.unknown.join(", ")}. They stay where they are.`);
+  await checkpoint(run2, "planned", { total: plan2.total });
+  const margin = Math.max(1e9, plan2.total * 0.05);
+  const need = plan2.total + margin;
+  let probe = to;
+  while (!await lexists2(mfs, probe)) {
+    const up = p.dirname(probe);
+    if (up === probe) break;
+    probe = up;
+  }
+  const free = await eng.free(probe);
+  if (free === null) run2.progress.notes.push(`The free space on ${volumeOf(eng, to)} could not be read; the copy needs about ${gb4(need)}.`);
+  else if (free < need) throw new MoveError("disk_space", `The move needs ${gb4(need)} free on ${volumeOf(eng, to)}, and ${gb4(free)} is free. Free some space or pick a folder on another drive. Nothing was moved.`);
+  const existed = await lexists2(mfs, to);
+  if (existed) {
+    const inside = await mfs.readdir(to).catch(() => null);
+    if (inside === null || inside.length > 0) throw new MoveError("target_not_empty", `${to} is not empty. Nothing was moved.`);
+  }
+  const rec = newRecord(run2, "copy", { target_existed: existed, created_target: !existed, created_parent: existed ? null : await highestMissingAbove(eng, to) });
+  await createRecord(eng, rec);
+  run2.rec = rec;
+  startBeat(run2, rec);
+  try {
+    say(run2, "copying", "Copying the AI models folder.");
+    await checkpoint(run2, "copying");
+    await mfs.mkdir(to);
+    await mfs.writeFile(p.join(to, MOVE_MARKER), JSON.stringify({ move_id: run2.id, from, at: iso2(eng.now()) }));
+    await copyTree(run2, plan2);
+    await mfs.mkdir(p.join(to, "tmp"));
+    await rebuildAll(run2);
+    for (const e of rebuilt(run2)) {
+      const v = venvPathOf(to, e.env.venv, eng.platform);
+      await renameRetry2(eng, `${v}.move`, v);
+    }
+    await setPhase(run2, "rebuilt");
+    await verifyAll(run2, true);
+    await setPhase(run2, "verified");
+    await switchSetting(run2);
+  } catch (e) {
+    if (run2.switched) throw e;
+    say(run2, "rolling back", "Deleting the partial copy.");
+    const rb = await rollbackCopy(eng, rec).then(
+      () => null,
+      (err) => errText2(err)
+    );
+    if (rb === null) await dropRecord(eng, run2);
+    const left = `Deleting the partial copy did not finish (${rb}). The old folder ${from} was not touched; delete what is left in ${to} by hand.`;
+    if (e instanceof MoveCancelled) {
+      if (rb !== null) throw new MoveError("rollback_incomplete", left);
+      throw e;
+    }
+    const base = e instanceof MoveError ? e.message : `The move failed: ${errText2(e)}. Nothing was moved: the old folder and the setting are as they were.`;
+    throw new MoveError(e instanceof MoveError ? e.code : "move_failed", rb === null ? base : `${base} ${left}`);
+  }
+  say(run2, "cleaning", "Deleting the old folder.");
+  await rewriteStatePaths(eng, to, from);
+  const gone = await removeKnown(eng, from, MOVE_ENTRIES);
+  if (gone.error) run2.progress.notes.push(`The old folder ${from} could not be deleted completely (${gone.error}). The AI models are in ${to} and work; delete what is left in ${from} by hand.`);
+  else if (gone.kept.length > 0) {
+    const mine = gone.kept.filter((n) => n !== IN_USE);
+    if (mine.length > 0) run2.progress.notes.push(`${from} still holds ${mine.join(", ")}: not the installer's, so it was left.`);
+    if (gone.kept.includes(IN_USE)) run2.progress.notes.push(`${from} still holds ${IN_USE}, where another After Effects wrote what it is doing in the folder: it was not copied and not deleted. Delete it by hand when nothing uses the old folder.`);
+  }
+  await mfs.unlink(p.join(to, MOVE_MARKER)).catch(() => void 0);
+  await dropRecord(eng, run2);
+  run2.progress.message = `The AI models folder was copied to ${to} and the old folder was deleted.`;
+}
+async function copyTree(run2, plan2) {
+  const { eng, from, to } = run2;
+  const { mfs, p } = eng;
+  const dirs = plan2.nodes.filter((n) => n.kind === "dir").sort((a, b) => a.rel.length - b.rel.length);
+  for (const d of dirs) await mfs.mkdir(p.join(to, d.rel));
+  const files = plan2.nodes.filter((n) => n.kind === "file" && !n.master && n.rel !== MARKER3);
+  const dups = plan2.nodes.filter((n) => n.kind === "file" && n.master);
+  let next = 0;
+  let failure5 = null;
+  let count = 0;
+  const one = async (n) => {
+    const src = p.join(from, n.rel);
+    const dst = p.join(to, n.rel);
+    await mfs.copyFile(src, dst, { size: n.size, chunkBytes: eng.chunkBytes, onBytes: (b) => run2.progress.bytes_done += b, cancel: run2.cancel });
+    const out = await mfs.lstat(dst);
+    if (out.size !== n.size) throw new MoveError("copy_size_mismatch", `${n.rel} is ${out.size} bytes after the copy and was ${n.size}. Nothing was moved.`);
+    const again = await mfs.lstat(src);
+    if (again.size !== n.size || again.mtimeMs !== n.mtimeMs) throw new MoveError("changed_during_copy", `${n.rel} changed while it was being copied (something is using the folder). Nothing was moved.`);
+    await mfs.utimes(dst, n.atimeMs, n.mtimeMs).catch(() => void 0);
+    if (eng.platform !== "win32") await mfs.chmod(dst, n.mode & 4095).catch(() => void 0);
+    count++;
+    if (count % 50 === 0) await eng.hook("copy-file", { count, rel: n.rel });
+  };
+  const worker = async () => {
+    for (; ; ) {
+      if (failure5 !== null) return;
+      const i = next++;
+      if (i >= files.length) return;
+      try {
+        if (run2.cancel.cancelled) throw new MoveCancelled();
+        await one(files[i]);
+      } catch (e) {
+        failure5 = failure5 ?? e;
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(eng.copyConcurrency, Math.max(files.length, 1)) }, worker));
+  if (failure5 !== null) throw failure5;
+  await checkpoint(run2, "files-copied", { count });
+  for (const n of dups) {
+    if (run2.cancel.cancelled) throw new MoveCancelled();
+    const dst = p.join(to, n.rel);
+    try {
+      await mfs.link(p.join(to, n.master), dst);
+    } catch (e) {
+      eng.log("warn", `Could not hard-link ${n.rel} (${errText2(e)}): copying it.`);
+      await mfs.copyFile(p.join(from, n.rel), dst, { size: n.size, chunkBytes: eng.chunkBytes, onBytes: (b) => run2.progress.bytes_done += b, cancel: run2.cancel });
+      if ((await mfs.lstat(dst)).size !== n.size) throw new MoveError("copy_size_mismatch", `${n.rel} is the wrong size after the copy. Nothing was moved.`);
+    }
+  }
+  for (const n of plan2.nodes.filter((x) => x.kind === "link")) {
+    const text = n.target;
+    const re = repointText(eng, text, from, to);
+    const target = re ?? text;
+    const isDir = (await mfs.stat(p.join(from, n.rel)).catch(() => null))?.isDirectory() === true;
+    const abs = p.isAbsolute(stripLinkPrefix(text));
+    const type = isDir ? eng.platform === "win32" && abs ? "junction" : "dir" : "file";
+    await mfs.symlink(target, p.join(to, n.rel), type);
+  }
+  for (const d of [...dirs].reverse()) await mfs.utimes(p.join(to, d.rel), d.atimeMs, d.mtimeMs).catch(() => void 0);
+  const marker = plan2.nodes.find((n) => n.kind === "file" && n.rel === MARKER3);
+  if (marker) {
+    await mfs.copyFile(p.join(from, MARKER3), p.join(to, MARKER3), { size: marker.size, chunkBytes: eng.chunkBytes, onBytes: (b) => run2.progress.bytes_done += b, cancel: run2.cancel });
+  }
+  say(run2, "copying", "Copied.");
+}
+async function rollbackCopy(eng, rec) {
+  const { mfs, p } = eng;
+  if (!await lexists2(mfs, rec.to)) {
+    await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
+    return;
+  }
+  const markerFile = p.join(rec.to, MOVE_MARKER);
+  let ours = false;
+  try {
+    ours = JSON.parse((await mfs.readFile(markerFile)).toString("utf8")).move_id === rec.id;
+  } catch {
+    ours = false;
+  }
+  if (!ours) {
+    const names = await mfs.readdir(rec.to).catch(() => null);
+    if (names !== null && names.length === 0) {
+      if (rec.created_target) {
+        await mfs.rmdir(rec.to);
+        await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
+      }
+      return;
+    }
+    throw new Error(`${rec.to} holds ${names ? names.slice(0, 4).join(", ") : "something"} and does not carry this move's marker, so it was not touched`);
+  }
+  const res = await removeKnown(eng, rec.to, [...MOVE_ENTRIES, MOVE_MARKER], rec.target_existed);
+  if (res.error) throw new Error(res.error);
+  if (res.kept.length > 0) {
+    return;
+  }
+  if (rec.created_target) await removeEmptyChain(eng, p.dirname(rec.to), rec.created_parent);
+}
+var recovering = null;
+var recoveredMessage = null;
+async function awaitRecovery() {
+  if (recovering) await recovering.catch(() => void 0);
+}
+function takeRecovered() {
+  const m = recoveredMessage;
+  recoveredMessage = null;
+  return m;
+}
+function recoverMove(o) {
+  const p = recoverInner(o).then(
+    (m) => {
+      recoveredMessage = m;
+      return m;
+    },
+    (e) => {
+      o.log?.("err", `AI models move recovery failed: ${errText2(e)}`);
+      return null;
+    }
+  );
+  recovering = p;
+  return p;
+}
+async function recoverInner(o) {
+  const eng = engine({ dataDir: o.dataDir, installDeps: o.installDeps, deps: o.deps, log: o.log });
+  const r = await readRecord(eng);
+  if (!r) return null;
+  o.settings.refreshIfChanged();
+  const now = segRoot(o.settings.get().segment, o.dataDir);
+  if ("corrupt" in r) {
+    eng.log("err", `${eng.recordFile} cannot be read (${r.corrupt}): left alone.`);
+    return unreadableText(eng, now, r);
+  }
+  const rec = r.rec;
+  if (recordIsLive(eng, rec)) {
+    eng.log("info", `A move to ${rec.to} is running in process ${rec.pid}: left alone.`);
+    return null;
+  }
+  const switched = rec.phase === "switched" || folderKey(now, eng.platform) === folderKey(rec.to, eng.platform);
+  if (switched) {
+    const notes = [];
+    if (rec.mode === "rename") {
+      for (const e of rec.envs) {
+        const v = venvPathOf(rec.to, e.venv, eng.platform);
+        for (const x of [`${v}.old`, `${v}.move`]) {
+          try {
+            if (await lexists2(eng.mfs, x)) await removeTree(x, rec.to, { fs: eng.mfs, platform: eng.platform });
+          } catch (err) {
+            notes.push(`${x}: ${errText2(err)}`);
+          }
+        }
+      }
+    } else if (await lexists2(eng.mfs, eng.p.join(rec.to, MARKER3))) {
+      const gone = await removeKnown(eng, rec.from, MOVE_ENTRIES);
+      if (gone.error) notes.push(gone.error);
+      await eng.mfs.unlink(eng.p.join(rec.to, MOVE_MARKER)).catch(() => void 0);
+    } else notes.push(`${rec.to} has no .chroma-seg marker, so the old folder ${rec.from} was not deleted`);
+    await rewriteStatePaths(eng, rec.to, rec.from);
+    if (notes.length === 0) await dropRecord(eng);
+    const msg2 = notes.length === 0 ? `A move of the AI models folder was interrupted at its last step. It is finished: the folder is in ${rec.to}${rec.mode === "copy" ? ` and the old copy in ${rec.from} was deleted` : ""}.` : `A move of the AI models folder was interrupted at its last step. The folder is in ${rec.to} and works; clearing up the old one did not finish (${notes.join("; ")}). The panel tries again next time it starts.`;
+    eng.log("ok", msg2);
+    return msg2;
+  }
+  try {
+    if (rec.mode === "rename") await rollbackRename(eng, rec);
+    else await rollbackCopy(eng, rec);
+  } catch (e) {
+    const msg2 = `A move of the AI models folder to ${rec.to} was interrupted and undoing it did not finish (${errText2(e)}). Nothing was deleted from ${rec.from}; the panel tries again next time it starts.`;
+    eng.log("err", msg2);
+    return msg2;
+  }
+  await dropRecord(eng);
+  const msg = `A move of the AI models folder to ${rec.to} was interrupted. It was undone: the folder is back in ${rec.from} and nothing was lost.`;
+  eng.log("warn", msg);
+  return msg;
+}
+
+// src/segment/sam2-panel.ts
 init_paths2();
 init_worker();
 var SAM2_LICENSE = { name: "Apache-2.0", url: "https://www.apache.org/licenses/LICENSE-2.0" };
 var refuse2 = (kind, message) => ({ ok: false, error: { kind, message } });
 var FLEET = "This is a hidden instance of a Chroma AE fleet. Install or remove SAM 2.1 from your own After Effects.";
-var SAM_SUBFOLDER = "chroma-ae-mcp-seg";
 function panelSam2Model(seg) {
   const m = seg?.model;
   return m && MODEL_NAMES.includes(m) ? m : DEFAULT_SEGMENT_MODEL;
 }
 function createSam2Panel(options) {
   let job = null;
-  let shutdownHooked = false;
+  let shutdownHooked2 = false;
   let disk = null;
   const platform = () => options.installDeps?.platform ?? process.platform;
   const helperPath = () => options.helper !== void 0 ? options.helper : locateHelper();
@@ -120722,6 +124156,8 @@ function createSam2Panel(options) {
     const root = segRoot(seg, options.dataDir);
     const model2 = panelSam2Model(seg);
     if (installing2()) return status();
+    const moving2 = moveRefusal(root, platform());
+    if (moving2) return refuse2("folder_moving", `${moving2} Nothing was installed.`);
     if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "Another segmentation install is running (SAM 3's, or one the agent started). Wait for it to end.");
     try {
       job = startInstall(root, helperPath(), { ...common(), models: [model2] });
@@ -120730,8 +124166,8 @@ function createSam2Panel(options) {
       throw e;
     }
     disk = null;
-    if (!shutdownHooked) {
-      shutdownHooked = true;
+    if (!shutdownHooked2) {
+      shutdownHooked2 = true;
       onSegmentShutdown(() => {
         killInstallsSync();
       });
@@ -120755,6 +124191,8 @@ function createSam2Panel(options) {
     const seg = segment();
     const root = segRoot(seg, options.dataDir);
     const scope = seg.python ? "managed" : "all";
+    const moving2 = moveRefusal(root, platform());
+    if (moving2) return refuse2("folder_moving", `${moving2} Nothing was deleted.`);
     if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "An install is running into the segmentation folder. Cancel it or wait for it to end.");
     const st = await installStatus(root, helperPath(), { ...common(), probe: false });
     if (scope === "all" && st.sam3.present) return refuse2("sam3_installed", "SAM 3 runs on this runtime, so removing it would delete SAM 3 too. Remove SAM 3 in its section first. Nothing was deleted.");
@@ -120774,27 +124212,16 @@ function createSam2Panel(options) {
     if (want !== null && (typeof want !== "string" || !want.trim())) return refuse2("invalid_request", "folder must be a folder's path, or null for the default.");
     const seg = segment();
     const root = segRoot(seg, options.dataDir);
+    const moving2 = moveRefusal(root, platform());
+    if (moving2) return refuse2("folder_moving", `${moving2} Nothing was changed.`);
     if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "An install is running. Cancel it or wait for it to end, then choose the folder.");
     const st = await installStatus(root, helperPath(), { ...common(), probe: false });
     if (st.state !== "not_installed" || st.sam3.present) return refuse2("installed_here", `SAM is installed in ${root}. Remove it first, then choose the new folder: nothing is moved.`);
     let next = null;
     if (typeof want === "string") {
-      const pp = platform() === "win32" ? path84.win32 : path84.posix;
-      const deps = { platform: platform(), homedir: options.installDeps?.homedir ?? (() => os8.homedir()) };
-      const fsx = options.installDeps?.fs ?? nodeFs;
-      if (!pp.isAbsolute(want.trim())) return refuse2("invalid_request", `Choose a folder by its full path, not "${want}". Nothing was changed.`);
-      const picked = pp.resolve(want.trim());
-      let names = null;
-      try {
-        names = await fsx.readdir(picked);
-      } catch {
-        names = null;
-      }
-      const usable = rootProblem(picked, deps) === null && (names === null || names.length === 0 || fsx.existsSync(pp.join(picked, ".chroma-seg")));
-      const chosen = usable ? picked : pp.join(picked, SAM_SUBFOLDER);
-      const problem = rootProblem(chosen, deps);
-      if (problem) return refuse2("root_invalid", `${problem} Nothing was changed.`);
-      next = pp.resolve(chosen) === pp.resolve(options.dataDir, "seg") ? null : chosen;
+      const t = await resolveTarget2({ folder: want, mode: "change", currentRoot: root, dataDir: options.dataDir, deps: options.installDeps });
+      if (!t.ok) return refuse2(t.kind, t.message);
+      next = t.setting;
     }
     options.settings.updateSegment({ root: next });
     disk = null;
@@ -120808,12 +124235,13 @@ function createSam2Panel(options) {
 init_instance();
 init_manifest2();
 init_install();
+init_activity();
 init_paths2();
 init_worker();
 var refuse3 = (kind, message) => ({ ok: false, error: { kind, message } });
 function createSam3Panel(options) {
   let job = null;
-  let shutdownHooked = false;
+  let shutdownHooked2 = false;
   const platform = () => options.installDeps?.platform ?? process.platform;
   const helperPath = () => options.helper !== void 0 ? options.helper : locateHelper();
   function segment() {
@@ -120863,6 +124291,8 @@ function createSam3Panel(options) {
     if (instanceId() !== null) return refuse3("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects.");
     const root = rootNow();
     if (downloading()) return status();
+    const moving2 = moveRefusal(root, platform());
+    if (moving2) return refuse3("folder_moving", `${moving2} Nothing was downloaded.`);
     if (runningInstall(root, platform())?.state === "running") return refuse3("install_running", "Another segmentation install is running. Wait for it to end.");
     const now = options.installDeps?.now?.() ?? Date.now();
     options.settings.recordSam3LicenseAcceptance({ license: SAM3_LICENSE.name, url: SAM3_LICENSE.url, accepted_at: new Date(now).toISOString() });
@@ -120872,8 +124302,8 @@ function createSam3Panel(options) {
       if (e instanceof InstallError) return refuse3(e.code, e.message);
       throw e;
     }
-    if (!shutdownHooked) {
-      shutdownHooked = true;
+    if (!shutdownHooked2) {
+      shutdownHooked2 = true;
       onSegmentShutdown(() => {
         killInstallsSync();
       });
@@ -120895,6 +124325,8 @@ function createSam3Panel(options) {
   async function remove() {
     if (instanceId() !== null) return refuse3("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Remove SAM 3 from your own After Effects.");
     const root = rootNow();
+    const moving2 = moveRefusal(root, platform());
+    if (moving2) return refuse3("folder_moving", `${moving2} Nothing was deleted.`);
     const helpers = workersIn(root);
     if (helpers.some((h) => h.busy)) return refuse3("segment_running", "An ae_segment run is using the model now. Wait for it to end.");
     for (const h of helpers) await h.stop();
@@ -120905,6 +124337,1001 @@ function createSam3Panel(options) {
     return status();
   }
   return { status, download, cancel, remove };
+}
+
+// src/segment/seg-folder-panel.ts
+var path90 = __toESM(require("node:path"), 1);
+init_instance();
+init_activity();
+init_install();
+init_manifest2();
+init_paths2();
+var refuse4 = (kind, message) => ({ ok: false, error: { kind, message } });
+var FLEET2 = "This is a hidden instance of a Chroma AE fleet, and the AI models folder is shared by every After Effects on this machine. Change or move it from your own After Effects. Nothing was changed.";
+function createSegFolderPanel(options) {
+  const platform = () => options.installDeps?.platform ?? process.platform;
+  const pp = () => platform() === "win32" ? path90.win32 : path90.posix;
+  const fsx = () => options.installDeps?.fs ?? nodeFs;
+  const envs = options.envs ?? [samMoveEnv({ lockDir: options.lockDir, helper: options.helper, deps: options.installDeps })];
+  const moveOptions = () => ({ settings: options.settings, dataDir: options.dataDir, installDeps: options.installDeps, deps: options.moveDeps, envs, log: options.log });
+  function rootNow() {
+    options.settings.refreshIfChanged();
+    const seg = options.settings.get().segment;
+    return { root: segRoot(seg, options.dataDir), isDefault: !seg.root };
+  }
+  async function inspect(root) {
+    const p = pp();
+    const f = fsx();
+    const names = await f.readdir(root).catch(() => []);
+    const marker = names.includes(".chroma-seg");
+    const state = marker ? await readState2(p.join(root, "state.json"), f) : null;
+    let ck = false;
+    if (marker && names.includes("ck")) {
+      try {
+        const j = JSON.parse((await f.readFile(p.join(root, "ck", "state.json"))).toString("utf8"));
+        ck = j.status === "complete";
+      } catch {
+        ck = false;
+      }
+    }
+    const sam = state?.status === "complete";
+    const data = ["uv", "py", "cache", "hf", "venv", "ck", "bin", "state.json"].some((n) => names.includes(n));
+    return { marker, state, sam, ck, any: marker && (sam || ck || data) };
+  }
+  async function status() {
+    await awaitRecovery();
+    const { root, isDefault } = rootNow();
+    const info = await inspect(root);
+    const running2 = runningMove()?.state === "running";
+    const fleet = instanceId() !== null;
+    const installing2 = runningInstall(root, platform())?.state === "running" || rootUses(root, platform()).length > 0;
+    const blocked = info.any && !running2 ? await moveBlock(moveOptions(), root) : null;
+    const m = lastMove();
+    const hf = info.state?.paths?.hf_home;
+    const own2 = pp().join(root, "hf");
+    const outside2 = hf && pp().resolve(hf).toLowerCase() !== pp().resolve(own2).toLowerCase() && !pp().resolve(hf).toLowerCase().startsWith(`${pp().resolve(root).toLowerCase()}${pp().sep}`) ? hf : null;
+    return {
+      ok: true,
+      folder: root,
+      folder_default: isDefault,
+      default_folder: pp().join(options.dataDir, "seg"),
+      installed: { sam: info.sam, corridorkey: info.ck, any: info.any },
+      can_change: !info.any && !running2 && !installing2 && !fleet,
+      can_move: info.any && !running2 && !fleet,
+      blocked: blocked ? { code: blocked.code, message: blocked.message } : null,
+      move: m ? { id: m.id, state: m.state, phase: m.phase, mode: m.mode, from: m.from, to: m.to, bytes_done: m.bytes_done, bytes_total: m.bytes_total, message: m.message, error: m.error, notes: m.notes } : null,
+      recovered: takeRecovered(),
+      hf_home_outside: outside2
+    };
+  }
+  async function lockOf(root) {
+    const st = await readState2(pp().join(root, "state.json"), fsx());
+    return Object.values(LOCKS).find((l) => l.file === st?.lock?.file) ?? null;
+  }
+  async function change(request3) {
+    if (instanceId() !== null) return refuse4("fleet_instance", FLEET2);
+    const want = request3?.folder;
+    if (want !== null && (typeof want !== "string" || !want.trim())) return refuse4("invalid_request", "folder must be a folder's path, or null for the default.");
+    await awaitRecovery();
+    const { root } = rootNow();
+    if (runningMove()?.state === "running") return refuse4("move_running", "A move of the AI models folder is running. Wait for it to end. Nothing was changed.");
+    if (runningInstall(root, platform())?.state === "running") return refuse4("install_running", "An install is running. Cancel it or wait for it to end, then choose the folder. Nothing was changed.");
+    if ((await inspect(root)).any) return refuse4("installed_here", `The AI models are installed in ${root}. Use Move to take them to another folder: nothing was changed.`);
+    let next = null;
+    if (typeof want === "string") {
+      const t = await resolveTarget2({ folder: want, mode: "change", currentRoot: root, dataDir: options.dataDir, deps: options.installDeps });
+      if (!t.ok) return refuse4(t.kind, t.message);
+      next = t.setting;
+    }
+    options.settings.updateSegment({ root: next });
+    clearLastMove();
+    options.log?.("ok", `AI models folder: ${segRoot(options.settings.get().segment, options.dataDir)}${next === null ? " (the default)" : ""}`);
+    return status();
+  }
+  async function begin(target) {
+    await awaitRecovery();
+    const { root } = rootNow();
+    const info = await inspect(root);
+    if (!info.any) return refuse4("nothing_installed", `Nothing is installed in ${root}: choose the folder with Change instead. Nothing was moved.`);
+    const t = await resolveTarget2({ folder: target.folder, mode: "move", currentRoot: root, dataDir: options.dataDir, exact: target.exact, lock: await lockOf(root), deps: options.installDeps });
+    if (!t.ok) return refuse4(t.kind, t.message);
+    const started = await startMove(moveOptions(), { target: t.target, setting: t.setting });
+    if (!started.ok) return refuse4(started.kind, started.message);
+    void started.promise.then(
+      (p) => options.log?.(p.state === "done" ? "ok" : "warn", `AI models move ${p.state}: ${p.message}`),
+      () => void 0
+    );
+    return status();
+  }
+  async function move(request3) {
+    if (instanceId() !== null) return refuse4("fleet_instance", FLEET2.replace("Nothing was changed.", "Nothing was moved."));
+    const want = request3?.folder;
+    if (typeof want !== "string" || !want.trim()) return refuse4("invalid_request", "folder must be the full path of the folder to move to. Nothing was moved.");
+    return begin({ folder: want, exact: false });
+  }
+  async function useDefault() {
+    if (instanceId() !== null) return refuse4("fleet_instance", FLEET2);
+    await awaitRecovery();
+    const { root, isDefault } = rootNow();
+    if (isDefault) return status();
+    const info = await inspect(root);
+    if (!info.any) return change({ folder: null });
+    return begin({ folder: pp().join(options.dataDir, "seg"), exact: true });
+  }
+  async function cancel() {
+    const r = cancelMove();
+    if (!r.cancelled && runningMove()?.state === "running") return refuse4("too_late", r.message);
+    return status();
+  }
+  return { status, change, move, useDefault, cancel };
+}
+
+// src/segment/ck-move-env.ts
+var nodePath2 = __toESM(require("node:path"), 1);
+init_ck_manifest();
+
+// src/segment/ck-install.ts
+var crypto29 = __toESM(require("node:crypto"), 1);
+var nodePath = __toESM(require("node:path"), 1);
+init_instance();
+init_activity();
+init_ck_manifest();
+init_install();
+init_manifest2();
+init_paths2();
+var CK_STEPS = ["preflight", "uv", "python", "venv", "packages", "code", "weights", "selftest", "prune"];
+var CK_WEIGHT = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 45, code: 1, weights: 38, selftest: 7, prune: 2 };
+async function readCkState(root, platform = process.platform, fsx = nodeFs) {
+  try {
+    const j = JSON.parse((await fsx.readFile(ckLayout(root, platform, null).state)).toString("utf8"));
+    return j && j.schema === 1 ? j : null;
+  } catch {
+    return null;
+  }
+}
+function ckRootLayout(root, platform, ck) {
+  const p = pathApi(platform);
+  return {
+    ...rootLayout(root, platform),
+    venv: ck.venv,
+    venvPython: ck.venvPython,
+    sitePackages: platform === "win32" ? p.join(ck.venv, "Lib", "site-packages") : p.join(ck.venv, "lib", "python3.12", "site-packages"),
+    log: ck.log,
+    state: ck.state
+  };
+}
+function ckRunEnv(deps, layout, ck, gpuUuid) {
+  const env = baseEnv(deps, layout);
+  Object.assign(env, {
+    HF_HOME: ck.hf,
+    HF_HUB_OFFLINE: "1",
+    TRANSFORMERS_OFFLINE: "1",
+    HF_HUB_DISABLE_TELEMETRY: "1",
+    HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
+    TORCH_HOME: layout.torchHome,
+    CUDA_CACHE_PATH: layout.cudaCache,
+    PYTHONNOUSERSITE: "1",
+    PYTHONUNBUFFERED: "1",
+    PYTHONIOENCODING: "utf-8"
+  });
+  const own2 = Object.keys(deps.env).find((k) => (deps.platform === "win32" ? k.toUpperCase() : k) === "CUDA_VISIBLE_DEVICES" && (deps.env[k] ?? "") !== "");
+  if (own2) {
+    env.CUDA_VISIBLE_DEVICES = deps.env[own2];
+    const order = Object.keys(deps.env).find((k) => (deps.platform === "win32" ? k.toUpperCase() : k) === "CUDA_DEVICE_ORDER");
+    if (order && deps.env[order]) env.CUDA_DEVICE_ORDER = deps.env[order];
+  } else Object.assign(env, gpuPinEnv(gpuUuid, {}, deps.platform));
+  return env;
+}
+function ckEligibleGpus(gpus) {
+  return rankGpus(gpus.filter((g) => g.compute_capability !== null && Number(g.compute_capability) >= CK_GPU_REQUIREMENTS.min_compute_capability && (g.memory_mb ?? 0) >= CK_GPU_REQUIREMENTS.min_memory_mib));
+}
+function ckGpuRefusal(gpus) {
+  if (gpus.length === 0) {
+    return { code: "no_gpu", message: "CorridorKey needs an NVIDIA GPU, and none was found (nvidia-smi lists none, or the NVIDIA driver is missing). Nothing was installed." };
+  }
+  const names = gpus.map((g) => `${g.name}${g.memory_mb ? ` (${Math.round(g.memory_mb / 1024)} GB)` : ""}`).join(", ");
+  const newEnough = gpus.filter((g) => g.compute_capability !== null && Number(g.compute_capability) >= CK_GPU_REQUIREMENTS.min_compute_capability);
+  if (newEnough.length === 0) {
+    const unknown2 = gpus.some((g) => g.compute_capability === null);
+    return {
+      code: "gpu_too_old",
+      message: `CorridorKey needs an NVIDIA RTX 30-series or newer (compute capability ${CK_GPU_REQUIREMENTS.min_compute_capability.toFixed(1)} or higher); this computer has ${names}.${unknown2 ? " nvidia-smi does not report this card's compute capability: updating the NVIDIA driver may fix that." : ""} Nothing was installed.`
+    };
+  }
+  if (!newEnough.some((g) => (g.memory_mb ?? 0) >= CK_GPU_REQUIREMENTS.min_memory_mib)) {
+    return { code: "gpu_too_small", message: `CorridorKey needs a GPU with at least ${CK_GPU_REQUIREMENTS.min_memory_mib / 1e3} GB of memory; this computer has ${names}. Nothing was installed.` };
+  }
+  return null;
+}
+var refusePlan = (plan2, code, message) => ({ ...plan2, ok: false, refusal: { code, message }, summary: message });
+async function samInstalled(root, deps) {
+  const st = await readState2(rootLayout(root, deps.platform).state, deps.fs);
+  return st?.status === "complete";
+}
+async function planCkInstall(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
+  const p = pathApi(deps.platform);
+  const manifest = opts.manifest ?? CK_MANIFEST;
+  const notes = [];
+  const plan2 = { ok: false, root, lock: null, gpu: null, gpus: [], eligible: [], sizes: null, free_bytes: null, required_free_bytes: null, long_paths: null, notes, summary: "", sam_installed: false, runtime_shared: false };
+  const unsupported = ckUnsupportedReason(deps.platform, deps.arch);
+  if (unsupported) return refusePlan(plan2, "unsupported_platform", unsupported);
+  if (instanceId(deps.env) !== null) return refusePlan(plan2, "fleet_instance", "This is a hidden instance of a Chroma AE fleet. Install CorridorKey from your own After Effects. Nothing was installed.");
+  const rp = rootProblem(root, deps);
+  if (rp) return refusePlan(plan2, "root_invalid", rp);
+  const moving2 = moveRefusal(root, deps.platform);
+  if (moving2) return refusePlan(plan2, "folder_moving", `${moving2} CorridorKey was not installed.`);
+  if (!opts.selfRunning && runningCkInstall(root, deps.platform)) return refusePlan(plan2, "install_running", "A CorridorKey install into this folder is already running.");
+  if (runningInstall(root, deps.platform)?.state === "running") return refusePlan(plan2, "install_running", `A SAM install into ${root} is running; it shares this folder's Python and cache. Wait for it to end, then install CorridorKey. Nothing was installed.`);
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) return refusePlan(plan2, "install_running", `An install into ${root} is running (${otherInstall.join(", ")}); it shares this folder's Python and cache. Wait for it to end. Nothing was installed.`);
+  const pending = ckPendingPins(manifest);
+  if (pending.length) return refusePlan(plan2, "pins_unset", `This build of the extension does not pin everything CorridorKey needs yet (${pending.slice(0, 4).join(", ")}${pending.length > 4 ? ", ..." : ""}). Nothing was installed.`);
+  if (opts.requireLicense !== false && opts.licenseAccepted !== true) {
+    return refusePlan(plan2, "license_not_accepted", `Install needs CorridorKey's licence and the ${CK_LICENSES.length - 1} model licences accepted first: tick the box in the panel. Nothing was downloaded.`);
+  }
+  const probe = await probeGpus(deps, t.probeMs);
+  if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
+  plan2.gpus = probe.gpus;
+  plan2.eligible = ckEligibleGpus(probe.gpus);
+  plan2.gpu = plan2.eligible[0] ?? null;
+  const gpuProblem = ckGpuRefusal(probe.gpus);
+  if (gpuProblem) return refusePlan(plan2, gpuProblem.code, gpuProblem.message);
+  if (probe.gpus.length > 1) notes.push(`${probe.gpus.length} NVIDIA GPUs; the self-test runs on ${plan2.gpu?.name}. Each key job takes the fastest free card that qualifies.`);
+  const lock2 = ckLockFor(deps.platform, deps.arch);
+  const layout = rootLayout(root, deps.platform);
+  const ck = ckLayout(root, deps.platform, opts.helper !== void 0 ? opts.helper : locateCkScript());
+  const lockDir = opts.lockDir ?? (ck.script ? p.dirname(ck.script) : null);
+  const lockPath = lockDir ? opts.lockDir ? nodePath.join(opts.lockDir, lock2.file) : p.join(lockDir, lock2.file) : null;
+  plan2.lock = lockPath ? { file: lock2.file, path: lockPath } : null;
+  plan2.sam_installed = await samInstalled(root, deps);
+  plan2.runtime_shared = deps.fs.existsSync(layout.uvExe) && deps.fs.existsSync(layout.pyDir);
+  const samState = await readState2(layout.state, deps.fs);
+  const torchShared = !!samState && samState.status === "complete" && samState.backend === "cu128";
+  const key = deps.platform === "win32" ? "win-x64" : "linux-x64";
+  plan2.sizes = ckSizes(lock2, { runtimeThere: plan2.runtime_shared, torchShared, uvBytes: UV_ASSETS[key].bytes, uvDisk: UV_ASSETS[key].disk_bytes, pythonBytes: PYTHON_DOWNLOAD_BYTES[key], pythonDisk: PYTHON_DISK_BYTES[key] }, manifest);
+  plan2.required_free_bytes = Math.max(MIN_FREE_BYTES, Math.ceil(plan2.sizes.disk_bytes * 1.25));
+  if (deps.platform === "win32") {
+    const shared2 = ckRootLayout(root, deps.platform, ck);
+    const need = longPathNeed(shared2, lock2);
+    const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
+    plan2.long_paths = { deepest_chars: need.deepest, limit_chars: WIN_MAX_PATH_CHARS, needed: need.needed, enabled };
+    if (need.needed && enabled !== true) {
+      return refusePlan(
+        plan2,
+        "long_paths",
+        `The AI models folder ${root} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over ${WIN_MAX_PATH_CHARS}, and long paths are ${enabled === false ? "off" : "not known to be on"}. Use a shorter folder such as C:\\chroma-seg (Move the folder in the panel), or have an administrator set LongPathsEnabled to 1, then install again. Nothing was installed.`
+      );
+    }
+  }
+  plan2.free_bytes = await freeBytes(root, deps, t.probeMs);
+  if (plan2.free_bytes === null) notes.push(`Free space on ${root}'s drive could not be read; the install needs about ${gb2(plan2.required_free_bytes)}.`);
+  else if (plan2.free_bytes < plan2.required_free_bytes) {
+    return refusePlan(plan2, "disk_space", `CorridorKey needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or Move the AI models folder to another drive. Nothing was installed.`);
+  }
+  if (!lockPath || !deps.fs.existsSync(lockPath)) return refusePlan(plan2, "lock_missing", `The lock file ${lock2.file} is not in ${lockDir ?? "panel/tools/corridorkey"}: this install of the extension is incomplete. Nothing was installed.`);
+  let names = [];
+  try {
+    names = await deps.fs.readdir(root);
+  } catch {
+    names = [];
+  }
+  if (names.length > 0 && !deps.fs.existsSync(layout.marker)) {
+    const unknown2 = await unknownEntries(root, deps.fs);
+    if (unknown2.length > 0) {
+      return refusePlan(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Choose an empty or new folder for the AI models. Nothing was installed.`);
+    }
+    return refusePlan(plan2, "root_not_ours", `${root} was not made by the AI models installer (no .chroma-seg in it), so CorridorKey was not installed there. Nothing was changed.`);
+  }
+  if (opts.helper !== void 0 ? !opts.helper || !deps.fs.existsSync(opts.helper) : !ck.script || !deps.fs.existsSync(ck.script)) {
+    return refusePlan(plan2, "helper_missing", "The CorridorKey helper (panel/tools/corridorkey/chroma_key.py) is not in this install of the extension. Nothing was installed.");
+  }
+  plan2.ok = true;
+  const s = plan2.sizes;
+  plan2.summary = `Downloads about ${gb2(s.download_bytes)} (${plan2.runtime_shared ? "" : `uv and Python ${PYTHON_VERSION}, `}PyTorch ${lock2.torch}${torchShared ? " (already downloaded for SAM)" : ""}, CorridorKey's code and its four models) and uses about ${gb2(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; Remove deletes it.`;
+  return plan2;
+}
+var jobs2 = /* @__PURE__ */ new Map();
+function keyOf5(root, platform) {
+  const r = pathApi(platform).resolve(root);
+  return platform === "win32" || platform === "darwin" ? r.toLowerCase() : r;
+}
+function runningCkInstall(root, platform = process.platform) {
+  const j = jobs2.get(keyOf5(root, platform));
+  const p = j?.progress();
+  return p && p.state === "running" ? p : null;
+}
+setCkInstallProbe((root, platform) => runningCkInstall(root, platform) !== null);
+function startCkInstall(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const key = keyOf5(root, deps.platform);
+  if (runningCkInstall(root, deps.platform)) throw new InstallError("install_running", `A CorridorKey install into ${root} is already running.`);
+  if (runningInstall(root, deps.platform)?.state === "running") throw new InstallError("install_running", `A SAM install into ${root} is running; it shares this folder's Python and cache. Wait for it to end. Nothing was installed.`);
+  const moving2 = moveRefusal(root, deps.platform);
+  if (moving2) throw new InstallError("folder_moving", `${moving2} CorridorKey was not installed.`);
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) throw new InstallError("install_running", `An install into ${root} is running (${otherInstall.join(", ")}); it shares this folder's Python and cache. Wait for it to end. Nothing was installed.`);
+  const release3 = beginRootUse(root, "CorridorKey install", deps.platform);
+  const id = `ck-install-${deps.now().toString(36)}-${crypto29.randomBytes(3).toString("hex")}`;
+  const cancel = new CancelSignal();
+  const startedMs = deps.now();
+  const progress = {
+    id,
+    root,
+    state: "running",
+    step: "preflight",
+    step_index: 1,
+    steps_total: CK_STEPS.length,
+    percent: 0,
+    message: "Checking this machine",
+    started_at: iso(startedMs),
+    updated_at: iso(startedMs)
+  };
+  const report2 = (patch) => {
+    Object.assign(progress, patch, { updated_at: iso(deps.now()) });
+    try {
+      opts.onProgress?.({ ...progress });
+    } catch {
+    }
+  };
+  const job = {
+    id,
+    root,
+    promise: Promise.resolve(null),
+    progress: () => ({ ...progress }),
+    cancel: () => cancel.cancel(),
+    killNow: () => {
+      for (const child of Array.from(cancel.children)) {
+        if (child.pid !== void 0) killTreeSync(child.pid, deps);
+      }
+      cancel.cancel();
+    }
+  };
+  jobs2.set(key, job);
+  const failed = (e) => ({
+    ok: false,
+    root,
+    status: "partial",
+    error: { code: e instanceof InstallError ? e.code : "internal", step: e instanceof InstallError ? e.step : progress.step, message: e instanceof Error ? e.message : String(e) },
+    notes: [],
+    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
+    log: ckLayout(root, deps.platform, null).log
+  });
+  job.promise = runCkInstall(root, opts, deps, cancel, report2, startedMs).catch(failed).then((outcome) => {
+    report2({
+      state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
+      percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
+      message: outcome.ok ? outcome.stopped_after ? `Stopped after ${outcome.stopped_after}` : "Installed" : outcome.error?.message ?? "Failed",
+      error: outcome.error ? { code: outcome.error.code, message: outcome.error.message } : void 0
+    });
+    return outcome;
+  }).finally(release3);
+  return job;
+}
+async function cancelCkInstall(root, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const job = jobs2.get(keyOf5(root, platform));
+  if (!job || job.progress().state !== "running") return { cancelled: false, progress: job ? job.progress() : null };
+  job.cancel();
+  await Promise.race([job.promise, new Promise((r) => setTimeout(r, opts.waitMs ?? 3e4).unref?.())]);
+  return { cancelled: true, progress: job.progress() };
+}
+function killCkInstallsSync() {
+  let n = 0;
+  for (const job of Array.from(jobs2.values())) {
+    if (job.progress().state !== "running") continue;
+    job.killNow();
+    n++;
+  }
+  return n;
+}
+var sha256Text = (text) => crypto29.createHash("sha256").update(text).digest("hex");
+var CK_CLEAN = ["venv", "code", "code.partial", "lib", "lib.partial", "hf", "state.json", "state.json.tmp"];
+async function runCkInstall(root, opts, deps, cancel, report2, startedMs) {
+  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
+  const p = pathApi(deps.platform);
+  const manifest = opts.manifest ?? CK_MANIFEST;
+  const script = opts.helper !== void 0 ? opts.helper : locateCkScript();
+  const ck = ckLayout(root, deps.platform, script);
+  const layout = ckRootLayout(root, deps.platform, ck);
+  const notes = [];
+  const outcome = (o) => ({
+    root,
+    notes,
+    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
+    log: ck.log,
+    ...o
+  });
+  report2({ step: "preflight", step_index: 1, message: "Checking this machine" });
+  const plan2 = await planCkInstall(root, { ...opts, deps, selfRunning: true });
+  notes.push(...plan2.notes);
+  const lockSpec = ckLockFor(deps.platform, deps.arch);
+  if (plan2.refusal || !plan2.lock || !lockSpec) {
+    const r = plan2.refusal ?? { code: "internal", message: "No plan" };
+    return outcome({ ok: false, status: "partial", error: { code: r.code, step: "preflight", message: r.message } });
+  }
+  if (cancel.cancelled) return outcome({ ok: false, status: "partial", error: { code: "cancelled", step: "preflight", message: "Cancelled before the install started" } });
+  const lockText = (await deps.fs.readFile(plan2.lock.path)).toString("utf8");
+  if (!new RegExp(`^torch==${lockSpec.torch.replace(/[.+]/g, "\\$&")} `, "m").test(lockText)) {
+    return outcome({ ok: false, status: "partial", error: { code: "lock_mismatch", step: "preflight", message: `${plan2.lock.file} does not pin torch ${lockSpec.torch} as the manifest says: regenerate it (scripts/compile-corridorkey-locks.sh).` } });
+  }
+  const lockSha = sha256Text(lockText);
+  const prior = await readCkState(root, deps.platform, deps.fs);
+  const filesOk = async () => {
+    for (const f of manifest.files) {
+      try {
+        if ((await deps.fs.stat(p.join(ck.models, ...f.dest.split("/")))).size !== f.bytes) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  };
+  const priorComplete = !!prior && prior.status === "complete" && !opts.reinstall && prior.lock?.sha256 === lockSha && prior.code?.commit === manifest.code.commit && deps.fs.existsSync(ck.venvPython) && deps.fs.existsSync(p.join(ck.code, "corridorkey")) && deps.fs.existsSync(p.join(ck.lib, manifest.utils3d.package_dir)) && await filesOk();
+  if (priorComplete && prior?.selftest?.ok) return outcome({ ok: true, status: "complete", already_installed: true, selftest: prior.selftest });
+  await deps.fs.mkdir(layout.root);
+  if (!deps.fs.existsSync(layout.marker)) await deps.fs.writeFile(layout.marker, JSON.stringify({ made_by: "chroma-ae-mcp segmentation installer", at: iso(deps.now()) }) + "\n");
+  await deps.fs.mkdir(ck.dir);
+  const { log, flush } = await openLog(deps, layout);
+  log(`chroma-ae-mcp CorridorKey install ${iso(startedMs)}
+root ${root}
+plan ${JSON.stringify({ lock: plan2.lock.file, gpu: plan2.gpu, shared_runtime: plan2.runtime_shared, notes: plan2.notes })}
+`);
+  const state = priorComplete && prior ? { ...prior, phase: "running", updated_at: iso(startedMs), error: null } : {
+    schema: 1,
+    status: "partial",
+    phase: "running",
+    started_at: iso(startedMs),
+    updated_at: iso(startedMs),
+    gpu: plan2.gpu,
+    lock: { file: plan2.lock.file, sha256: lockSha },
+    code: null,
+    files: [],
+    selftest: null,
+    error: null,
+    license: { accepted_at: opts.acceptedAt ?? iso(deps.now()) }
+  };
+  const ctx = { deps, layout, t, cancel, log, report: report2, steps: CK_STEPS, weights: CK_WEIGHT, state };
+  const save = async () => {
+    state.updated_at = iso(deps.now());
+    await deps.fs.mkdir(ck.dir);
+    await writeJsonAtomic(ck.state, state, deps.fs);
+  };
+  let current2 = "preflight";
+  const begin = async (step3) => {
+    if (cancel.cancelled) throw new InstallError("cancelled", `Cancelled before ${step3}`, step3);
+    current2 = step3;
+    await save();
+    stepProgress(ctx, step3, 0);
+    log(`
+== ${step3} ${iso(deps.now())}
+`);
+  };
+  const end = async (step3) => {
+    await save();
+    stepProgress(ctx, step3, 1);
+  };
+  const stopHere = async (step3) => {
+    if (opts.stopAfter !== step3) return null;
+    state.phase = "stopped";
+    await save();
+    log(`stopped after ${step3} as asked
+`);
+    await flush();
+    return outcome({ ok: true, status: "partial", stopped_after: step3 });
+  };
+  const gpuUuid = plan2.gpu?.uuid ?? null;
+  try {
+    if (!priorComplete) {
+      const removed = [];
+      for (const name of CK_CLEAN) {
+        const target = p.join(ck.dir, name);
+        if (name === "state.json" || name === "state.json.tmp") continue;
+        if (!await lexists(deps.fs, target)) continue;
+        await removeTree(target, root, deps);
+        removed.push(`ck/${name}`);
+      }
+      if (await lexists(deps.fs, layout.tmp)) {
+        await removeTree(layout.tmp, root, deps);
+        removed.push("tmp");
+      }
+      if (removed.length) log(`clean start: removed ${removed.join(", ")} (kept ck/models: every file is checked by hash)
+`);
+      await deps.fs.mkdir(layout.tmp);
+      if (deps.platform !== "win32") await deps.fs.mkdir(p.join(layout.tmp, "home"));
+      state.phase = "running";
+      await save();
+      stepProgress(ctx, "preflight", 1, plan2.summary);
+      let stop2 = await stopHere("preflight");
+      if (stop2) return stop2;
+      await begin("uv");
+      await ensureUv(ctx, lockSpec.platform);
+      await end("uv");
+      if (stop2 = await stopHere("uv")) return stop2;
+      await begin("python");
+      await ensurePython(ctx);
+      await end("python");
+      if (stop2 = await stopHere("python")) return stop2;
+      await begin("venv");
+      await runStep(ctx, "venv", "venv_failed", layout.uvExe, ["venv", ck.venv, "--python", PYTHON_VERSION, "--no-project"], uvEnv(deps, layout), t.venvMs);
+      if (!deps.fs.existsSync(ck.venvPython)) throw new InstallError("venv_failed", `uv venv did not make ${ck.venvPython}`, "venv");
+      await end("venv");
+      if (stop2 = await stopHere("venv")) return stop2;
+      await begin("packages");
+      await stepPackages(ctx, lockSpec, plan2.lock.path, "CorridorKey's packages");
+      await end("packages");
+      if (stop2 = await stopHere("packages")) return stop2;
+      await begin("code");
+      await stepCode(ctx, ck, manifest);
+      await end("code");
+      if (stop2 = await stopHere("code")) return stop2;
+      await begin("weights");
+      await stepCkWeights(ctx, ck, manifest);
+      await end("weights");
+      if (stop2 = await stopHere("weights")) return stop2;
+    }
+    await begin("selftest");
+    if (!script) throw new InstallError("helper_missing", "The CorridorKey helper is not in this install of the extension.", "selftest");
+    state.selftest = await stepCkSelftest(ctx, ck, script, gpuUuid, notes);
+    await end("selftest");
+    let stop = await stopHere("selftest");
+    if (stop) return stop;
+    await begin("prune");
+    try {
+      await runStep(ctx, "prune", "uv_failed", layout.uvExe, ["cache", "prune"], uvEnv(deps, layout), t.pruneMs);
+    } catch (e) {
+      if (e instanceof InstallError && e.code === "cancelled" || cancel.cancelled) throw e;
+      log(`uv cache prune failed (${e instanceof Error ? e.message : String(e)}); left as it is
+`);
+    }
+    await removeTree(layout.tmp, root, deps).catch((e) => log(`could not delete tmp: ${e.message}
+`));
+    await end("prune");
+    state.status = "complete";
+    state.phase = "complete";
+    state.completed_at = iso(deps.now());
+    state.error = null;
+    await save();
+    log(`complete ${state.completed_at}${state.selftest?.ok ? "" : " (self-test did not pass)"}
+`);
+    await flush();
+    return outcome({ ok: true, status: "complete", selftest: state.selftest });
+  } catch (e) {
+    const err = e instanceof InstallError ? e : new InstallError("internal", e instanceof Error ? e.message : String(e), current2);
+    if (!err.step) err.step = current2;
+    const cancelled = err.code === "cancelled" || cancel.cancelled;
+    state.status = priorComplete ? "complete" : "partial";
+    state.phase = priorComplete ? "complete" : cancelled ? "cancelled" : "failed";
+    state.error = { code: cancelled ? "cancelled" : err.code, step: err.step, message: err.message };
+    try {
+      await save();
+    } catch {
+    }
+    log(`
+${cancelled ? "CANCELLED" : "FAILED"} in ${err.step}: ${err.code}: ${err.message}
+`);
+    await flush();
+    return outcome({ ok: false, status: state.status, error: state.error });
+  } finally {
+    await flush();
+  }
+}
+async function fetchArchive(ctx, a, partial2, name, share) {
+  const { deps, layout } = ctx;
+  const p = pathApi(deps.platform);
+  const dlDir = p.join(layout.tmp, "downloads");
+  await deps.fs.mkdir(dlDir);
+  const archive = p.join(dlDir, `${name}.tar.gz`);
+  stepProgress(ctx, "code", share[0], `Downloading ${name}`);
+  ctx.log(`download ${a.url} -> ${archive} (sha256 ${a.sha256}, ${a.bytes} bytes)
+`);
+  const res = await deps.download({
+    url: a.url,
+    dest: archive,
+    sha256: a.sha256,
+    bytes: a.bytes,
+    cancel: ctx.cancel,
+    timeouts: { connectMs: ctx.t.downloadConnectMs, idleMs: ctx.t.downloadIdleMs, totalMs: ctx.t.downloadTotalMs }
+  });
+  ctx.log(`  ${res.bytes} bytes from ${res.url}, sha256 ok
+`);
+  const tar = systemTool(deps, "tar");
+  if (!tar) throw new InstallError("extract_failed", "No system tar (Windows: %SystemRoot%\\System32\\tar.exe; Linux: /usr/bin/tar).", "code");
+  if (await lexists(deps.fs, partial2)) await removeTree(partial2, layout.root, deps);
+  await deps.fs.mkdir(partial2);
+  await runStep(ctx, "code", "extract_failed", tar, ["-x", "-z", "-f", archive, "-C", partial2, "--strip-components", String(a.strip)], baseEnv(deps, layout), ctx.t.extractMs);
+  await deps.fs.unlink(archive).catch(() => void 0);
+}
+async function stepCode(ctx, ck, manifest) {
+  const { deps, layout } = ctx;
+  const p = pathApi(deps.platform);
+  await deps.fs.mkdir(ck.dir);
+  const codePartial = `${ck.code}.partial`;
+  await fetchArchive(ctx, manifest.code, codePartial, "CorridorKey code", [0, 0.5]);
+  if (!deps.fs.existsSync(p.join(codePartial, "corridorkey"))) throw new InstallError("extract_failed", "CorridorKey's archive did not hold its corridorkey folder.", "code");
+  await renameRetry(deps.fs, codePartial, ck.code);
+  ctx.state.code = { commit: manifest.code.commit, sha256: manifest.code.sha256 };
+  const libPartial = `${ck.lib}.partial`;
+  await fetchArchive(ctx, manifest.utils3d, libPartial, "utils3d", [0.5, 1]);
+  const pkg = p.join(libPartial, manifest.utils3d.package_dir);
+  if (!deps.fs.existsSync(pkg)) throw new InstallError("extract_failed", `utils3d's archive did not hold its ${manifest.utils3d.package_dir} folder.`, "code");
+  await deps.fs.mkdir(ck.lib);
+  await renameRetry(deps.fs, pkg, p.join(ck.lib, manifest.utils3d.package_dir));
+  await removeTree(libPartial, layout.root, deps);
+  ctx.state.utils3d = { commit: manifest.utils3d.commit, sha256: manifest.utils3d.sha256 };
+  ctx.log(`code: ${ck.code}, utils3d: ${p.join(ck.lib, manifest.utils3d.package_dir)}
+`);
+}
+async function stepCkWeights(ctx, ck, manifest) {
+  const { deps } = ctx;
+  const p = pathApi(deps.platform);
+  const total2 = manifest.files.reduce((s, f) => s + f.bytes, 0);
+  let before = 0;
+  ctx.state.files = [];
+  for (const f of manifest.files) {
+    if (ctx.cancel.cancelled) throw new InstallError("cancelled", "Cancelled during weights", "weights");
+    const dest = p.join(ck.models, ...f.dest.split("/"));
+    let keep = false;
+    try {
+      const st = await deps.fs.stat(dest);
+      if (st.size === f.bytes) keep = await hashFile(dest, deps.fs, "sha256", st.size) === f.sha256;
+    } catch {
+      keep = false;
+    }
+    if (keep) {
+      ctx.log(`weights ${f.dest}: already there, size and sha256 ok, kept
+`);
+    } else {
+      await deps.fs.unlink(dest).catch(() => void 0);
+      await deps.fs.mkdir(p.dirname(dest));
+      stepProgress(ctx, "weights", before / total2, `Downloading ${f.dest} (${(f.bytes / 1e6).toFixed(f.bytes > 1e6 ? 0 : 2)} MB)`);
+      ctx.log(`download ${f.url} -> ${dest} (sha256 ${f.sha256}, ${f.bytes} bytes)
+`);
+      const res = await deps.download({
+        url: f.url,
+        dest,
+        sha256: f.sha256,
+        bytes: f.bytes,
+        cancel: ctx.cancel,
+        timeouts: { connectMs: ctx.t.downloadConnectMs, idleMs: ctx.t.downloadIdleMs, totalMs: Math.max(ctx.t.downloadTotalMs, 60 * 6e4) },
+        onProgress: (done) => {
+          const all = (before + done) / total2;
+          ctx.report({ download_percent: Math.floor(Math.min(1, all) * 100) });
+          stepProgress(ctx, "weights", all, `Downloading ${f.dest}`);
+        }
+      });
+      ctx.log(`  ${res.bytes} bytes from ${res.url}
+`);
+      const size = (await deps.fs.stat(dest)).size;
+      if (size !== f.bytes) {
+        await deps.fs.unlink(dest).catch(() => void 0);
+        throw new InstallError("size_mismatch", `${f.dest} is ${size} bytes after the download, the manifest says ${f.bytes}: the file was deleted.`, "weights");
+      }
+      if (res.sha256 !== f.sha256) {
+        await deps.fs.unlink(dest).catch(() => void 0);
+        throw new InstallError("sha_mismatch", `sha256 of ${f.dest} is ${res.sha256}, the manifest says ${f.sha256}: the file was deleted.`, "weights");
+      }
+    }
+    ctx.state.files.push({ path: f.dest, sha256: f.sha256, bytes: f.bytes });
+    before += f.bytes;
+    stepProgress(ctx, "weights", before / total2, `${f.dest} checked`);
+  }
+}
+async function stepCkSelftest(ctx, ck, script, gpuUuid, notes) {
+  const { deps, layout } = ctx;
+  stepProgress(ctx, "selftest", 0, "Self-test: keying a synthetic green screen clip on the GPU (a cold start can take a minute)");
+  let answer = null;
+  let message = null;
+  try {
+    const r = await runStep(
+      ctx,
+      "selftest",
+      "selftest_failed",
+      ck.venvPython,
+      ["-I", "-u", script, "selftest", "--ck", ck.dir],
+      ckRunEnv(deps, layout, ck, gpuUuid),
+      ctx.t.selftestMs,
+      (line, stream) => {
+        if (stream !== "stdout" || !line.startsWith("{")) return;
+        try {
+          const j = JSON.parse(line);
+          if (j.event === "progress" && typeof j.done === "number" && typeof j.total === "number" && j.total > 0) stepProgress(ctx, "selftest", j.done / j.total);
+          else if (j.event === "phase" && typeof j.phase === "string") stepProgress(ctx, "selftest", 0.1, `Self-test: ${j.phase}`);
+        } catch {
+        }
+      },
+      true
+    );
+    answer = lastJson(r.stdout);
+    if (!answer) message = `no result line (exit ${r.code}): ${r.stderr.slice(-3).join(" | ").slice(0, 300)}`;
+    else if (answer.ok !== true) message = `${String(answer.error ?? "failed")}: ${String(answer.message ?? "")}`.trim().slice(0, 400);
+  } catch (e) {
+    if (e instanceof InstallError && e.code === "cancelled" || ctx.cancel.cancelled) throw e;
+    message = (e instanceof Error ? e.message : String(e)).slice(0, 400);
+  }
+  const num5 = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+  const result = { ok: answer?.ok === true, iou: num5(answer?.iou), seconds: num5(answer?.seconds), vram_peak_gb: num5(answer?.vram_peak_gb), message, at: iso(deps.now()) };
+  if (!result.ok) notes.push(`CorridorKey was downloaded and checked but its self-test did not pass (${message ?? "no reason given"}), so ae_key will not use it. Press Install again to test again.`);
+  stepProgress(ctx, "selftest", 1, result.ok ? `Self-test passed${result.iou !== null ? ` (IoU ${result.iou})` : ""}` : "Self-test did not pass");
+  return result;
+}
+async function ckStatus(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const ck = ckLayout(root, deps.platform, opts.helper ?? null);
+  const st = await readCkState(root, deps.platform, deps.fs);
+  const job = runningCkInstall(root, deps.platform);
+  const complete = st?.status === "complete" && deps.fs.existsSync(ck.venvPython);
+  const anything = deps.fs.existsSync(ck.dir);
+  return {
+    root,
+    state: job ? "installing" : complete ? "complete" : st || anything ? "partial" : "not_installed",
+    installed: complete && !job,
+    usable: complete && !job && st?.selftest?.ok === true,
+    selftest: st?.selftest ?? null,
+    last_error: st?.error ?? null,
+    gpu: st?.gpu ?? null,
+    accepted_at: st?.license?.accepted_at ?? null,
+    job,
+    state_file: ck.state
+  };
+}
+async function removeCk(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const p = pathApi(deps.platform);
+  const result = { ok: false, root, removed: [], runtime_removed: false };
+  const fail7 = (code, message) => ({ ...result, error: { code, message } });
+  const problem = rootProblem(root, deps);
+  if (problem) return fail7("root_invalid", problem);
+  if (runningCkInstall(root, deps.platform)) return fail7("install_running", "A CorridorKey install is running: cancel it first. Nothing was deleted.");
+  if (runningInstall(root, deps.platform)?.state === "running") return fail7("install_running", "A SAM install is running in this folder: cancel it first. Nothing was deleted.");
+  const moving2 = moveRefusal(root, deps.platform);
+  if (moving2) return fail7("folder_moving", `${moving2} Nothing was deleted.`);
+  let st;
+  try {
+    st = await deps.fs.lstat(root);
+  } catch {
+    return { ...result, ok: true };
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) return fail7("root_invalid", `${root} is a link or a file, not the AI models folder: nothing deleted.`);
+  const layout = rootLayout(root, deps.platform);
+  if (!await lexists(deps.fs, layout.marker)) return fail7("root_not_ours", `${root} was not made by the AI models installer (no .chroma-seg in it): nothing deleted.`);
+  const samThere = await lexists(deps.fs, layout.state) || await lexists(deps.fs, layout.venv) || await lexists(deps.fs, layout.hfHome);
+  const mine = rootUses(root, deps.platform);
+  const others = otherProcessUses(root, deps.platform);
+  const busy = samThere ? [...mine, ...others].filter((u) => /ae_key|CorridorKey/i.test(u)) : [...mine, ...others];
+  if (busy.length) return fail7("in_use", `${samThere ? "CorridorKey" : "The AI models folder"} is in use (${busy.join(", ")}): wait for that to end, then remove ${samThere ? "it" : "it all"}. Nothing was deleted.`);
+  const ck = ckLayout(root, deps.platform, null);
+  if (await lexists(deps.fs, ck.dir)) {
+    await removeTree(ck.dir, root, deps);
+    result.removed.push("ck");
+  }
+  const logNames = await deps.fs.readdir(layout.logs).catch(() => []);
+  for (const n of logNames.filter((x) => /^ck-.*\.log(\.\d+)?$/.test(x))) {
+    await removeTree(p.join(layout.logs, n), root, deps);
+    result.removed.push(`logs/${n}`);
+  }
+  if (samThere) {
+    result.note = "SAM is still installed in this folder and uses uv, Python and the package cache, so those stayed. Only CorridorKey was removed.";
+    result.ok = true;
+    return result;
+  }
+  const rt = await removeRuntime(root, { deps: opts.deps });
+  if (!rt.ok) return { ...result, error: rt.error ?? { code: "internal", message: "The shared runtime could not be removed." } };
+  result.removed.push(...rt.removed);
+  result.runtime_removed = true;
+  result.ok = true;
+  return result;
+}
+
+// src/segment/ck-move-env.ts
+init_install();
+init_manifest2();
+function ckMoveEnv(o = {}) {
+  const deps = () => withDeps(o.deps);
+  const script = () => o.helper !== void 0 ? o.helper : locateCkScript();
+  const ckAt = (root) => ckLayout(root, deps().platform, script());
+  const indexArgs = (lock2) => ["--index-url", lock2.index_url, ...lock2.extra_index_urls.flatMap((u) => ["--extra-index-url", u]), "--index-strategy", lock2.index_strategy];
+  const tail = (r) => r.stderr.concat(r.stdout).slice(-5).join(" | ").slice(0, 600);
+  return {
+    name: "CorridorKey",
+    venv: ["ck", "venv"],
+    present: (root) => deps().fs.existsSync(ckAt(root).venvPython),
+    async prepare(root) {
+      const d = deps();
+      const state = await readCkState(root, d.platform, d.fs);
+      if (!state || state.status !== "complete" || !state.lock) {
+        return { ok: false, code: "ck_unfinished", message: "CorridorKey's install is not finished, so its environment cannot be rebuilt in the new place. Remove CorridorKey (or finish its install) and try the move again. Nothing was moved." };
+      }
+      const lock2 = Object.values(CK_LOCKS).find((l) => l.file === state.lock?.file);
+      if (!lock2) return { ok: false, code: "ck_not_rebuildable", message: `CorridorKey was installed from a lock (${state.lock.file}) this version does not know, so its environment cannot be rebuilt offline. Remove CorridorKey and install it again. Nothing was moved.` };
+      const gpuUuid = state.gpu?.uuid ?? null;
+      const lockDir = o.lockDir ?? (script() ? nodePath2.dirname(script()) : null);
+      if (lockDir) {
+        const lockPath = nodePath2.join(lockDir, lock2.file);
+        if (d.fs.existsSync(lockPath) && await sha256OfFile(lockPath, d.fs) === state.lock.sha256) return { ok: true, plan: { kind: "lock", lock: lock2, lockPath, gpuUuid } };
+      }
+      const layout = rootLayout(root, d.platform);
+      const py = ckAt(root).venvPython;
+      try {
+        const r = await runProgram(d, layout.uvExe, ["pip", "freeze", "--python", py], { env: { ...uvEnv(d, layout), UV_OFFLINE: "1" }, timeoutMs: 6e4 });
+        const lines = r.stdout.map((l) => l.trim()).filter((l) => /^[A-Za-z0-9_.-]+==\S+/.test(l));
+        if (r.code === 0 && lines.length > 0) return { ok: true, plan: { kind: "freeze", lock: lock2, freeze: lines.join("\n") + "\n", gpuUuid } };
+      } catch {
+      }
+      return { ok: false, code: "ck_not_rebuildable", message: "CorridorKey's environment cannot be rebuilt offline (its lock file changed and its packages could not be listed). Remove CorridorKey and install it again. Nothing was moved." };
+    },
+    async rebuild(target, rawPlan, ctx) {
+      const d = deps();
+      const plan2 = rawPlan;
+      const p = pathApi(d.platform);
+      const layout = rootLayout(target, d.platform);
+      const ck = ckAt(target);
+      const venvMove = `${ck.venv}.move`;
+      const movePython = d.platform === "win32" ? p.join(venvMove, "Scripts", "python.exe") : p.join(venvMove, "bin", "python");
+      const env = { ...uvEnv(d, layout), UV_OFFLINE: "1" };
+      const run2 = async (args, what) => {
+        ctx.log(`$ uv ${args.join(" ")}
+`);
+        const r = await runProgram(d, layout.uvExe, args, { env, cwd: target, timeoutMs: 30 * 6e4, cancel: ctx.cancel, onLine: (l) => ctx.log(`  ${l}
+`) });
+        if (r.cancelled || ctx.cancel.cancelled) throw new Error("Cancelled while rebuilding CorridorKey's environment");
+        if (r.timedOut) throw new Error(`${what} took too long and was stopped`);
+        if (r.code !== 0) throw new Error(`${what} failed (exit ${r.code}): ${tail(r)}`);
+      };
+      await d.fs.mkdir(layout.tmp);
+      if (await d.fs.lstat(venvMove).then(() => true, () => false)) {
+        await removeTree(venvMove, target, d);
+      }
+      await run2(["venv", venvMove, "--python", PYTHON_VERSION, "--no-project", "--offline"], "uv venv");
+      if (plan2.kind === "lock") {
+        await run2(["pip", "install", "--offline", "--python", movePython, "--require-hashes", "--no-build", "--strict", "-r", plan2.lockPath, ...indexArgs(plan2.lock)], "uv pip install");
+      } else {
+        const file2 = p.join(layout.tmp, "ck-freeze.txt");
+        await d.fs.writeFile(file2, plan2.freeze);
+        await run2(["pip", "install", "--offline", "--python", movePython, "--no-deps", "-r", file2, ...indexArgs(plan2.lock)], "uv pip install");
+      }
+    },
+    async verify(target, v) {
+      const d = deps();
+      const s = script();
+      const state = await readCkState(target, d.platform, d.fs);
+      const ck = ckAt(target);
+      if (!s || !d.fs.existsSync(s)) return { ok: false, message: "The CorridorKey helper (chroma_key.py) is not in this install of the extension, so the moved environment could not be checked." };
+      if (!state) return { ok: false, message: `CorridorKey's state file is missing at ${ck.state}.` };
+      const layout = rootLayout(target, d.platform);
+      await d.fs.mkdir(layout.tmp);
+      const r = await runProgram(d, ck.venvPython, ["-I", "-u", s, "probe", "--ck", ck.dir], { env: ckRunEnv(d, layout, ck, state.gpu?.uuid ?? null), cwd: target, timeoutMs: 12e4, cancel: v.cancel });
+      if (r.cancelled || v.cancel.cancelled) return { ok: false, message: "Cancelled while checking CorridorKey." };
+      const answer = lastJson(r.stdout);
+      if (!answer || answer.ok !== true) return { ok: false, message: `CorridorKey's environment does not start in the new folder: ${answer ? `${String(answer.error ?? "")} ${String(answer.message ?? "")}`.trim() : tail(r) || "no answer"}` };
+      if (answer.weights_ok === false) return { ok: false, message: "CorridorKey's helper reports model files missing or the wrong size in the new folder." };
+      if (v.copied) {
+        for (const f of state.files) {
+          if (v.cancel.cancelled) return { ok: false, message: "Cancelled while checking CorridorKey's model files." };
+          const file2 = pathApi(d.platform).join(ck.models, ...f.path.split("/"));
+          let got;
+          try {
+            const size = (await d.fs.stat(file2)).size;
+            if (size !== f.bytes) return { ok: false, message: `${f.path} is ${size} bytes in the new folder, expected ${f.bytes}.` };
+            got = await hashFile(file2, d.fs, "sha256", size);
+          } catch {
+            return { ok: false, message: `${f.path} is missing in the new folder.` };
+          }
+          if (got !== f.sha256) return { ok: false, message: `${f.path} does not match its sha256 after the copy.` };
+        }
+      }
+      return { ok: true, message: `CorridorKey starts in ${target}${v.copied ? " and its model files match their hashes" : ""}.` };
+    }
+  };
+}
+
+// src/segment/ck-panel.ts
+init_instance();
+init_ck_manifest();
+init_install();
+init_paths2();
+init_worker();
+var refuse5 = (kind, message) => ({ ok: false, error: { kind, message } });
+var FLEET3 = "This is a hidden instance of a Chroma AE fleet. Install or remove CorridorKey from your own After Effects.";
+function createCkPanel(options) {
+  let job = null;
+  let shutdownHooked2 = false;
+  let disk = null;
+  const platform = () => options.installDeps?.platform ?? process.platform;
+  const helperPath = () => options.helper !== void 0 ? options.helper : locateCkScript();
+  const common = () => ({ deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts, helper: helperPath(), manifest: options.manifest });
+  function segment() {
+    options.settings.refreshIfChanged();
+    return options.settings.get().segment;
+  }
+  const rootNow = () => segRoot(segment(), options.dataDir);
+  const installing2 = () => job !== null && job.progress().state === "running";
+  async function status() {
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const p = job?.progress() ?? null;
+    const running2 = p?.state === "running";
+    const st = await ckStatus(root, { deps: options.installDeps, helper: helperPath() });
+    const installed = st.installed && !running2;
+    const otherRunning = runningInstall(root, platform())?.state === "running";
+    const plan2 = !installed && !running2 && !otherRunning ? await planCkInstall(root, { ...common(), requireLicense: false }) : null;
+    const ck = ckLayout(root, platform(), null);
+    const diskKey = `${root}|${st.accepted_at ?? ""}`;
+    if (installed && (!disk || disk.key !== diskKey)) disk = { key: diskKey, bytes: await diskUsage(ck.dir, options.installDeps?.fs ?? nodeFs) };
+    let blocked = null;
+    if (instanceId(options.installDeps?.env ?? process.env) !== null) blocked = { code: "fleet_instance", message: FLEET3 };
+    else if (!installed && !running2 && otherRunning) blocked = { code: "install_running", message: "A SAM install is running in this folder; it shares its Python and cache. Wait for it to end." };
+    else if (plan2?.refusal) blocked = { code: plan2.refusal.code, message: plan2.refusal.message };
+    const fsx = options.installDeps?.fs ?? nodeFs;
+    const layout = rootLayout(root, platform());
+    const gpus = (plan2?.gpus ?? (st.gpu ? [st.gpu] : [])).map((g) => ({ name: g.name, memory_mb: g.memory_mb, uuid: g.uuid ?? null }));
+    const gpu = st.gpu ?? plan2?.gpu ?? null;
+    return {
+      ok: true,
+      installed,
+      usable: st.usable && !running2,
+      selftest_message: installed && st.selftest && !st.selftest.ok ? st.selftest.message ?? "the self-test did not pass" : null,
+      disk_bytes: installed && disk ? disk.bytes : null,
+      size: !installed && plan2?.sizes ? { download_bytes: plan2.sizes.download_bytes, disk_bytes: plan2.sizes.disk_bytes } : null,
+      gpu: gpu ? gpu.name : null,
+      gpus,
+      blocked,
+      job: p ? { state: p.state, step: p.step, percent: p.percent, download_percent: p.download_percent ?? null, error: p.error?.message ?? null } : null,
+      licenses: CK_LICENSES.map((l) => ({ ...l })),
+      accept_text: CK_ACCEPT_TEXT,
+      accepted_at: seg.corridorkey_license_accepted?.accepted_at ?? st.accepted_at,
+      folder: root,
+      sam_installed: await samInstalled(root, { fs: fsx, platform: platform() }),
+      runtime_shared: fsx.existsSync(layout.uvExe) && fsx.existsSync(layout.pyDir)
+    };
+  }
+  async function install(request3) {
+    if (request3?.accept_license !== true) return refuse5("license_not_accepted", "Install needs CorridorKey's licence and the model licences accepted first: tick the box. Nothing was downloaded.");
+    if (instanceId(options.installDeps?.env ?? process.env) !== null) return refuse5("fleet_instance", FLEET3);
+    const root = rootNow();
+    if (installing2()) return status();
+    if (runningCkInstall(root, platform()) || runningInstall(root, platform())?.state === "running") return refuse5("install_running", "Another install into this folder is running. Wait for it to end.");
+    const now = options.installDeps?.now?.() ?? Date.now();
+    const acceptedAt = new Date(now).toISOString();
+    try {
+      job = startCkInstall(root, { ...common(), licenseAccepted: true, acceptedAt });
+    } catch (e) {
+      if (e instanceof InstallError) return refuse5(e.code, e.message);
+      throw e;
+    }
+    options.settings.recordCkLicenseAcceptance({ license: CK_LICENSES[0].name, url: CK_LICENSES[0].url, accepted_at: acceptedAt });
+    disk = null;
+    if (!shutdownHooked2) {
+      shutdownHooked2 = true;
+      onSegmentShutdown(() => {
+        killCkInstallsSync();
+      });
+    }
+    options.log?.("ok", "CorridorKey install started (licences accepted)");
+    void job.promise.then((o) => {
+      options.log?.(o.ok ? "ok" : "err", o.ok ? "CorridorKey installed" : `CorridorKey not installed: ${o.error?.code}: ${o.error?.message}`);
+    });
+    return status();
+  }
+  async function cancel() {
+    if (job && installing2()) {
+      await cancelCkInstall(job.root, { platform: platform() });
+      options.log?.("warn", "CorridorKey install cancelled");
+    }
+    return status();
+  }
+  async function remove() {
+    if (instanceId(options.installDeps?.env ?? process.env) !== null) return refuse5("fleet_instance", FLEET3);
+    const root = rootNow();
+    const out = await removeCk(root, { deps: options.installDeps });
+    if (!out.ok) return refuse5(out.error?.code ?? "failed", out.error?.message ?? "Nothing was deleted.");
+    job = null;
+    disk = null;
+    options.log?.("ok", out.runtime_removed ? "CorridorKey removed, with the shared runtime (SAM is not installed)" : "CorridorKey removed (SAM's runtime kept)");
+    return status();
+  }
+  return { status, install, cancel, remove };
 }
 
 // src/panel-entry.ts
@@ -120952,9 +125379,9 @@ function createPanelMcp(opts) {
   const peers = instanceId() !== null ? void 0 : opts.peers;
   const queue2 = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
-    path85.join(runtimeDir, "quarantine.json")
+    path91.join(runtimeDir, "quarantine.json")
   );
-  configureAerenderStore({ jobsFile: path85.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
+  configureAerenderStore({ jobsFile: path91.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
   if (opts.dataDir !== void 0) {
     removeIdleAerenderMirror(runtimeDir);
     getDefaultAerenderRegistry();
@@ -120977,8 +125404,8 @@ function createPanelMcp(opts) {
     cep: opts.cep,
     // settings.json is shared. asset_watch stays in memory in a fleet instance and in a service on another port (its own
     // runtime folder): watching that one After Effects' project folder must not switch the watcher on in the others.
-    settings: new SettingsStore(path85.join(resolvedDataDir, "settings.json"), {
-      assetWatchInMemory: instanceId() !== null || path85.resolve(runtimeDir) !== path85.resolve(resolvedDataDir)
+    settings: new SettingsStore(path91.join(resolvedDataDir, "settings.json"), {
+      assetWatchInMemory: instanceId() !== null || path91.resolve(runtimeDir) !== path91.resolve(resolvedDataDir)
     }),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
@@ -120993,7 +125420,7 @@ function createPanelMcp(opts) {
   });
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path85.join(runtimeDir, "renders", "jobs.json") });
+      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path91.join(runtimeDir, "renders", "jobs.json") });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);
@@ -121186,6 +125613,8 @@ data: ${JSON.stringify(msg)}
       JSON.stringify(rpcResponse)
     );
   }
+  void recoverMove({ dataDir: resolvedDataDir, settings: ctx.settings, log });
+  const segFolder = createSegFolderPanel({ settings: ctx.settings, dataDir: resolvedDataDir, envs: [samMoveEnv(), ckMoveEnv()], log });
   return {
     handleHttp,
     ctx,
@@ -121208,7 +125637,9 @@ data: ${JSON.stringify(msg)}
     planSettings: () => ({ ask_first: ctx.settings.get().plan.ask_first }),
     setAskFirst: (on) => ({ ask_first: ctx.settings.updatePlan({ ask_first: on }).plan.ask_first }),
     sam2: createSam2Panel({ settings: ctx.settings, dataDir: resolvedDataDir, log }),
-    sam3: createSam3Panel({ settings: ctx.settings, dataDir: resolvedDataDir, log })
+    sam3: createSam3Panel({ settings: ctx.settings, dataDir: resolvedDataDir, log }),
+    segFolder,
+    ck: createCkPanel({ settings: ctx.settings, dataDir: resolvedDataDir, log })
   };
 }
 // Annotate the CommonJS export names for ESM import in node:

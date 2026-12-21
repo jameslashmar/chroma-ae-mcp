@@ -890,3 +890,21 @@ describe("walking the root", () => {
     expect(await lim.run(async () => "still runs")).toBe("still runs");
   });
 });
+
+describe("nodeFs.mkdir", () => {
+  it("accepts the drive's top folder and a folder that is there (Windows' recursive mkdir of D:\\ throws EPERM)", async () => {
+    await expect(nodeFs.mkdir(path.parse(os.tmpdir()).root)).resolves.toBeUndefined();
+    await expect(nodeFs.mkdir(os.tmpdir())).resolves.toBeUndefined();
+  });
+
+  it("still fails where a folder cannot be made (a file in the way)", async () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "seg-mkdir-"));
+    try {
+      fs.writeFileSync(path.join(d, "f"), "x");
+      await expect(nodeFs.mkdir(path.join(d, "f", "sub"))).rejects.toThrow();
+      await expect(nodeFs.mkdir(path.join(d, "f"))).rejects.toThrow();
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+});

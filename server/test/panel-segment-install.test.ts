@@ -58,13 +58,13 @@ describe("the panel's SAM section", () => {
     expect(js).toMatch(/function samInfoText\(\)[\s\S]*?"Install downloads about " \+ aboutGb\(s2\.size\.download_bytes\)/);
     expect(js).toMatch(/function samInfoText\(\)[\s\S]*?"It adds " \+ aboutGb\(s3\.size\.sam3_bytes\)/);
 
-    // where it goes: shown, and chosen with After Effects' folder dialog while nothing is installed there
-    expect(menu).toMatch(/<button id="sam-folder-change"[^>]*>Change…<\/button>/);
-    expect(js).toContain('pick.call(window.cep.fs, false, true, "Where to install SAM", sam2View.folder);');
-    expect(js).toContain('postSam("/admin/sam2", { action: "folder", folder: String(r.data[0]) });');
-    expect(js).toContain("var movable = s2.can_move && !running && !elsewhere && !samBusy && !!folderPicker();");
+    // where it goes: one shared folder line under the AI models heading (panel-ai-models.test.ts); SAM has none of its own
+    expect(menu).not.toContain('id="sam-folder"');
+    expect(js).not.toContain("chooseSamFolder");
     const service = fs.readFileSync(path.join(client, "service.js"), "utf8");
     expect(service).toContain("answerSam2(mcpSam2.sam2.setFolder({ folder: wantedSam2.folder }));");
+    expect(service).toContain('reqUrl === "/admin/segfolder"');
+    expect(service).toContain('reqUrl === "/admin/corridorkey"');
     expect(service).toContain('reqUrl === "/admin/sam2"');
     expect(service).toContain("answerSam2(mcpSam2.sam2.install());");
     expect(service).toContain('if (action === "download") answerSam3(mcpSam3.sam3.download({ accept_license: wantedSam3.accept_license }));');

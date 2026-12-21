@@ -78,15 +78,17 @@ import {
   type SetupModelName,
   type SizeEstimate,
 } from "./manifest.js";
+import { beginCrossProcessUse, otherProcessUses, rootUses } from "./activity.js";
 import { GPU_UUID, gpuPinEnv, helperDirs, helperEnv, managedPython } from "./paths.js";
 
 // ---------- types ----------
 
-export type StepName = "preflight" | "uv" | "python" | "venv" | "packages" | "weights" | "selftest" | "prune";
+/** "code" is CorridorKey's own step (ck-install.ts: its source archives); SAM's STEPS do not have it. */
+export type StepName = "preflight" | "uv" | "python" | "venv" | "packages" | "code" | "weights" | "selftest" | "prune";
 export const STEPS: StepName[] = ["preflight", "uv", "python", "venv", "packages", "weights", "selftest", "prune"];
 
 /** Share of the whole install each step stands for, in percent (packages and weights are the downloads). */
-const STEP_WEIGHT: Record<StepName, number> = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, weights: 23, selftest: 8, prune: 2 };
+const STEP_WEIGHT: Record<StepName, number> = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, code: 0, weights: 23, selftest: 8, prune: 2 };
 
 export type InstallErrorCode =
   | "unsupported_platform"
@@ -115,6 +117,15 @@ export type InstallErrorCode =
   | "sam3_device_unsupported"
   | "weights_mismatch"
   | "selftest_failed"
+  // CorridorKey (ck-install.ts)
+  | "no_gpu"
+  | "gpu_too_old"
+  | "gpu_too_small"
+  | "fleet_instance"
+  | "folder_moving"
+  | "license_not_accepted"
+  | "pins_unset"
+  | "in_use"
   | "timeout"
   | "cancelled"
   | "internal";
@@ -214,7 +225,16 @@ export interface FsOps {
 export const nodeFs: FsOps = {
   existsSync: (p) => fs.existsSync(p),
   mkdir: async (p) => {
-    await fs.promises.mkdir(p, { recursive: true });
+    try {
+      await fs.promises.mkdir(p, { recursive: true });
+    } catch (err) {
+      // On Windows a recursive mkdir of a drive's top folder (`D:\`) fails with EPERM although the folder is there
+      // (Node's own behaviour; seen on PRISM on 2026-12-21 when a same-drive Move's target was D:\<name>). A folder
+      // that is there is what was asked for.
+      const st = await fs.promises.stat(p).catch(() => null);
+      if (st?.isDirectory()) return;
+      throw err;
+    }
   },
   readFile: (p) => fs.promises.readFile(p),
   writeFile: (p, d) => fs.promises.writeFile(p, d),
@@ -275,7 +295,7 @@ export function defaultDeps(): InstallDeps {
   };
 }
 
-function withDeps(partial?: Partial<InstallDeps>): InstallDeps {
+export function withDeps(partial?: Partial<InstallDeps>): InstallDeps {
   const d: InstallDeps = { ...defaultDeps(), ...(partial ?? {}) };
   if (!partial?.checkModel) d.checkModel = (hfHome, name, hash) => checkModel(hfHome, name, d.fs, d.platform, hash);
   if (partial?.spawn && !partial.spawnSync) d.spawnSync = undefined;
@@ -353,8 +373,34 @@ export interface RootLayout {
 export const INSTALL_ENTRIES = ["uv", "uv.partial", "py", "venv", "bin", "tmp", "state.json", "state.json.tmp"] as const;
 /** What `remove` with scope "managed" deletes: the runtime, but not the weights, the jobs and the logs. */
 export const MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"] as const;
-/** Every entry this installer or the helper (worker, ae_segment) creates in the root. */
-export const KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", ".chroma-seg"] as const;
+/**
+ * Every entry this installer or the helper (worker, ae_segment) creates in the root. "ck" is CorridorKey's (ck-install.ts):
+ * its code, venv, weights and state. It shares uv/, py/ and cache/ with SAM, so those are kept while ck/ exists (see
+ * sharedWithCk).
+ */
+export const KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", "ck", ".in-use", ".chroma-seg"] as const;
+
+/** What SAM's install, Remove and status leave alone while CorridorKey (ck/) is in the root: the runtime both use. */
+export const CK_SHARED_ENTRIES = ["uv", "py", "cache", "ck", ".chroma-seg", "logs"] as const;
+
+/**
+ * Hook ck-install.ts sets when it loads: whether a CorridorKey install is running in a root. A hook, not an import, so
+ * install.ts and ck-install.ts do not import each other. Null while ck-install.ts is not loaded: no such install exists.
+ */
+let ckInstallProbe: ((root: string, platform: NodeJS.Platform) => boolean) | null = null;
+export function setCkInstallProbe(fn: ((root: string, platform: NodeJS.Platform) => boolean) | null): void {
+  ckInstallProbe = fn;
+}
+const CK_RUNNING_MESSAGE = (root: string): string => `A CorridorKey install into ${root} is running: it shares this folder's Python and package cache, so wait for it to end (or cancel it in the panel) and try again. Nothing was changed.`;
+
+/** True when `<root>/ck` exists: CorridorKey is installed (or part-installed) in the root, and shares uv, Python and the cache with SAM. */
+export function sharedWithCk(root: string, deps: Pick<InstallDeps, "fs" | "platform">): boolean {
+  try {
+    return deps.fs.existsSync(pathApi(deps.platform).join(root, "ck"));
+  } catch {
+    return false;
+  }
+}
 
 /** The root's folders. The venv's Python and the helper's caches come from paths.ts, where the worker finds them. */
 export function rootLayout(root: string, platform: NodeJS.Platform, overrides: { cacheDir?: string; hfHome?: string } = {}): RootLayout {
@@ -384,7 +430,7 @@ export function rootLayout(root: string, platform: NodeJS.Platform, overrides: {
 
 // ---------- small helpers ----------
 
-function pathApi(platform: NodeJS.Platform): path.PlatformPath {
+export function pathApi(platform: NodeJS.Platform): path.PlatformPath {
   return platform === "win32" ? path.win32 : path.posix;
 }
 
@@ -396,7 +442,7 @@ export function isInside(child: string, parent: string, platform: NodeJS.Platfor
 }
 
 /** A variable from env, by its name in any case on Windows (process.env is case-insensitive there; a copy is not). */
-function envGet(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform): string | undefined {
+export function envGet(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform): string | undefined {
   if (env[name] !== undefined) return env[name];
   if (platform !== "win32") return undefined;
   const lower = name.toLowerCase();
@@ -446,11 +492,11 @@ export function nvidiaSmiCandidates(deps: InstallDeps): string[] {
   return [];
 }
 
-function iso(ms: number): string {
+export function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-function gb(bytes: number): string {
+export function gb(bytes: number): string {
   return `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
@@ -924,7 +970,7 @@ export interface LongPathCheck {
   enabled: boolean | null;
 }
 
-export function longPathNeed(layout: RootLayout, lockSpec: LockSpec): { deepest: number; needed: boolean } {
+export function longPathNeed(layout: Pick<RootLayout, "sitePackages" | "cacheDir">, lockSpec: Pick<LockSpec, "deepest_path_chars">): { deepest: number; needed: boolean } {
   const venvDepth = layout.sitePackages.length + 1;
   const cacheDepth = layout.cacheDir.length + UV_CACHE_ARCHIVE_PREFIX_CHARS;
   const deepest = Math.max(venvDepth, cacheDepth) + lockSpec.deepest_path_chars;
@@ -1094,7 +1140,7 @@ export async function readState(file: string, fsx: FsOps = nodeFs): Promise<Inst
   }
 }
 
-async function writeState(file: string, state: InstallState, fsx: FsOps): Promise<void> {
+export async function writeJsonAtomic(file: string, state: unknown, fsx: FsOps): Promise<void> {
   const tmp = `${file}.tmp`;
   await fsx.writeFile(tmp, JSON.stringify(state, null, 1));
   // A status read holds the file open for a moment, which fails a rename on Windows: the panel asks every second.
@@ -1375,7 +1421,7 @@ export function snapshotDir(hfHome: string, spec: ModelSpec, platform: NodeJS.Pl
   return p.join(hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "snapshots", spec.revision);
 }
 
-async function hashFile(file: string, fsx: FsOps, kind: "sha256" | "git", size: number): Promise<string> {
+export async function hashFile(file: string, fsx: FsOps, kind: "sha256" | "git", size: number): Promise<string> {
   const h = crypto.createHash(kind === "sha256" ? "sha256" : "sha1");
   if (kind === "git") h.update(`blob ${size}\0`);
   await new Promise<void>((resolve, reject) => {
@@ -1386,6 +1432,11 @@ async function hashFile(file: string, fsx: FsOps, kind: "sha256" | "git", size: 
     s.on("end", () => resolve());
   });
   return h.digest("hex");
+}
+
+/** The sha256 of a file (read in 4 MB chunks). */
+export async function sha256OfFile(file: string, fsx: FsOps = nodeFs): Promise<string> {
+  return hashFile(file, fsx, "sha256", (await fsx.stat(file)).size);
 }
 
 export interface ModelCheck {
@@ -1634,6 +1685,9 @@ export async function planInstall(root: string, helperScript: string | null, opt
   if (unsupported) return refuse(base(null), "unsupported_platform", unsupported);
   const rp = rootProblem(root, deps);
   if (rp) return refuse(base(null), "root_invalid", rp);
+  if (ckInstallProbe?.(root, deps.platform)) return refuse(base(null), "install_running", CK_RUNNING_MESSAGE(root));
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) return refuse(base(null), "install_running", otherInstallMessage(root, otherInstall));
 
   const probe = await probeGpus(deps, t.probeMs);
   if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
@@ -1782,12 +1836,19 @@ export function runningInstall(root: string, platform: NodeJS.Platform = process
   return j ? j.progress() : null;
 }
 
+function otherInstallMessage(root: string, uses: string[]): string {
+  return `An install into ${root} is running (${uses.join(", ")}): wait for it to end. Nothing was installed.`;
+}
+
 /** Starts an install in the background; one per root at a time. Refusals end the job at once with ok false. */
 export function startInstall(root: string, helperScript: string | null, opts: InstallOptions = {}): InstallJob {
   const deps = withDeps(opts.deps);
   const key = rootKey(root, deps.platform);
   const existing = jobs.get(key);
   if (existing && existing.progress().state === "running") throw new InstallError("install_running", `An install into ${root} is already running (job ${existing.id}).`);
+  if (ckInstallProbe?.(root, deps.platform)) throw new InstallError("install_running", CK_RUNNING_MESSAGE(root));
+  const otherInstall = otherProcessUses(root, deps.platform).filter((u) => /install/i.test(u));
+  if (otherInstall.length) throw new InstallError("install_running", otherInstallMessage(root, otherInstall));
 
   const id = `seg-install-${deps.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
   const cancel = new CancelSignal();
@@ -1826,6 +1887,8 @@ export function startInstall(root: string, helperScript: string | null, opts: In
     },
   };
   jobs.set(key, job);
+  // Other After Effects see this install in the folder's .in-use (file only: this process knows it from `jobs`). A folder not made yet is not made for it: the record starts once it exists.
+  const endCrossUse = beginCrossProcessUse(root, "SAM install", deps.platform);
   // runInstall reports a step's failure as an outcome; anything thrown outside its steps (the root cannot be made, the
   // lock file cannot be read) ends the job the same way, so it never stays "running" and the promise never rejects.
   const failed = (e: unknown): InstallOutcome => ({
@@ -1838,6 +1901,7 @@ export function startInstall(root: string, helperScript: string | null, opts: In
     log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log,
   });
   job.promise = runInstall(root, helperScript, opts, deps, cancel, report, startedMs).catch(failed).then((outcome) => {
+    endCrossUse();
     report({
       state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
       percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
@@ -1878,30 +1942,43 @@ export async function cancelInstall(root: string, opts: { platform?: NodeJS.Plat
   return { cancelled: true, progress: job.progress() };
 }
 
-interface Ctx {
+/**
+ * What the steps both installs share (uv, Python, the venv's packages, running a program) need: SAM's runInstall and
+ * CorridorKey's (ck-install.ts) each build one. `steps` and `weights` are the install's own list and shares.
+ */
+export interface SharedCtx {
   deps: InstallDeps;
   layout: RootLayout;
   t: StepTimeouts;
   cancel: CancelSignal;
-  state: InstallState;
   log: (text: string) => void;
-  flushLog: () => Promise<void>;
   report: (patch: Partial<InstallProgress>) => void;
+  steps?: StepName[];
+  weights?: Record<StepName, number>;
+}
+
+interface Ctx extends SharedCtx {
+  state: InstallState;
+  flushLog: () => Promise<void>;
   notes: string[];
 }
 
-function stepBase(step: StepName): number {
+function stepBase(ctx: SharedCtx, step: StepName): number {
+  const steps = ctx.steps ?? STEPS;
+  const weights = ctx.weights ?? STEP_WEIGHT;
   let s = 0;
-  for (const n of STEPS) {
+  for (const n of steps) {
     if (n === step) break;
-    s += STEP_WEIGHT[n];
+    s += weights[n];
   }
   return s;
 }
 
-function stepProgress(ctx: Ctx, step: StepName, fraction: number, message?: string): void {
+export function stepProgress(ctx: SharedCtx, step: StepName, fraction: number, message?: string): void {
   const f = Math.min(1, Math.max(0, fraction));
-  const patch: Partial<InstallProgress> = { step, step_index: STEPS.indexOf(step) + 1, percent: Math.round((stepBase(step) + STEP_WEIGHT[step] * f) * 10) / 10 };
+  const steps = ctx.steps ?? STEPS;
+  const weights = ctx.weights ?? STEP_WEIGHT;
+  const patch: Partial<InstallProgress> = { step, step_index: steps.indexOf(step) + 1, percent: Math.round((stepBase(ctx, step) + weights[step] * f) * 10) / 10 };
   if (message) patch.message = message;
   if (step !== "weights") patch.download_percent = undefined;
   ctx.report(patch);
@@ -1909,10 +1986,10 @@ function stepProgress(ctx: Ctx, step: StepName, fraction: number, message?: stri
 
 async function saveState(ctx: Ctx): Promise<void> {
   ctx.state.updated_at = iso(ctx.deps.now());
-  await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
+  await writeJsonAtomic(ctx.layout.state, ctx.state, ctx.deps.fs);
 }
 
-function exitError(step: StepName, code: InstallErrorCode, r: RunResult): InstallError {
+export function exitError(step: StepName, code: InstallErrorCode, r: RunResult): InstallError {
   const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
   return new InstallError(code, `${step} failed (exit ${r.code}): ${tail || "no output"}`, step);
 }
@@ -1922,7 +1999,7 @@ function exitError(step: StepName, code: InstallErrorCode, r: RunResult): Instal
  * result comes back whatever the exit code (cancel and timeout still throw), for a caller that reads the program's own
  * answer: the helper exits 1 when it answers with ok:false.
  */
-async function runStep(ctx: Ctx, step: StepName, code: InstallErrorCode, file: string, args: string[], env: Record<string, string>, timeoutMs: number, onLine?: (line: string, stream: "stdout" | "stderr") => void, returnOnExit = false): Promise<RunResult> {
+export async function runStep(ctx: SharedCtx, step: StepName, code: InstallErrorCode, file: string, args: string[], env: Record<string, string>, timeoutMs: number, onLine?: (line: string, stream: "stdout" | "stderr") => void, returnOnExit = false): Promise<RunResult> {
   ctx.log(`$ ${[file, ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}\n`);
   ctx.log(`  env: ${Object.keys(env).filter((k) => /^(UV_|HF_|TORCH_|CUDA_|PYTORCH_|TEMP|TMP|HOME|XDG_|PATH$)/.test(k)).map((k) => `${k}=${env[k]}`).join(" ")}\n`);
   const r = await runProgram(ctx.deps, file, args, {
@@ -1943,7 +2020,7 @@ async function runStep(ctx: Ctx, step: StepName, code: InstallErrorCode, file: s
 }
 
 /** A folder just unpacked can be held open for a moment by a virus scanner on Windows: rename tries a few times. */
-async function renameRetry(fsx: FsOps, from: string, to: string, tries = 5, delayMs = 400): Promise<void> {
+export async function renameRetry(fsx: FsOps, from: string, to: string, tries = 5, delayMs = 400): Promise<void> {
   for (let i = 1; ; i++) {
     try {
       await fsx.rename(from, to);
@@ -1957,7 +2034,7 @@ async function renameRetry(fsx: FsOps, from: string, to: string, tries = 5, dela
 }
 
 /** Whether a path exists as anything, a dangling link included. */
-async function lexists(fsx: FsOps, p: string): Promise<boolean> {
+export async function lexists(fsx: FsOps, p: string): Promise<boolean> {
   try {
     await fsx.lstat(p);
     return true;
@@ -1966,7 +2043,7 @@ async function lexists(fsx: FsOps, p: string): Promise<boolean> {
   }
 }
 
-function lastJson(lines: string[]): Record<string, unknown> | null {
+export function lastJson(lines: string[]): Record<string, unknown> | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i].trim();
     if (!l.startsWith("{")) continue;
@@ -1980,10 +2057,16 @@ function lastJson(lines: string[]): Record<string, unknown> | null {
   return null;
 }
 
-/** Clean start: deletes what the install rebuilds (uv, py, venv, bin, tmp, state), keeps the cache and the weights. */
+/**
+ * Clean start: deletes what the install rebuilds (uv, py, venv, bin, tmp, state), keeps the cache and the weights.
+ * While CorridorKey is in the root (ck/ exists) uv and py are not deleted: its venv runs on that Python, and
+ * ensureUv / ensurePython reuse them when they work.
+ */
 async function cleanStart(ctx: Ctx): Promise<string[]> {
   const removed: string[] = [];
+  const keepShared = sharedWithCk(ctx.layout.root, ctx.deps);
   for (const name of INSTALL_ENTRIES) {
+    if (keepShared && (name === "uv" || name === "py")) continue;
     const target = pathApi(ctx.deps.platform).join(ctx.layout.root, name);
     if (!(await lexists(ctx.deps.fs, target))) continue;
     await removeTree(target, ctx.layout.root, ctx.deps);
@@ -1992,7 +2075,39 @@ async function cleanStart(ctx: Ctx): Promise<string[]> {
   return removed;
 }
 
-async function stepUv(ctx: Ctx, platform: PlatformKey): Promise<void> {
+/**
+ * uv in the root: left as it is when it is already there and answers `--version` with the pinned version (the other
+ * install in this root, SAM or CorridorKey, may have made it and its venv's tools depend on it); otherwise downloaded,
+ * checked against the release's sha256 and unpacked. A uv that is there but does not work is replaced.
+ */
+export async function ensureUv(ctx: SharedCtx, platform: PlatformKey): Promise<void> {
+  const { deps, layout } = ctx;
+  if (deps.fs.existsSync(layout.uvExe)) {
+    try {
+      const v = await runProgram(deps, layout.uvExe, ["--version"], { env: uvEnv(deps, layout), timeoutMs: ctx.t.uvMs, cancel: ctx.cancel }, ctx.t.killGraceMs);
+      const text = v.stdout.join(" ").trim();
+      if (v.code === 0 && new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(text)) {
+        ctx.log(`uv: already in ${layout.uvDir} (${text}), kept\n`);
+        stepProgress(ctx, "uv", 1, `uv ${UV_VERSION} is already installed`);
+        return;
+      }
+      ctx.log(`uv: ${layout.uvExe} says "${text}" (exit ${v.code}), replacing it\n`);
+    } catch (e) {
+      ctx.log(`uv: ${layout.uvExe} did not run (${e instanceof Error ? e.message : String(e)}), replacing it\n`);
+    }
+    if (ctx.cancel.cancelled) throw new InstallError("cancelled", "Cancelled during uv", "uv");
+    await removeTree(layout.uvDir, layout.root, deps);
+  }
+  await stepUv(ctx, platform);
+}
+
+/** Python in the root: `uv python install` does nothing when that Python is already there, so a shared one is kept as it is. */
+export async function ensurePython(ctx: SharedCtx): Promise<void> {
+  stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
+  await runStep(ctx, "python", "python_failed", ctx.layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(ctx.deps, ctx.layout), ctx.t.pythonMs);
+}
+
+async function stepUv(ctx: SharedCtx, platform: PlatformKey): Promise<void> {
   const { deps, layout } = ctx;
   const p = pathApi(deps.platform);
   const asset = UV_ASSETS[platform];
@@ -2028,7 +2143,7 @@ async function stepUv(ctx: Ctx, platform: PlatformKey): Promise<void> {
   if (!new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(line)) throw new InstallError("uv_failed", `uv says "${line}", expected uv ${UV_VERSION}`, "uv");
 }
 
-async function stepPackages(ctx: Ctx, lockSpec: LockSpec, lockPath: string): Promise<void> {
+export async function stepPackages(ctx: SharedCtx, lockSpec: Pick<LockSpec, "index_url" | "extra_index_urls" | "index_strategy" | "torch" | "download_bytes">, lockPath: string, what = "transformers"): Promise<void> {
   const { deps, layout } = ctx;
   const args = [
     "pip", "install",
@@ -2043,7 +2158,7 @@ async function stepPackages(ctx: Ctx, lockSpec: LockSpec, lockPath: string): Pro
   ];
   let announced = 0;
   let downloaded = 0;
-  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and transformers (${gb(lockSpec.download_bytes)} to download)`);
+  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and ${what} (${gb(lockSpec.download_bytes)} to download)`);
   await runStep(ctx, "packages", "packages_failed", layout.uvExe, args, uvEnv(deps, layout), ctx.t.packagesMs, (line) => {
     const l = line.trim();
     if (/^Resolved \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.03, l);
@@ -2272,7 +2387,7 @@ async function stepSam3Selftest(ctx: Ctx, helperScript: string, device: Device):
   await saveState(ctx);
 }
 
-async function openLog(deps: InstallDeps, layout: RootLayout): Promise<{ log: (s: string) => void; flush: () => Promise<void> }> {
+export async function openLog(deps: InstallDeps, layout: RootLayout): Promise<{ log: (s: string) => void; flush: () => Promise<void> }> {
   await deps.fs.mkdir(layout.logs);
   const old = `${layout.log}.1`;
   if (deps.fs.existsSync(layout.log)) {
@@ -2454,13 +2569,12 @@ async function runInstall(
     if (stop) return stop;
 
     await begin("uv");
-    await stepUv(ctx, lockSpec.platform);
+    await ensureUv(ctx, lockSpec.platform);
     await end("uv");
     if ((stop = await stopHere("uv"))) return stop;
 
     await begin("python");
-    stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
-    await runStep(ctx, "python", "python_failed", layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(deps, layout), t.pythonMs);
+    await ensurePython(ctx);
     await end("python");
     if ((stop = await stopHere("python"))) return stop;
 
@@ -2620,7 +2734,9 @@ export async function installStatus(root: string, helperScript: string | null, o
   const running = job?.state === "running";
   const venvExists = deps.fs.existsSync(layout.venvPython);
   const complete = state?.status === "complete" && venvExists;
-  const anyEntry = INSTALL_ENTRIES.some((n) => deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
+  // uv, py and bin are CorridorKey's too while ck/ is there: they alone are not a part-installed SAM.
+  const ckHere = sharedWithCk(root, deps);
+  const anyEntry = INSTALL_ENTRIES.some((n) => !(ckHere && (n === "uv" || n === "py" || n === "bin" || n === "tmp")) && deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
   const models = {} as InstallStatus["models"];
   for (const m of MODEL_NAMES) {
     const c = await deps.checkModel(layout.hfHome, m, false);
@@ -2694,6 +2810,8 @@ export interface RemoveOutcome {
   kept: string[];
   root_removed: boolean;
   counts: RemoveCounts;
+  /** Said to the person when something was kept on purpose (CorridorKey shares the runtime). */
+  note?: string;
   error?: { code: InstallErrorCode; message: string };
 }
 
@@ -2706,6 +2824,12 @@ export async function removeRuntime(root: string, opts: RemoveOptions = {}): Pro
   if (problem) return { ...result, error: { code: "root_invalid", message: problem } };
   const job = runningInstall(root, deps.platform);
   if (job?.state === "running") return { ...result, error: { code: "install_running", message: `An install into ${root} is running (job ${job.id}): cancel it first.` } };
+  if (ckInstallProbe?.(root, deps.platform)) return { ...result, error: { code: "install_running", message: CK_RUNNING_MESSAGE(root) } };
+  // A job (ae_segment, ae_key) or the other install is working in the folder: its frames, caches or venv would go from
+  // under it. Say what, and delete nothing.
+  // Another After Effects on this computer shares the folder: its jobs, installs and helper count too.
+  const uses = [...rootUses(root, deps.platform), ...otherProcessUses(root, deps.platform)];
+  if (uses.length) return { ...result, error: { code: "in_use", message: `The AI models folder is in use (${uses.join(", ")}): wait for that to end, then remove. Nothing was deleted.` } };
   let st: fs.Stats;
   try {
     st = await deps.fs.lstat(root);
@@ -2721,16 +2845,22 @@ export async function removeRuntime(root: string, opts: RemoveOptions = {}): Pro
     return { ...result, kept: present, error: { code: "root_not_ours", message: `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.` } };
   }
   const scope = opts.scope ?? "all";
+  // CorridorKey shares the runtime: its venv is hard-linked into cache/ and runs on py/, so those stay while ck/ is there.
+  const keepForCk = sharedWithCk(root, deps);
   const names: readonly string[] = scope === "managed" ? MANAGED_ENTRIES : KNOWN_ENTRIES;
   for (const name of names) {
     // The marker goes last, so a remove that fails half-way leaves the folder recognisable.
     if (name === ".chroma-seg") continue;
+    if (keepForCk && (CK_SHARED_ENTRIES as readonly string[]).includes(name)) continue;
     const target = p.join(root, name);
     if (!(await lexists(deps.fs, target))) continue;
     await removeTree(target, root, deps, counts);
     result.removed.push(name);
   }
-  if (scope === "all") {
+  if (keepForCk) {
+    result.note = "CorridorKey is installed in this folder and shares uv, Python and the package cache with SAM, so those (and the logs) were kept; SAM's own runtime, weights and jobs were removed. Removing CorridorKey in its own panel row removes them with it.";
+  }
+  if (scope === "all" && !keepForCk) {
     const marker = p.join(root, ".chroma-seg");
     if (deps.fs.existsSync(marker)) {
       await removeTree(marker, root, deps, counts);
@@ -2738,7 +2868,7 @@ export async function removeRuntime(root: string, opts: RemoveOptions = {}): Pro
     }
   }
   result.kept = await deps.fs.readdir(root).catch(() => []);
-  if (scope === "all" && result.kept.length === 0) {
+  if (scope === "all" && !keepForCk && result.kept.length === 0) {
     await deps.fs.rmdir(root);
     result.root_removed = true;
   }
@@ -2773,7 +2903,7 @@ export async function removeSam3(root: string, opts: { deps?: Partial<InstallDep
   if (state?.sam3) {
     delete state.sam3;
     state.updated_at = iso(deps.now());
-    await writeState(layout.state, state, deps.fs);
+    await writeJsonAtomic(layout.state, state, deps.fs);
   }
   return { ok: true, removed };
 }

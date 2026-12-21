@@ -2,7 +2,7 @@
 // qa/smoke-mcp.mjs — live smoke test of every chroma-ae-mcp tool, through the
 // panel's MCP endpoint (POST /mcp), against the After Effects on this machine.
 //
-//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment | segment-sam3 | pictures]
+//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment | segment-sam3 | corridorkey | pictures]
 //
 // It follows the harness's isolation rules: it refuses to start unless AE has
 // an unsaved empty project, a QA-owned one, or one under /_work/qa open, and
@@ -10,7 +10,7 @@
 // <tmp>/_work/qa/mcp-smoke/<stamp>, so the project it leaves open passes the
 // guard on the next run. Writes qa/out/smoke.json and exits 1 on any failure.
 // --only <step> runs one step by itself in a project of its own (ONLY_STEPS:
-// segment, segment-sam3, pictures), for working on that step: its results go to qa/out/smoke-only.json,
+// segment, segment-sam3, corridorkey, pictures), for working on that step: its results go to qa/out/smoke-only.json,
 // it exits 1 when that step was skipped as well, and the evidence a pull request
 // needs still takes the whole run.
 // Plain Node 20, no dependencies.
@@ -1716,8 +1716,118 @@ async function segmentSam3Step(expect) {
   }
 }
 
+// ---- ae_key (CorridorKey) ----
+
+/** The longest one ae_key run may take, from its first call to its written layers, before the smoke cancels it. */
+const CK_MAX_MS = 20 * 60_000;
+
+/** One ae_key run: the first call, then calls with its job_id until the layers are written, it failed, or CK_MAX_MS passed (then it is cancelled). */
+async function keyRun(args, expect) {
+  const started = Date.now();
+  const first = await call("ae_key", args);
+  let last = first;
+  while (last.ok === true && last.state === "running" && typeof last.job_id === "string" && Date.now() - started < CK_MAX_MS) {
+    last = await call("ae_key", { action: "status", job_id: last.job_id, wait_s: 30, expect });
+  }
+  if (last.ok === true && last.state === "running" && typeof last.job_id === "string") {
+    last = await call("ae_key", { action: "cancel", job_id: last.job_id, expect });
+  }
+  return { first, last, seconds: Math.round((Date.now() - started) / 1000) };
+}
+
+/**
+ * ae_key (CorridorKey 2.0), live: a green screen plate keyed on this machine's GPU. Only a person installs CorridorKey
+ * (the panel: settings menu, AI models, CorridorKey, tick the licence, Install), so without it the step is logged as SKIP
+ * with the tool's own refusal (corridorkey_missing) and the smoke test goes on.
+ *
+ * The plate is the file named by CHROMA_CK_PLATE (a green screen movie or an image sequence's first frame; set by
+ * `node qa/corridorkey-live.mjs <plate>`), else a precomp of an orange ellipse moving over a green solid, built here.
+ * Checks: the cut-out layer ('<plate> KEY') sits above the plate, which is switched off; the sequence is in the folder the
+ * tool names; the receipt matches; the review sheet is written; the picture check's verdict is reported (a fail is the
+ * keyer's answer on the plate: it is shown, not hidden).
+ */
+async function corridorKeyStep(expect) {
+  const CW = 640;
+  const CH = 360;
+  const FPS = 24;
+  const step = (what) => `ae_key (${what})`;
+  const plateFile = process.env.CHROMA_CK_PLATE ? path.resolve(process.env.CHROMA_CK_PLATE) : null;
+  if (plateFile && !fs.existsSync(plateFile)) {
+    check(step("the plate named by CHROMA_CK_PLATE"), false, `${plateFile} does not exist`);
+    return;
+  }
+  const code = plateFile
+    ? [
+        `var io = new ImportOptions(new File(${JSON.stringify(plateFile.replace(/\\/g, "/"))}));`,
+        // An image sequence from its first file; a movie as it is (AE refuses a movie imported as a sequence).
+        /\.(exr|png|jpe?g|tiff?|dpx|tga|psd)$/i.test(plateFile) ? "try { io.sequence = true; io.forceAlphabetical = false; } catch (e0) {}" : "",
+        "var item = app.project.importFile(io);",
+        // The comp is made at the plate's size, so the plate fills it centred (a comp resized after the layer is added
+        // leaves the layer where it was, off centre).
+        `var c = app.project.items.addComp("W8 Key", item.width, item.height, 1, item.duration > 0 ? item.duration : 2, item.frameRate > 0 ? item.frameRate : ${FPS});`,
+        "var pl = c.layers.add(item);",
+        'pl.name = "Key Plate";',
+        "return { comp_id: c.id, w: c.width, h: c.height, fps: c.frameRate };",
+      ].join("\n")
+    : [
+        `var inner = app.project.items.addComp("W8 Key Plate Source", ${CW}, ${CH}, 1, 2, ${FPS});`,
+        `inner.layers.addSolid([0.05, 0.75, 0.15], "Green", ${CW}, ${CH}, 1);`,
+        'var s = inner.layers.addShape(); s.name = "Subject";',
+        'var g = s.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group");',
+        'g.addProperty("ADBE Vector Shape - Ellipse").property("ADBE Vector Ellipse Size").setValue([160, 220]);',
+        'g.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([0.9, 0.35, 0.2, 1]);',
+        'var p = s.property("ADBE Transform Group").property("ADBE Position");',
+        "p.setValueAtTime(0, [220, 180]); p.setValueAtTime(2, [420, 180]);",
+        `var c = app.project.items.addComp("W8 Key", ${CW}, ${CH}, 1, 2, ${FPS});`,
+        "var pl = c.layers.add(inner);",
+        'pl.name = "Key Plate";',
+        "return { comp_id: c.id, w: c.width, h: c.height, fps: c.frameRate };",
+      ].join("\n");
+  const scene = await call("ae_run_jsx", { mutates: true, label: "qa smoke: key scene", expect, code });
+  const KC = scene.result?.comp_id;
+  if (typeof KC !== "number") {
+    check(step("the scene for it"), false, `could not be built: ${why(scene) || brief(scene)}`);
+    return;
+  }
+  const one = await keyRun({ comp_id: KC, layer: { name: "Key Plate" }, outputs: "cutout", range: { start: 0, end: 1 }, max_seconds: 120, wait_s: 0, expect }, expect);
+  const d = one.last;
+  if (d.error === "corridorkey_missing") {
+    skip(step("a green screen plate keyed by CorridorKey"), `CorridorKey is not installed or its self-test did not pass here (${String(d.message ?? "").slice(0, 160)})`);
+    return;
+  }
+  const written = d.ok === true || d.code === "picture_check_failed";
+  const layerName = "Key Plate KEY";
+  const cut = (d.layers ?? d.write?.layers ?? []).find((l) => l.name === layerName);
+  const folder = String(d.key_folder ?? "");
+  const files = folder ? listDir(path.join(folder, "cutout")).filter((f) => !f.startsWith(".")) : [];
+  check(
+    step("a green screen plate: keyed in the background, picked up by its job_id, the cut-out layer written above the plate"),
+    written && Boolean(cut) && cut.enabled === true && d.write?.receipt?.matches === true && files.length > 0,
+    written
+      ? `${d.frames} frames in ${d.seconds ?? "?"} s on ${d.device ?? "?"} (GPU peak ${d.vram_peak_gb ?? "?"} GB), input ${d.input?.mode}; layer ${cut ? `${cut.name} #${cut.index}` : "missing"}; ${files.length} files in ${folder}; receipt ${d.write?.receipt?.matches}; ${one.seconds} s end to end`
+      : `${[d.state, d.error ?? d.code].filter(Boolean).join(" ") || "no answer"}: ${why(d)}`
+  );
+  if (!written) return;
+  check(step("the review sheet is written and the picture check says what it saw"), fs.existsSync(String(d.review_path)) && Boolean(d.picture?.verdict), `review ${d.review_path}; picture ${d.picture?.verdict}: ${js((d.picture?.checks ?? []).map((c) => [c.check, c.verdict]), 120)}`);
+  const read = await call("ae_run_jsx", {
+    mutates: false,
+    label: "qa smoke: key read",
+    expect,
+    code: [
+      `var c = app.project.itemByID(${KC});`,
+      "var out = { layers: [] };",
+      "for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i); out.layers.push({ index: l.index, name: l.name, enabled: l.enabled === true }); }",
+      "return out;",
+    ].join("\n"),
+  });
+  const rows = read.result?.layers ?? [];
+  const k = rows.find((l) => l.name === layerName);
+  const pl = rows.find((l) => l.name === "Key Plate");
+  check(step("read back in After Effects: the cut-out is above the plate and on, the plate is off"), Boolean(k && pl) && k.index < pl.index && k.enabled === true && pl.enabled === false, js(rows, 200));
+}
+
 /** Steps that can run by themselves (--only <name>), each given the expect guard of the project named for it. */
-const ONLY_STEPS = { segment: segmentStep, "segment-sam3": segmentSam3Step, pictures: pictureChecksStep };
+const ONLY_STEPS = { segment: segmentStep, "segment-sam3": segmentSam3Step, corridorkey: corridorKeyStep, pictures: pictureChecksStep };
 
 async function main() {
   if (ONLY !== null && !Object.hasOwn(ONLY_STEPS, ONLY)) throw new Error(`--only takes one of: ${Object.keys(ONLY_STEPS).join(", ")} (got "${ONLY}"). Nothing was run.`);
@@ -3346,6 +3456,8 @@ async function main() {
   await segmentStep(expect);
   // One extra step with SAM 3 (a box and a text prompt) when SAM 3 is installed and usable here; SKIP with what is missing otherwise.
   await segmentSam3Step(expect);
+  // One extra step with CorridorKey (ae_key) when it is installed and usable here; SKIP with the tool's refusal otherwise.
+  await corridorKeyStep(expect);
 
   // ---------- wave 6: tool families, 3D projection, camera solve check, element colour match, slip along a track ----------
   {

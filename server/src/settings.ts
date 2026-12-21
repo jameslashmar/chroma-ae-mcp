@@ -131,6 +131,8 @@ export interface SegmentSettings {
   allow_install: boolean;
   /** When the person accepted Meta's licence in the panel before a SAM 3 download. Only the panel writes it; no tool can. */
   sam3_license_accepted?: Sam3LicenseAcceptance;
+  /** When the person accepted CorridorKey's licence and the model licences in the panel before its install. Only the panel writes it. */
+  corridorkey_license_accepted?: Sam3LicenseAcceptance;
 }
 
 export interface Sam3LicenseAcceptance {
@@ -290,8 +292,16 @@ export class SettingsStore {
     return this.get();
   }
 
+  /** The panel's CorridorKey licence checkbox (segment/ck-panel.ts, on Install). No tool calls this. */
+  recordCkLicenseAcceptance(acceptance: Sam3LicenseAcceptance): Settings {
+    this.refreshIfChanged();
+    this.settings = { ...this.settings, segment: { ...this.settings.segment, corridorkey_license_accepted: { ...acceptance } } };
+    this.saveToDisk();
+    return this.get();
+  }
+
   /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
-  updateSegment(patch: Partial<Omit<SegmentSettings, "allow_install" | "sam3_license_accepted">>): Settings {
+  updateSegment(patch: Partial<Omit<SegmentSettings, "allow_install" | "sam3_license_accepted" | "corridorkey_license_accepted">>): Settings {
     this.refreshIfChanged();
     const next = { ...this.settings.segment };
     if (patch.python !== undefined) {
@@ -426,6 +436,10 @@ export class SettingsStore {
       const lic = sg.sam3_license_accepted;
       if (lic && typeof lic === "object" && typeof lic.license === "string" && typeof lic.url === "string" && typeof lic.accepted_at === "string" && !Number.isNaN(Date.parse(lic.accepted_at))) {
         next.segment.sam3_license_accepted = { license: lic.license, url: lic.url, accepted_at: lic.accepted_at };
+      }
+      const ck = sg.corridorkey_license_accepted;
+      if (ck && typeof ck === "object" && typeof ck.license === "string" && typeof ck.url === "string" && typeof ck.accepted_at === "string" && !Number.isNaN(Date.parse(ck.accepted_at))) {
+        next.segment.corridorkey_license_accepted = { license: ck.license, url: ck.url, accepted_at: ck.accepted_at };
       }
     }
     if (memoryAssetWatch) next.asset_watch = memoryAssetWatch;

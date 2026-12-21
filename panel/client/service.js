@@ -1024,6 +1024,112 @@
       return;
     }
 
+    // The settings menu's AI models folder line, shared by SAM and CorridorKey: state, and the person's Change (nothing
+    // installed), Move (everything installed goes to another folder), Use the default, and Cancel of a running move.
+    // GET answers the state; POST takes { action: "change" | "move", folder } | { action: "default" } | { action: "cancel" }.
+    // No MCP tool reaches this: agents may only report the folder.
+    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/segfolder") {
+      var mcpFolder = getPanelMcp();
+      if (!mcpFolder || !mcpFolder.segFolder) {
+        sendJson(res, 503, { ok: false, error: { kind: "unavailable", message: "The MCP bundle is not loaded" } });
+        return;
+      }
+      var answerFolder = function (promise) {
+        Promise.resolve(promise)
+          .then(function (out) {
+            sendJson(res, out && out.ok === false ? 409 : 200, out);
+          })
+          .catch(function (err) {
+            sendJson(res, 500, { ok: false, error: { kind: "internal", message: err && err.message ? err.message : String(err) } });
+          });
+      };
+      if (req.method === "GET") {
+        try {
+          answerFolder(mcpFolder.segFolder.status());
+        } catch (e) {
+          answerFolder(Promise.reject(e));
+        }
+        return;
+      }
+      readRequestBody(req, res, function (rawBody) {
+        var wantedFolder = null;
+        try {
+          wantedFolder = JSON.parse(rawBody);
+        } catch (e) {
+          wantedFolder = null;
+        }
+        var folderAction = wantedFolder && typeof wantedFolder === "object" ? wantedFolder.action : null;
+        var needsFolder = folderAction === "change" || folderAction === "move";
+        if (!needsFolder && folderAction !== "default" && folderAction !== "cancel") {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/segfolder requires JSON {action: \"change\"|\"move\", folder}, {action: \"default\"} or {action: \"cancel\"}" } });
+          return;
+        }
+        if (needsFolder && (typeof wantedFolder.folder !== "string" || !wantedFolder.folder)) {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/segfolder with \"" + folderAction + "\" requires a folder path" } });
+          return;
+        }
+        try {
+          if (folderAction === "change") answerFolder(mcpFolder.segFolder.change({ folder: wantedFolder.folder }));
+          else if (folderAction === "move") answerFolder(mcpFolder.segFolder.move({ folder: wantedFolder.folder }));
+          else if (folderAction === "default") answerFolder(mcpFolder.segFolder.useDefault());
+          else answerFolder(mcpFolder.segFolder.cancel());
+        } catch (e) {
+          answerFolder(Promise.reject(e));
+        }
+      });
+      return;
+    }
+
+    // The settings menu's CorridorKey row: state, what Install would download here, the licences, and the person's
+    // Install (with the licences accepted), Cancel and Remove. GET answers the state; POST takes
+    // { action: "install", accept_license } | { action: "cancel" } | { action: "remove" }. The licence is accepted here
+    // only, by the person's tick: no MCP tool reaches this route.
+    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/corridorkey") {
+      var mcpCk = getPanelMcp();
+      if (!mcpCk || !mcpCk.ck) {
+        sendJson(res, 503, { ok: false, error: { kind: "unavailable", message: "The MCP bundle is not loaded" } });
+        return;
+      }
+      var answerCk = function (promise) {
+        Promise.resolve(promise)
+          .then(function (out) {
+            sendJson(res, out && out.ok === false ? 409 : 200, out);
+          })
+          .catch(function (err) {
+            sendJson(res, 500, { ok: false, error: { kind: "internal", message: err && err.message ? err.message : String(err) } });
+          });
+      };
+      if (req.method === "GET") {
+        try {
+          answerCk(mcpCk.ck.status());
+        } catch (e) {
+          answerCk(Promise.reject(e));
+        }
+        return;
+      }
+      readRequestBody(req, res, function (rawBody) {
+        var wantedCk = null;
+        try {
+          wantedCk = JSON.parse(rawBody);
+        } catch (e) {
+          wantedCk = null;
+        }
+        var ckAction = wantedCk && typeof wantedCk === "object" ? wantedCk.action : null;
+        if (ckAction !== "install" && ckAction !== "cancel" && ckAction !== "remove") {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/corridorkey requires JSON {action: \"install\"|\"cancel\"|\"remove\"}" } });
+          return;
+        }
+        try {
+          if (ckAction === "install") answerCk(mcpCk.ck.install({ accept_license: wantedCk.accept_license === true }));
+          else if (ckAction === "cancel") answerCk(mcpCk.ck.cancel());
+          else answerCk(mcpCk.ck.remove());
+        } catch (e) {
+          answerCk(Promise.reject(e));
+        }
+      });
+      return;
+    }
+
     // Save diagnostics button: the same file as the ae_diagnostics tool.
     if (req.method === "POST" && reqUrl === "/admin/diagnostics") {
       readRequestBody(req, res, function () {

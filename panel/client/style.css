@@ -746,6 +746,15 @@ input:focus-visible {
 .sam3-accept input { margin: 0; }
 .sam3-actions { display: flex; flex-wrap: wrap; gap: var(--gap-in); }
 
+/* AI models: one heading over the SAM row, the CorridorKey row and the shared folder line. */
+.ai-body { padding: 0 0 4px 8px; }
+.ai-body .sam3 { border-top: 1px solid var(--border); }
+.ai-folder { padding: 2px 12px 4px 4px; }
+.ai-move { margin: 4px 0; }
+.ai-move .sam3-bar { margin: 4px 0; }
+.ck-license { margin: 6px 0; }
+.ck-license-summary { color: var(--text-muted); white-space: pre-line; }
+
 /* A section's row: its button, then an "i" that explains it (what it is, how big it is here) on hover or focus. */
 .seg-row { display: flex; align-items: center; }
 .sam-path { color: var(--text-muted); word-break: break-all; }

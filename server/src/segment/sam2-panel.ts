@@ -10,8 +10,6 @@
  * person removes it in its own section first). With the segment.python setting, only the managed parts go.
  */
 
-import * as os from "node:os";
-import * as path from "node:path";
 import { instanceId } from "../instance.js";
 import { DEFAULT_SEGMENT_MODEL, type SettingsStore, type SegmentSettings } from "../settings.js";
 import { MODELS, MODEL_NAMES, type ModelName } from "./manifest.js";
@@ -20,8 +18,6 @@ import {
   cancelInstall,
   diskUsage,
   installStatus,
-  nodeFs,
-  rootProblem,
   killInstallsSync,
   planInstall,
   removeRuntime,
@@ -31,6 +27,8 @@ import {
   type InstallJob,
   type StepTimeouts,
 } from "./install.js";
+import { moveRefusal } from "./activity.js";
+import { SAM_SUBFOLDER, resolveTarget } from "./move.js";
 import { locateHelper, segRoot } from "./paths.js";
 import { onSegmentShutdown, segmentWorkers } from "./worker.js";
 
@@ -92,8 +90,7 @@ export interface Sam2Panel {
 const refuse = (kind: string, message: string): Sam2PanelAnswer => ({ ok: false, error: { kind, message } });
 const FLEET = "This is a hidden instance of a Chroma AE fleet. Install or remove SAM 2.1 from your own After Effects.";
 
-/** The folder made inside a chosen folder that already holds other files (an install refuses a folder with someone's files). */
-export const SAM_SUBFOLDER = "chroma-ae-mcp-seg";
+export { SAM_SUBFOLDER };
 
 /** The SAM 2.1 size ae_segment runs: the segment.model setting when it names one, else large. */
 export function panelSam2Model(seg: Pick<SegmentSettings, "model"> | null): ModelName {
@@ -173,6 +170,8 @@ export function createSam2Panel(options: Sam2PanelOptions): Sam2Panel {
     const root = segRoot(seg, options.dataDir);
     const model = panelSam2Model(seg);
     if (installing()) return status();
+    const moving = moveRefusal(root, platform());
+    if (moving) return refuse("folder_moving", `${moving} Nothing was installed.`);
     if (runningInstall(root, platform())?.state === "running") return refuse("install_running", "Another segmentation install is running (SAM 3's, or one the agent started). Wait for it to end.");
     try {
       job = startInstall(root, helperPath(), { ...common(), models: [model] });
@@ -210,6 +209,8 @@ export function createSam2Panel(options: Sam2PanelOptions): Sam2Panel {
     const seg = segment();
     const root = segRoot(seg, options.dataDir);
     const scope = seg.python ? "managed" : "all";
+    const moving = moveRefusal(root, platform());
+    if (moving) return refuse("folder_moving", `${moving} Nothing was deleted.`);
     if (runningInstall(root, platform())?.state === "running") return refuse("install_running", "An install is running into the segmentation folder. Cancel it or wait for it to end.");
     const st = await installStatus(root, helperPath(), { ...common(), probe: false });
     if (scope === "all" && st.sam3.present) return refuse("sam3_installed", "SAM 3 runs on this runtime, so removing it would delete SAM 3 too. Remove SAM 3 in its section first. Nothing was deleted.");
@@ -230,29 +231,17 @@ export function createSam2Panel(options: Sam2PanelOptions): Sam2Panel {
     if (want !== null && (typeof want !== "string" || !want.trim())) return refuse("invalid_request", "folder must be a folder's path, or null for the default.");
     const seg = segment();
     const root = segRoot(seg, options.dataDir);
+    const moving = moveRefusal(root, platform());
+    if (moving) return refuse("folder_moving", `${moving} Nothing was changed.`);
     if (runningInstall(root, platform())?.state === "running") return refuse("install_running", "An install is running. Cancel it or wait for it to end, then choose the folder.");
     const st = await installStatus(root, helperPath(), { ...common(), probe: false });
     if (st.state !== "not_installed" || st.sam3.present) return refuse("installed_here", `SAM is installed in ${root}. Remove it first, then choose the new folder: nothing is moved.`);
     let next: string | null = null;
     if (typeof want === "string") {
-      const pp = platform() === "win32" ? path.win32 : path.posix;
-      const deps = { platform: platform(), homedir: options.installDeps?.homedir ?? (() => os.homedir()) };
-      const fsx = options.installDeps?.fs ?? nodeFs;
-      if (!pp.isAbsolute(want.trim())) return refuse("invalid_request", `Choose a folder by its full path, not "${want}". Nothing was changed.`);
-      const picked = pp.resolve(want.trim());
-      // An empty or new folder, or one an install made, is used as it is; any other (a drive, the home folder, a
-      // folder of the person's files) gets a folder of SAM's own inside it.
-      let names: string[] | null = null;
-      try {
-        names = await fsx.readdir(picked);
-      } catch {
-        names = null;
-      }
-      const usable = rootProblem(picked, deps) === null && (names === null || names.length === 0 || fsx.existsSync(pp.join(picked, ".chroma-seg")));
-      const chosen = usable ? picked : pp.join(picked, SAM_SUBFOLDER);
-      const problem = rootProblem(chosen, deps);
-      if (problem) return refuse("root_invalid", `${problem} Nothing was changed.`);
-      next = pp.resolve(chosen) === pp.resolve(options.dataDir, "seg") ? null : chosen;
+      // The rules for a picked folder are shared with the folder line's Change and Move (move.ts resolveTarget).
+      const t = await resolveTarget({ folder: want, mode: "change", currentRoot: root, dataDir: options.dataDir, deps: options.installDeps });
+      if (!t.ok) return refuse(t.kind, t.message);
+      next = t.setting;
     }
     options.settings.updateSegment({ root: next });
     disk = null;
