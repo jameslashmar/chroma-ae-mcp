@@ -1758,16 +1758,15 @@ async function corridorKeyStep(expect) {
   }
   const code = plateFile
     ? [
-        `var c = app.project.items.addComp("W8 Key", ${CW}, ${CH}, 1, 2, ${FPS});`,
         `var io = new ImportOptions(new File(${JSON.stringify(plateFile.replace(/\\/g, "/"))}));`,
-        "try { io.sequence = true; io.forceAlphabetical = false; } catch (e0) {}",
+        // An image sequence from its first file; a movie as it is (AE refuses a movie imported as a sequence).
+        /\.(exr|png|jpe?g|tiff?|dpx|tga|psd)$/i.test(plateFile) ? "try { io.sequence = true; io.forceAlphabetical = false; } catch (e0) {}" : "",
         "var item = app.project.importFile(io);",
+        // The comp is made at the plate's size, so the plate fills it centred (a comp resized after the layer is added
+        // leaves the layer where it was, off centre).
+        `var c = app.project.items.addComp("W8 Key", item.width, item.height, 1, item.duration > 0 ? item.duration : 2, item.frameRate > 0 ? item.frameRate : ${FPS});`,
         "var pl = c.layers.add(item);",
         'pl.name = "Key Plate";',
-        "c.width = item.width; c.height = item.height;",
-        "if (item.frameRate > 0) c.frameRate = item.frameRate;",
-        "if (item.duration > 0) c.duration = item.duration;",
-        "pl.outPoint = Math.min(c.duration, pl.outPoint);",
         "return { comp_id: c.id, w: c.width, h: c.height, fps: c.frameRate };",
       ].join("\n")
     : [
@@ -1811,6 +1810,7 @@ async function corridorKeyStep(expect) {
   if (!written) return;
   check(step("the review sheet is written and the picture check says what it saw"), fs.existsSync(String(d.review_path)) && Boolean(d.picture?.verdict), `review ${d.review_path}; picture ${d.picture?.verdict}: ${js((d.picture?.checks ?? []).map((c) => [c.check, c.verdict]), 120)}`);
   const read = await call("ae_run_jsx", {
+    mutates: false,
     label: "qa smoke: key read",
     expect,
     code: [
