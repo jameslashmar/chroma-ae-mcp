@@ -157,6 +157,28 @@ describe("a move on the same volume (rename)", () => {
     expect(fs.existsSync(path.join(w.tmp, "Elsewhere"))).toBe(false);
   });
 
+  it("a same-drive target whose parent is the drive's top folder (mkdir of it fails with EPERM, as Windows does for D:\\) still moves", async () => {
+    makeInstalled(w.root);
+    w.settings.updateSegment({ root: w.root });
+    const mkdirs: string[] = [];
+    const o = moveOptions(w, fakeEnv(), {
+      fs: {
+        mkdir: async (p) => {
+          mkdirs.push(p);
+          // Windows: a recursive mkdir of D:\ throws EPERM although it is there (PRISM, 2026-12-21).
+          if (path.resolve(p) === path.resolve(w.tmp)) throw Object.assign(new Error(`EPERM: operation not permitted, mkdir '${p}'`), { code: "EPERM" });
+          await fs.promises.mkdir(p, { recursive: true });
+        },
+      },
+    });
+    const target = path.join(w.tmp, "AI models 2");
+    fs.mkdirSync(target);
+    const { end } = await run(o, target);
+    expect(end).toMatchObject({ state: "done", mode: "rename" });
+    expect(mkdirs.map((p) => path.resolve(p))).not.toContain(path.resolve(w.tmp));
+    expect(rootSetting()).toBe(target);
+  });
+
   it("falls back to a copy when the rename crosses volumes (EXDEV)", async () => {
     makeInstalled(w.root, { unknown: true });
     w.settings.updateSegment({ root: w.root });

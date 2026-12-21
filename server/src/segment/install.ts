@@ -225,7 +225,16 @@ export interface FsOps {
 export const nodeFs: FsOps = {
   existsSync: (p) => fs.existsSync(p),
   mkdir: async (p) => {
-    await fs.promises.mkdir(p, { recursive: true });
+    try {
+      await fs.promises.mkdir(p, { recursive: true });
+    } catch (err) {
+      // On Windows a recursive mkdir of a drive's top folder (`D:\`) fails with EPERM although the folder is there
+      // (Node's own behaviour; seen on PRISM on 2026-12-21 when a same-drive Move's target was D:\<name>). A folder
+      // that is there is what was asked for.
+      const st = await fs.promises.stat(p).catch(() => null);
+      if (st?.isDirectory()) return;
+      throw err;
+    }
   },
   readFile: (p) => fs.promises.readFile(p),
   writeFile: (p, d) => fs.promises.writeFile(p, d),

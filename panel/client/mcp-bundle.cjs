@@ -101124,7 +101124,13 @@ var init_install = __esm({
     nodeFs = {
       existsSync: (p) => fs73.existsSync(p),
       mkdir: async (p) => {
-        await fs73.promises.mkdir(p, { recursive: true });
+        try {
+          await fs73.promises.mkdir(p, { recursive: true });
+        } catch (err) {
+          const st = await fs73.promises.stat(p).catch(() => null);
+          if (st?.isDirectory()) return;
+          throw err;
+        }
       },
       readFile: (p) => fs73.promises.readFile(p),
       writeFile: (p, d) => fs73.promises.writeFile(p, d),
@@ -123709,7 +123715,7 @@ async function renameMode(run2) {
   try {
     say(run2, "renaming", "Renaming the folder (same drive: this takes a moment).");
     await checkpoint(run2, "renaming");
-    await mfs.mkdir(p.dirname(to));
+    if (!await lexists2(mfs, p.dirname(to))) await mfs.mkdir(p.dirname(to));
     if (existed) await mfs.rmdir(to);
     try {
       await renameRetry2(eng, from, to);

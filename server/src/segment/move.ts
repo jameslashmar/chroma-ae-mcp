@@ -1398,7 +1398,8 @@ async function renameMode(run: Run): Promise<"done" | "exdev"> {
   try {
     say(run, "renaming", "Renaming the folder (same drive: this takes a moment).");
     await checkpoint(run, "renaming");
-    await mfs.mkdir(p.dirname(to));
+    // Only a missing parent is made: the parent of D:\<name> is the drive's top folder, which mkdir refuses on Windows.
+    if (!(await lexists(mfs, p.dirname(to)))) await mfs.mkdir(p.dirname(to));
     if (existed) await mfs.rmdir(to);
     try {
       await renameRetry(eng, from, to);
