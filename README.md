@@ -49,7 +49,7 @@ Claude Code, Claude Desktop, Cursor and Codex go through a small relay that need
 
 ## Status
 
-**v0.14.0** (2026-12-20; see the [releases](https://github.com/jameslashmar/chroma-ae-mcp/releases)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
+**v0.14.0** (2026-12-21; see the [releases](https://github.com/jameslashmar/chroma-ae-mcp/releases)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
 
 - **201 tools.** Every client gets a core list of 37 by default, and three of them (`ae_search_tools`, `ae_get_tool_schema`, `ae_invoke_tool`) reach the rest. 8,969 unit tests and the ExtendScript lint pass, and CI runs the in-panel MCP end to end on AE's own Node (17.7.2).
 - **New in 0.14.0:** AI keying with CorridorKey 2.0 (`ae_key`, run on your NVIDIA GPU; you install it in the panel and accept its licence there), and **Move** for the panel's AI models folder, so SAM and CorridorKey can go to another drive without installing again. [Notes](docs/releases/0.14.0.md), [KEYING.md](docs/KEYING.md).
