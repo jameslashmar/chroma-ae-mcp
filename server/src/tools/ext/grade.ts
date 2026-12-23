@@ -104,7 +104,7 @@ export const AeGradeMatchSchema = z.object({
     .default("reference")
     .describe("With white_balance neutral: the shots' neutrals take the colour the hero's neutrals have (reference, default; keeps a warm or cool hero's balance), or pure grey."),
   frames_per_shot: z.number().int().min(1).max(5).default(3).describe("Frames measured per shot when `times` is not given (averaged: light that changes in a shot is balanced on its average)."),
-  iterations: z.number().int().min(1).max(10).default(6).describe("At most this many write-render-measure steps per shot; it stops sooner when every measure is within tolerance."),
+  iterations: z.number().int().min(1).max(10).default(10).describe("At most this many write-render-measure steps per shot; it stops sooner when every measure is within tolerance."),
   tolerance_levels: z.number().min(0.5).max(10).default(2).describe("Close enough, in levels of 255 for the luma and saturation measures (white balance: about 1.5% per 2 levels)."),
   dry_run: z.boolean().default(false).describe("Measure the hero and the shots, find the neutrals and show a first estimate of the sliders; write nothing."),
   replace_existing: z.boolean().default(false).describe("A shot that already has the effect: continue from its sliders (without it, such a shot is refused)."),
@@ -378,12 +378,16 @@ export const gradeTools: ToolDefinition<any>[] = [
           };
 
           let steps = 0;
+          let misses = 0;
           for (let it = 1; it <= args.iterations && !within(best.r); it++) {
             const qn = nextValues(keys, best.q, J, best.r, radius, lambda, levels);
             if (keys.every((k) => qn[k] === best.q[k])) {
               notes.push(`Shot ${i + 1}: the sliders reached their limits before the measures matched.`);
               break;
             }
+            // What the Jacobian promised this step would gain, to judge the step by what it delivered.
+            const stepW = stepOf(keys, best.q, qn);
+            const predicted = best.cost - costOf(keys, best.r.map((ri, a) => ri - J[a].reduce((t, v, c) => t + v * stepW[c], 0)), levels);
             await write(qn, it);
             steps++;
             const stepM = await measureShot(`step ${it}`);
@@ -397,14 +401,27 @@ export const gradeTools: ToolDefinition<any>[] = [
             const cost = costOf(keys, rn, levels);
             const kept = cost < best.cost;
             if (kept) {
+              // Grow the step only when the step delivered most of what the Jacobian promised; a step that helped by a
+              // sliver (the Jacobian is off here) makes the next one more careful, not bolder.
+              const ratio = predicted > 1e-9 ? (best.cost - cost) / predicted : 0;
               best = { q: qn, f: fn, r: rn, cost, stats: stepM.stats };
-              radius = Math.min(TRUST_MAX, radius * 1.6);
-              lambda = Math.max(LAMBDA_MIN, lambda / 3);
+              if (ratio > 0.75) {
+                radius = Math.min(TRUST_MAX, radius * 1.6);
+                lambda = Math.max(LAMBDA_MIN, lambda / 3);
+              } else if (ratio < 0.25) {
+                radius = Math.max(TRUST_MIN, radius * 0.7);
+                lambda = Math.min(LAMBDA_MAX, lambda * 2);
+              }
             } else {
               radius = Math.max(TRUST_MIN, radius * 0.4);
               lambda = Math.min(LAMBDA_MAX, lambda * 4);
             }
             history.push({ step: it, values: pick(qn), worst_left: worst(rn), kept });
+            misses = kept ? 0 : misses + 1;
+            if (misses >= 3 && !within(best.r)) {
+              notes.push(`Shot ${i + 1}: stopped after ${it} steps, three in a row did not improve on the best (worst ${worst(best.r)}); more steps would only repeat them.`);
+              break;
+            }
           }
           // The last step written was not the best one: the best sliders go back on, measured once more.
           if (steps > 0 && keys.some((k) => best.q[k] !== lastWritten[k])) {

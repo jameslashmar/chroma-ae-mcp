@@ -73,7 +73,7 @@ export const SOLVE_MEASURES: Record<SolveKey, string> = {
   blacks: "luma p2",
   temperature: "white balance, blue against red: ln(B/R)",
   tint: "white balance, green against magenta: ln(G) - (ln R + ln B)/2",
-  saturation: "mean saturation (max - min) of the mid tones",
+  saturation: "mean saturation (max - min) of the mid tones, with the neutral areas' cast taken out",
 };
 
 /**
@@ -293,6 +293,15 @@ export interface FrameSums {
 
 const BINS = 1024;
 
+const chroma = (r: number, g: number, b: number) => Math.max(r, g, b) - Math.min(r, g, b);
+
+/** Channel gains that make a neutral colour grey (its mean level kept); 1 without a neutral. */
+export function castGains(neutral: [number, number, number] | null): [number, number, number] {
+  if (!neutral || neutral.some((v) => !(v > 1e-4))) return [1, 1, 1];
+  const m = (neutral[0] + neutral[1] + neutral[2]) / 3;
+  return [m / neutral[0], m / neutral[1], m / neutral[2]];
+}
+
 /** One frame's sums inside the mask; the neutral blocks (render pixels) are summed on their own. */
 export function frameSums(img: RgbaImage, mask: Uint8Array | null, neutral: Block[] | null): FrameSums {
   const { width: w, height: h, data } = img;
@@ -302,26 +311,6 @@ export function frameSums(img: RgbaImage, mask: Uint8Array | null, neutral: Bloc
   let satN = 0;
   const mid = [0, 0, 0];
   let midN = 0;
-  for (let k = 0; k < w * h; k++) {
-    if (mask && !mask[k]) continue;
-    const i = k * 4;
-    const r = data[i] / 255;
-    const g = data[i + 1] / 255;
-    const b = data[i + 2] / 255;
-    const y = luma(r, g, b);
-    hist[Math.min(BINS - 1, Math.floor(y * BINS))]++;
-    pixels++;
-    if (y >= 0.1 && y <= 0.9) {
-      satSum += Math.max(r, g, b) - Math.min(r, g, b);
-      satN++;
-    }
-    if (y >= 0.2 && y <= 0.8) {
-      mid[0] += r;
-      mid[1] += g;
-      mid[2] += b;
-      midN++;
-    }
-  }
   const neu = [0, 0, 0];
   let neutralN = 0;
   for (const [x0, y0, x1, y1] of neutral ?? []) {
@@ -333,6 +322,29 @@ export function frameSums(img: RgbaImage, mask: Uint8Array | null, neutral: Bloc
         neu[2] += data[i + 2] / 255;
         neutralN++;
       }
+    }
+  }
+  // The saturation measure is taken with the neutral's cast taken out (each channel scaled so the neutral blocks are
+  // grey), so a cool shot's blue is not counted as colour: otherwise Temperature and Saturation fight over the same measure.
+  const gains = castGains(neutralN >= 50 ? ([neu[0] / neutralN, neu[1] / neutralN, neu[2] / neutralN] as [number, number, number]) : null);
+  for (let k = 0; k < w * h; k++) {
+    if (mask && !mask[k]) continue;
+    const i = k * 4;
+    const r = data[i] / 255;
+    const g = data[i + 1] / 255;
+    const b = data[i + 2] / 255;
+    const y = luma(r, g, b);
+    hist[Math.min(BINS - 1, Math.floor(y * BINS))]++;
+    pixels++;
+    if (y >= 0.1 && y <= 0.9) {
+      satSum += chroma(r * gains[0], g * gains[1], b * gains[2]);
+      satN++;
+    }
+    if (y >= 0.2 && y <= 0.8) {
+      mid[0] += r;
+      mid[1] += g;
+      mid[2] += b;
+      midN++;
     }
   }
   return { hist, pixels, satSum, satN, midRgb: mid as [number, number, number], midN, neutralRgb: neu as [number, number, number], neutralN };
@@ -620,6 +632,7 @@ export function samplePixels(img: RgbaImage, mask: Uint8Array | null, max: numbe
 /** The measures the model predicts for the samples under slider changes `dq` (from the shot as it is). */
 export function modelMeasures(sm: ModelSamples, dq: BasicValues, wb: WhiteBalanceMode): Record<SolveKey, number | null> {
   const px = sm.pixels.map((c) => modelApply(c, dq));
+  const gains = wb === "neutral" && sm.neutral ? castGains(modelApply(sm.neutral, dq)) : ([1, 1, 1] as [number, number, number]);
   const ys = px.map((c) => luma(c[0], c[1], c[2])).sort((a, b) => a - b);
   const pct = (q: number) => ys[Math.min(ys.length - 1, Math.max(0, Math.round(q * (ys.length - 1))))];
   let satSum = 0;
@@ -629,7 +642,7 @@ export function modelMeasures(sm: ModelSamples, dq: BasicValues, wb: WhiteBalanc
   for (const c of px) {
     const y = luma(c[0], c[1], c[2]);
     if (y >= 0.1 && y <= 0.9) {
-      satSum += Math.max(...c) - Math.min(...c);
+      satSum += chroma(c[0] * gains[0], c[1] * gains[1], c[2] * gains[2]);
       satN++;
     }
     if (y >= 0.2 && y <= 0.8) {

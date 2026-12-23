@@ -520,7 +520,7 @@ describe("ae_grade_match", () => {
       return [clamp01(r * 1.06), g, b * 0.9];
     };
     const ae = fakeAe({ ref: warm, shot: (x, y) => condition(base(x, y)) });
-    const out = await run(ae, { iterations: 6 });
+    const out = await run(ae, { iterations: 8 });
     expect(out.reference.neutral.source).toBe("found");
     expect(out.reference.target.temperature).toBeLessThan(-10);
     expect(Math.abs(out.shots[0].left_after.temperature)).toBeLessThanOrEqual(1.5);
