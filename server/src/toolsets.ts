@@ -79,8 +79,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
     ],
   },
   effects: {
-    blurb: "Add, change, remove effects, apply presets, key a green screen (Keylight or AI), Cryptomatte.",
-    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_key", "ae_cryptomatte_list", "ae_cryptomatte_select"],
+    blurb: "Add, change, remove effects, presets, keying (Keylight or AI), Cryptomatte, Lumetri shot matching.",
+    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_key", "ae_cryptomatte_list", "ae_cryptomatte_select", "ae_grade_match"],
   },
   text: {
     blurb: "Text layers: content and styling, animators, fitting, measuring, backdrops, fonts, legibility.",
@@ -192,6 +192,7 @@ export const SEARCH_HINTS: Record<string, string> = {
   ae_rig_effect_convert: "custom effect pseudo effect convert loose expression controls organise organize controls into one effect groups sections tidy effect controls panel rewrite expressions",
   ae_rig_effect_read: "custom effect pseudo effect read ffx preset saved effects list",
   ae_matte_check: "matte alpha key roto check holes garbage specks veil edge width chatter flicker clean key quality",
+  ae_grade_match: "colour color grade grading shot match matching balance consistent sequence hero shot lumetri basic correction white balance temperature tint exposure contrast whites blacks saturation neutral grey different light day conditions",
   ae_color_match_element: "colour color match element cg render keyed person to plate levels black white gamma shadow highlight integrate comp",
   ae_camera_solve_check: "3d camera tracker solve check reprojection error sliding nulls stick matchmove camera track quality mocha synthEyes",
   ae_layout_apply: "layout screens regions wall floor atlas template fit comp into rectangle copy camera place feed",

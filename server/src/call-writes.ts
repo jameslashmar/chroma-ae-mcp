@@ -38,6 +38,7 @@ export const CALL_WRITES: Record<string, (a: Args) => boolean> = {
   ae_key_greenscreen: (a) => a.check_only !== true,
   // dry_run measures and fits, writes nothing (ae_patch_color_match, _grain and _finish still make their temporary plate comp).
   ae_color_match_element: (a) => a.dry_run !== true,
+  ae_grade_match: (a) => a.dry_run !== true,
   ae_variants: (a) => a.dry_run !== true,
 };
 

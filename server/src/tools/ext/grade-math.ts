@@ -1,0 +1,569 @@
+/**
+ * server/src/tools/ext/grade-math.ts
+ *
+ * The measuring and solving behind ae_grade_match (grade.ts), kept free of After Effects so it can be tested on
+ * plain pixels.
+ *
+ * - frameStats: what a shot's picture is, as numbers the Lumetri Basic Correction sliders move: luma percentiles
+ *   (blacks p2, the middle p50, whites p98, contrast as the p25..p75 spread), saturation in the mid tones, and the
+ *   white balance as two log ratios (blue against red for Temperature, green against magenta for Tint) measured
+ *   on neutral areas or on the mid tones' average.
+ * - findNeutralBlocks: neutral areas found without the user: the frame is cut into blocks, the even, unclipped,
+ *   mid-to-bright, barely coloured ones are kept, and the tightest cluster of their colours is taken as the
+ *   shot's grey (whatever cast it has). Too few, or too coloured, and nothing is returned: no guess.
+ * - The solver: Lumetri's maths is not published, so the sliders are found in a loop (write, render, measure).
+ *   Each step solves a small linear system through a Jacobian that starts from rough slider sensitivities and
+ *   learns the real ones from every render (Broyden's update). Steps start from the best result so far and are
+ *   limited by a trust radius that grows after a step that helped and shrinks after one that did not.
+ */
+
+import { rasterizePolygon, regionToPolygon, type RegionSpec } from "./region-math.js";
+
+export interface RgbaImage {
+  width: number;
+  height: number;
+  data: Uint8Array | Buffer;
+}
+
+/** The Lumetri Color Basic Correction sliders this group reads and writes, by key. */
+export const BASIC_KEYS = ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation"] as const;
+export type BasicKey = (typeof BASIC_KEYS)[number];
+export type BasicValues = Record<BasicKey, number>;
+
+/** The slider names Lumetri Color shows (English After Effects), first occurrence in the effect = Basic Correction. */
+export const BASIC_NAMES: Record<BasicKey, string> = {
+  temperature: "Temperature",
+  tint: "Tint",
+  exposure: "Exposure",
+  contrast: "Contrast",
+  highlights: "Highlights",
+  shadows: "Shadows",
+  whites: "Whites",
+  blacks: "Blacks",
+  saturation: "Saturation",
+};
+
+export const BASIC_DEFAULTS: BasicValues = { temperature: 0, tint: 0, exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, saturation: 100 };
+
+/** Lumetri's slider ranges. The host also clamps to what the parameter itself reports. */
+export const BASIC_RANGES: Record<BasicKey, [number, number]> = {
+  temperature: [-100, 100],
+  tint: [-100, 100],
+  exposure: [-5, 5],
+  contrast: [-100, 100],
+  highlights: [-100, 100],
+  shadows: [-100, 100],
+  whites: [-100, 100],
+  blacks: [-100, 100],
+  saturation: [0, 200],
+};
+
+/** The sliders the solver moves, each paired with the number it moves most. Highlights and Shadows are left as they are. */
+export const SOLVE_KEYS = ["exposure", "contrast", "whites", "blacks", "temperature", "tint", "saturation"] as const;
+export type SolveKey = (typeof SOLVE_KEYS)[number];
+
+/** What each solved slider is matched on (said in the result). */
+export const SOLVE_MEASURES: Record<SolveKey, string> = {
+  exposure: "median luma (p50)",
+  contrast: "luma spread p25..p75",
+  whites: "luma p98",
+  blacks: "luma p2",
+  temperature: "white balance, blue against red: ln(B/R)",
+  tint: "white balance, green against magenta: ln(G) - (ln R + ln B)/2",
+  saturation: "mean saturation (max - min) of the mid tones",
+};
+
+/**
+ * A slider's working unit in the solver: one unit is about as strong for each (a stop of Exposure, 50 of the
+ * others). The Jacobian, Broyden's update and the step limit work in these units, so Exposure's small numbers are
+ * not drowned by the other sliders' large ones.
+ */
+export const SOLVE_SCALE: Record<SolveKey, number> = { exposure: 1, contrast: 50, whites: 50, blacks: 50, temperature: 50, tint: 50, saturation: 50 };
+
+/** The step limit (working units) the loop starts with, and its bounds. */
+export const TRUST_START = 1.2;
+export const TRUST_MAX = 1.5;
+export const TRUST_MIN = 0.02;
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const EPS = 1 / 255;
+
+export const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** White balance of a colour as two log ratios: { wbT: ln(B/R) (Temperature lowers it), wbG: ln G - (ln R + ln B)/2 (Tint lowers it) }. */
+export function wbOf(rgb: [number, number, number]): { wbT: number; wbG: number } {
+  const r = Math.log(Math.max(EPS, rgb[0]));
+  const g = Math.log(Math.max(EPS, rgb[1]));
+  const b = Math.log(Math.max(EPS, rgb[2]));
+  return { wbT: b - r, wbG: g - (r + b) / 2 };
+}
+
+/** The region as a 0/1 mask over the image (comp pixels scaled to the render), or null for the whole frame. */
+export function regionMask(img: RgbaImage, region: RegionSpec | null | undefined, compW: number): Uint8Array | null {
+  if (!region) return null;
+  const s = img.width / compW;
+  const poly = regionToPolygon(region).map((p) => [p[0] * s, p[1] * s] as [number, number]);
+  const cov = rasterizePolygon(img.width, img.height, poly);
+  const m = new Uint8Array(cov.length);
+  for (let k = 0; k < cov.length; k++) m[k] = cov[k] >= 0.5 ? 1 : 0;
+  return m;
+}
+
+/** A block of the render, [x0, y0, x1, y1) in render pixels. */
+export type Block = [number, number, number, number];
+
+export interface NeutralFind {
+  blocks: Block[];
+  /** The shot's grey: the neutral blocks' mean colour, 0..1. */
+  rgb: [number, number, number];
+  wbT: number;
+  wbG: number;
+  /** Blocks looked at (inside the region, a whole block). */
+  blocks_seen: number;
+  /** How far the neutral blocks' colours spread around their centre (log ratio, RMS). */
+  spread: number;
+  /** The neutral colour's saturation, (max - min) / max: high means the cluster may be a coloured surface, not a grey one. */
+  saturation: number;
+}
+
+/**
+ * Neutral areas of one frame, found by itself. Blocks of about 1/18 of the short side are kept when they are even
+ * (luma deviation under 0.05), unclipped, mid to bright (luma 0.18..0.92) and barely coloured (saturation under
+ * 0.3). Their colours are clustered around the median of the least coloured 40% (cast and all), twice refined.
+ * Null when fewer than 3 blocks (or under 1.5% of those looked at) agree, or the cluster itself is coloured
+ * (saturation over 0.22): a sunset or a red room has no neutral to lock to, and guessing would grey it out.
+ */
+export function findNeutralBlocks(img: RgbaImage, mask: Uint8Array | null): NeutralFind | null {
+  const { width: w, height: h, data } = img;
+  const size = Math.max(8, Math.round(Math.min(w, h) / 18));
+  type Cand = { block: Block; rgb: [number, number, number]; u: number; v: number; sat: number; y: number; n: number };
+  const cands: Cand[] = [];
+  let seen = 0;
+  for (let by = 0; by + size <= h; by += size) {
+    for (let bx = 0; bx + size <= w; bx += size) {
+      let n = 0;
+      let inside = 0;
+      let clipped = 0;
+      const s = [0, 0, 0];
+      let yS = 0;
+      let yS2 = 0;
+      for (let y = by; y < by + size; y++) {
+        for (let x = bx; x < bx + size; x++) {
+          const k = y * w + x;
+          if (mask && !mask[k]) continue;
+          inside++;
+          const i = k * 4;
+          const r = data[i] / 255;
+          const g = data[i + 1] / 255;
+          const b = data[i + 2] / 255;
+          if (r >= 0.98 || g >= 0.98 || b >= 0.98 || r <= 0.02 || g <= 0.02 || b <= 0.02) clipped++;
+          s[0] += r;
+          s[1] += g;
+          s[2] += b;
+          const yy = luma(r, g, b);
+          yS += yy;
+          yS2 += yy * yy;
+          n++;
+        }
+      }
+      if (inside < size * size * 0.9) continue;
+      seen++;
+      const rgb: [number, number, number] = [s[0] / n, s[1] / n, s[2] / n];
+      const ym = yS / n;
+      const ysd = Math.sqrt(Math.max(0, yS2 / n - ym * ym));
+      const mx = Math.max(...rgb);
+      const sat = mx > 1e-6 ? (mx - Math.min(...rgb)) / mx : 0;
+      if (ym < 0.18 || ym > 0.92 || ysd > 0.05 || clipped / n > 0.02 || sat > 0.3) continue;
+      const wb = wbOf(rgb);
+      cands.push({ block: [bx, by, bx + size, by + size], rgb, u: wb.wbT, v: wb.wbG, sat, y: ym, n });
+    }
+  }
+  if (cands.length < 3) return null;
+  const median = (a: number[]) => {
+    const s = a.slice().sort((x, y) => x - y);
+    return s[Math.floor(s.length / 2)];
+  };
+  const leastColoured = cands.slice().sort((a, b) => a.sat - b.sat).slice(0, Math.max(3, Math.ceil(cands.length * 0.4)));
+  let cu = median(leastColoured.map((c) => c.u));
+  let cv = median(leastColoured.map((c) => c.v));
+  const RADIUS = 0.08;
+  let set: Cand[] = [];
+  for (let pass = 0; pass < 3; pass++) {
+    set = cands.filter((c) => Math.hypot(c.u - cu, c.v - cv) <= RADIUS);
+    if (!set.length) return null;
+    const wsum = set.reduce((t, c) => t + c.y, 0);
+    cu = set.reduce((t, c) => t + c.u * c.y, 0) / wsum;
+    cv = set.reduce((t, c) => t + c.v * c.y, 0) / wsum;
+  }
+  if (set.length < 3 || set.length < seen * 0.015) return null;
+  const tot = set.reduce((t, c) => t + c.n, 0);
+  const rgb: [number, number, number] = [0, 1, 2].map((ch) => set.reduce((t, c) => t + c.rgb[ch] * c.n, 0) / tot) as [number, number, number];
+  const mx = Math.max(...rgb);
+  const saturation = mx > 1e-6 ? (mx - Math.min(...rgb)) / mx : 0;
+  if (saturation > 0.22) return null;
+  const spread = Math.sqrt(set.reduce((t, c) => t + (c.u - cu) ** 2 + (c.v - cv) ** 2, 0) / set.length);
+  const wb = wbOf(rgb);
+  return { blocks: set.map((c) => c.block), rgb, wbT: wb.wbT, wbG: wb.wbG, blocks_seen: seen, spread, saturation };
+}
+
+/** Sums over one frame, so several frames add up before the numbers are taken. */
+export interface FrameSums {
+  hist: Float64Array;
+  pixels: number;
+  satSum: number;
+  satN: number;
+  midRgb: [number, number, number];
+  midN: number;
+  neutralRgb: [number, number, number];
+  neutralN: number;
+}
+
+const BINS = 1024;
+
+/** One frame's sums inside the mask; the neutral blocks (render pixels) are summed on their own. */
+export function frameSums(img: RgbaImage, mask: Uint8Array | null, neutral: Block[] | null): FrameSums {
+  const { width: w, height: h, data } = img;
+  const hist = new Float64Array(BINS);
+  let pixels = 0;
+  let satSum = 0;
+  let satN = 0;
+  const mid = [0, 0, 0];
+  let midN = 0;
+  for (let k = 0; k < w * h; k++) {
+    if (mask && !mask[k]) continue;
+    const i = k * 4;
+    const r = data[i] / 255;
+    const g = data[i + 1] / 255;
+    const b = data[i + 2] / 255;
+    const y = luma(r, g, b);
+    hist[Math.min(BINS - 1, Math.floor(y * BINS))]++;
+    pixels++;
+    if (y >= 0.1 && y <= 0.9) {
+      satSum += Math.max(r, g, b) - Math.min(r, g, b);
+      satN++;
+    }
+    if (y >= 0.2 && y <= 0.8) {
+      mid[0] += r;
+      mid[1] += g;
+      mid[2] += b;
+      midN++;
+    }
+  }
+  const neu = [0, 0, 0];
+  let neutralN = 0;
+  for (const [x0, y0, x1, y1] of neutral ?? []) {
+    for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+        const i = (y * w + x) * 4;
+        neu[0] += data[i] / 255;
+        neu[1] += data[i + 1] / 255;
+        neu[2] += data[i + 2] / 255;
+        neutralN++;
+      }
+    }
+  }
+  return { hist, pixels, satSum, satN, midRgb: mid as [number, number, number], midN, neutralRgb: neu as [number, number, number], neutralN };
+}
+
+export function addSums(a: FrameSums, b: FrameSums): FrameSums {
+  const hist = new Float64Array(BINS);
+  for (let i = 0; i < BINS; i++) hist[i] = a.hist[i] + b.hist[i];
+  const add3 = (x: number[], y: number[]) => [x[0] + y[0], x[1] + y[1], x[2] + y[2]] as [number, number, number];
+  return {
+    hist,
+    pixels: a.pixels + b.pixels,
+    satSum: a.satSum + b.satSum,
+    satN: a.satN + b.satN,
+    midRgb: add3(a.midRgb, b.midRgb),
+    midN: a.midN + b.midN,
+    neutralRgb: add3(a.neutralRgb, b.neutralRgb),
+    neutralN: a.neutralN + b.neutralN,
+  };
+}
+
+export interface ShotStats {
+  pixels: number;
+  p2: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p98: number;
+  sat: number;
+  /** The mid tones' (luma 0.2..0.8) mean colour and its white balance; null without mid tones. */
+  average: { rgb: [number, number, number]; wbT: number; wbG: number } | null;
+  /** The neutral blocks' mean colour and its white balance; null without neutral blocks. */
+  neutral: { rgb: [number, number, number]; wbT: number; wbG: number } | null;
+}
+
+function percentile(hist: Float64Array, total: number, q: number): number {
+  const want = q * total;
+  let acc = 0;
+  for (let i = 0; i < hist.length; i++) {
+    const next = acc + hist[i];
+    if (next >= want && hist[i] > 0) {
+      // Linear inside the bin.
+      const f = (want - acc) / hist[i];
+      return (i + clamp(f, 0, 1)) / hist.length;
+    }
+    acc = next;
+  }
+  return 1;
+}
+
+export function statsOf(s: FrameSums): ShotStats {
+  const mean = (v: [number, number, number], n: number) => [v[0] / n, v[1] / n, v[2] / n] as [number, number, number];
+  const avgRgb = s.midN ? mean(s.midRgb, s.midN) : null;
+  const neuRgb = s.neutralN ? mean(s.neutralRgb, s.neutralN) : null;
+  return {
+    pixels: s.pixels,
+    p2: percentile(s.hist, s.pixels, 0.02),
+    p25: percentile(s.hist, s.pixels, 0.25),
+    p50: percentile(s.hist, s.pixels, 0.5),
+    p75: percentile(s.hist, s.pixels, 0.75),
+    p98: percentile(s.hist, s.pixels, 0.98),
+    sat: s.satN ? s.satSum / s.satN : 0,
+    average: avgRgb ? { rgb: avgRgb, ...wbOf(avgRgb) } : null,
+    neutral: neuRgb ? { rgb: neuRgb, ...wbOf(neuRgb) } : null,
+  };
+}
+
+export type WhiteBalanceMode = "neutral" | "average" | "off";
+
+/** The number each solved slider is matched on, or null when the shot cannot give it (no neutral areas). */
+export function measureOf(s: ShotStats, wb: WhiteBalanceMode): Record<SolveKey, number | null> {
+  const src = wb === "neutral" ? s.neutral : wb === "average" ? s.average : null;
+  return {
+    exposure: s.p50,
+    contrast: s.p75 - s.p25,
+    whites: s.p98,
+    blacks: s.p2,
+    temperature: src ? src.wbT : null,
+    tint: src ? src.wbG : null,
+    saturation: s.sat,
+  };
+}
+
+/** How close is close enough, per measure: tolerance in levels of 255 for the luma and saturation measures, ~1.5% for white balance. */
+export function toleranceOf(key: SolveKey, levels: number): number {
+  if (key === "temperature" || key === "tint") return 0.015 * Math.max(0.5, levels / 2);
+  return levels / 255;
+}
+
+/** A measure's difference in the unit the result shows: levels of 255, or percent for white balance. */
+export function shownDiff(key: SolveKey, d: number): number {
+  const v = key === "temperature" || key === "tint" ? d * 100 : d * 255;
+  return Math.round(v * 100) / 100;
+}
+
+/**
+ * Rough sensitivities the loop starts from (measure per slider unit, returned per working unit); the renders correct them. Read on synthetic
+ * plates and from what the sliders are documented to do, not on Lumetri itself: the loop does not depend on them
+ * being right, only on their signs.
+ */
+export function priorJacobian(keys: SolveKey[], current: ShotStats): number[][] {
+  const diag: Record<SolveKey, number> = {
+    exposure: 0.12,
+    contrast: 0.0015,
+    whites: 0.0012,
+    blacks: 0.0008,
+    temperature: -0.004,
+    tint: -0.003,
+    saturation: Math.max(0.0005, current.sat / 100),
+  };
+  return keys.map((r) => keys.map((c) => (r === c ? diag[r] * SOLVE_SCALE[r] : 0)));
+}
+
+/**
+ * A rough stand-in for Lumetri's Basic Correction, on one 0..1 colour, used only to shape the solver's first
+ * Jacobian (which measure each slider moves, and which way): white balance and Exposure as gains in linear light,
+ * Contrast around mid grey, Whites and Blacks bending the top and the bottom, Saturation around luma. Lumetri's own
+ * curves differ; the renders correct the Jacobian.
+ */
+export function modelApply(c: [number, number, number], q: BasicValues): [number, number, number] {
+  const lin = c.map((v) => Math.pow(clamp(v, 0, 1), 2.2));
+  lin[0] *= Math.exp(0.006 * q.temperature);
+  lin[2] *= Math.exp(-0.006 * q.temperature);
+  lin[1] *= Math.exp(-0.004 * q.tint);
+  const out = lin.map((v) => {
+    let u = Math.pow(v * Math.pow(2, q.exposure), 1 / 2.2);
+    u = 0.5 + (u - 0.5) * (1 + q.contrast / 100);
+    u += (q.whites / 100) * 0.25 * clamp(u, 0, 1) ** 2;
+    u += (q.blacks / 100) * 0.25 * (1 - clamp(u, 0, 1)) ** 2;
+    return u;
+  });
+  const y = luma(out[0], out[1], out[2]);
+  return out.map((v) => clamp(y + ((v - y) * q.saturation) / 100, 0, 1)) as [number, number, number];
+}
+
+/** Pixels of the shot (and its neutral colour) for the model Jacobian. */
+export interface ModelSamples {
+  pixels: Array<[number, number, number]>;
+  neutral: [number, number, number] | null;
+}
+
+/** Every nth pixel inside the mask, at most `max` from the frame. */
+export function samplePixels(img: RgbaImage, mask: Uint8Array | null, max: number): Array<[number, number, number]> {
+  const n = img.width * img.height;
+  let inside = 0;
+  for (let k = 0; k < n; k++) if (!mask || mask[k]) inside++;
+  const stride = Math.max(1, Math.ceil(inside / max));
+  const out: Array<[number, number, number]> = [];
+  let seen = 0;
+  for (let k = 0; k < n && out.length < max; k++) {
+    if (mask && !mask[k]) continue;
+    if (seen++ % stride) continue;
+    const i = k * 4;
+    out.push([img.data[i] / 255, img.data[i + 1] / 255, img.data[i + 2] / 255]);
+  }
+  return out;
+}
+
+/** The measures the model predicts for the samples under slider changes `dq` (from the shot as it is). */
+export function modelMeasures(sm: ModelSamples, dq: BasicValues, wb: WhiteBalanceMode): Record<SolveKey, number | null> {
+  const px = sm.pixels.map((c) => modelApply(c, dq));
+  const ys = px.map((c) => luma(c[0], c[1], c[2])).sort((a, b) => a - b);
+  const pct = (q: number) => ys[Math.min(ys.length - 1, Math.max(0, Math.round(q * (ys.length - 1))))];
+  let satSum = 0;
+  let satN = 0;
+  const mid = [0, 0, 0];
+  let midN = 0;
+  for (const c of px) {
+    const y = luma(c[0], c[1], c[2]);
+    if (y >= 0.1 && y <= 0.9) {
+      satSum += Math.max(...c) - Math.min(...c);
+      satN++;
+    }
+    if (y >= 0.2 && y <= 0.8) {
+      mid[0] += c[0];
+      mid[1] += c[1];
+      mid[2] += c[2];
+      midN++;
+    }
+  }
+  let wbv: { wbT: number; wbG: number } | null = null;
+  if (wb === "neutral" && sm.neutral) wbv = wbOf(modelApply(sm.neutral, dq));
+  else if (wb === "average" && midN) wbv = wbOf([mid[0] / midN, mid[1] / midN, mid[2] / midN]);
+  return {
+    exposure: pct(0.5),
+    contrast: pct(0.75) - pct(0.25),
+    whites: pct(0.98),
+    blacks: pct(0.02),
+    temperature: wbv ? wbv.wbT : null,
+    tint: wbv ? wbv.wbG : null,
+    saturation: satN ? satSum / satN : 0,
+  };
+}
+
+/**
+ * The first Jacobian (per working unit) from the model run on the shot's own pixels, by central differences: it
+ * knows that Exposure moves every percentile and that Contrast pulls p2 and p98 apart, for this shot's tones. A
+ * slider the model sees no effect from (everything clipped, say) keeps the rough prior for its own measure.
+ */
+export function modelJacobian(keys: SolveKey[], sm: ModelSamples, wb: WhiteBalanceMode, current: ShotStats): number[][] {
+  const prior = priorJacobian(keys, current);
+  if (sm.pixels.length < 50) return prior;
+  const h = 0.15;
+  const J = keys.map(() => keys.map(() => 0));
+  keys.forEach((kc, c) => {
+    const up = { ...BASIC_DEFAULTS, [kc]: BASIC_DEFAULTS[kc] + h * SOLVE_SCALE[kc] };
+    const dn = { ...BASIC_DEFAULTS, [kc]: BASIC_DEFAULTS[kc] - h * SOLVE_SCALE[kc] };
+    const mu = modelMeasures(sm, up, wb);
+    const md = modelMeasures(sm, dn, wb);
+    keys.forEach((kr, r) => {
+      const a = mu[kr];
+      const b = md[kr];
+      J[r][c] = a === null || b === null ? 0 : (a - b) / (2 * h);
+    });
+  });
+  for (let i = 0; i < keys.length; i++) {
+    if (Math.sign(J[i][i]) !== Math.sign(prior[i][i]) || Math.abs(J[i][i]) < Math.abs(prior[i][i]) * 0.1) {
+      for (let r = 0; r < keys.length; r++) J[r][i] = r === i ? prior[i][i] : 0;
+    }
+  }
+  return J;
+}
+
+/** x with A x = b (Gaussian elimination, partial pivoting), or null when A is singular. */
+export function solveLinear(A: number[][], b: number[]): number[] | null {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    if (Math.abs(M[p][c]) < 1e-12) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  const x = M.map((row, i) => row[n] / row[i]);
+  return x.every(Number.isFinite) ? x : null;
+}
+
+/** Broyden's update: the Jacobian corrected so it explains the last step (df = J dq), touching it no more than that needs. */
+export function broyden(J: number[][], dq: number[], df: number[]): number[][] {
+  const nn = dq.reduce((t, v) => t + v * v, 0);
+  if (nn < 1e-12) return J;
+  const Jdq = J.map((row) => row.reduce((t, v, k) => t + v * dq[k], 0));
+  const out = J.map((row, i) => row.map((v, k) => v + ((df[i] - Jdq[i]) * dq[k]) / nn));
+  // A slider whose own sensitivity flipped sign or went to nothing would make the next step run away: keep the old one.
+  for (let i = 0; i < out.length; i++) if (Math.sign(out[i][i]) !== Math.sign(J[i][i]) || Math.abs(out[i][i]) < Math.abs(J[i][i]) * 0.05) out[i][i] = J[i][i];
+  return out;
+}
+
+/** A step in working units between two sets of slider values. */
+export function stepOf(keys: SolveKey[], from: BasicValues, to: BasicValues): number[] {
+  return keys.map((k) => (to[k] - from[k]) / SOLVE_SCALE[k]);
+}
+
+/**
+ * The next slider values from `q`, a damped (Levenberg-Marquardt) step in working units: each measure weighted by
+ * its tolerance, (J'WJ + lambda diag(J'WJ)) dq = J'W r. lambda 0 is the plain solve of J dq = r; a larger lambda
+ * takes a shorter step along the directions the renders pin down well, so sliders that pull the same percentiles
+ * (Exposure, Contrast, Whites, Blacks) do not run off against each other. The whole step is then shrunk so no
+ * slider moves more than `radius` working units, and each slider is kept in its range.
+ */
+export function nextValues(keys: SolveKey[], q: BasicValues, J: number[][], residual: number[], radius = TRUST_MAX, lambda = 0, levels = 2): BasicValues {
+  const n = keys.length;
+  const w = keys.map((k) => 1 / toleranceOf(k, levels) ** 2);
+  const JtWJ = keys.map((_, a) => keys.map((_, b) => J.reduce((t, row, i) => t + row[a] * w[i] * row[b], 0)));
+  const JtWr = keys.map((_, a) => J.reduce((t, row, i) => t + row[a] * w[i] * residual[i], 0));
+  const A = JtWJ.map((row, a) => row.map((v, b) => (a === b ? v + lambda * Math.max(v, 1e-9) : v)));
+  let dq = lambda > 0 ? solveLinear(A, JtWr) : solveLinear(J, residual);
+  if (!dq) dq = residual.map((r, i) => (Math.abs(J[i][i]) > 1e-12 ? r / J[i][i] : 0));
+  const big = Math.max(...dq.map(Math.abs));
+  const f = big > radius ? radius / big : 1;
+  const out = { ...q };
+  for (let i = 0; i < n; i++) {
+    const k = keys[i];
+    const [lo, hi] = BASIC_RANGES[k];
+    out[k] = Math.round(clamp(q[k] + dq[i] * f * SOLVE_SCALE[k], lo, hi) * 1000) / 1000;
+  }
+  return out;
+}
+
+/** Levenberg-Marquardt damping: where it starts, and its bounds. */
+export const LAMBDA_START = 1;
+export const LAMBDA_MIN = 1e-3;
+export const LAMBDA_MAX = 1e3;
+
+/** A weighted size of what is left: each measure's difference over its tolerance, squared and summed. */
+export function costOf(keys: SolveKey[], residual: number[], levels: number): number {
+  return keys.reduce((t, k, i) => t + (residual[i] / toleranceOf(k, levels)) ** 2, 0);
+}
+
+/** Frames to measure in [start, end): n spread through the span, on frame boundaries, none past its end. */
+export function sampleTimes(start: number, end: number, frameDuration: number, n: number): number[] {
+  const fd = frameDuration > 0 ? frameDuration : 1 / 25;
+  const last = Math.max(start, end - fd);
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const f = n === 1 ? 0.5 : 0.15 + (0.7 * i) / (n - 1);
+    const t = start + (end - start) * f;
+    const snapped = Math.round(clamp(Math.floor(t / fd + 1e-6) * fd, start, last) * 1e6) / 1e6;
+    if (!out.some((x) => Math.abs(x - snapped) < fd / 2)) out.push(snapped);
+  }
+  return out;
+}

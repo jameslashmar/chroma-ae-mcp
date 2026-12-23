@@ -101,8 +101,8 @@ describe("schema", () => {
     expect(bad({ comp_id: 1, layer: { id: 1 }, despill: 1.5 }).success).toBe(false);
   });
 
-  it("is registered: 201 tools, with ae_key among them", () => {
-    expect(ALL_TOOLS.length).toBe(201);
+  it("is registered: 202 tools, with ae_key among them", () => {
+    expect(ALL_TOOLS.length).toBe(202);
     expect(ALL_TOOLS.some((t) => t.name === "ae_key")).toBe(true);
   });
 

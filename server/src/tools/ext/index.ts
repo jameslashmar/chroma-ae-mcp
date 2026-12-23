@@ -28,6 +28,7 @@ import { projectsessionTools } from "./projectsession.js";
 import { planarTools } from "./planar.js";
 import { solveCheckTools } from "./solvecheck.js";
 import { elementMatchTools } from "./elementmatch.js";
+import { gradeTools } from "./grade.js";
 import { matteCheckTools } from "./mattecheck.js";
 import { patchcheckTools } from "./patchcheck.js";
 import { stabilizeTools } from "./stabilize.js";
@@ -156,6 +157,7 @@ export const extTools: ToolDefinition<any>[] = [
   ...planarTools,
   ...solveCheckTools,
   ...elementMatchTools,
+  ...gradeTools,
   ...matteCheckTools,
   ...patchcheckTools,
   ...stabilizeTools,
