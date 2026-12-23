@@ -79253,13 +79253,13 @@ function priorJacobian(keys, current2) {
 }
 function modelApply(c, q) {
   const lin = c.map((v) => Math.pow(clamp4(v, 0, 1), 2.2));
-  lin[0] *= Math.exp(6e-3 * q.temperature);
-  lin[2] *= Math.exp(-6e-3 * q.temperature);
-  lin[1] *= Math.exp(-4e-3 * q.tint);
+  lin[0] *= Math.exp(63e-4 * q.temperature);
+  lin[2] *= Math.exp(-63e-4 * q.temperature);
+  lin[1] *= Math.exp(-96e-4 * q.tint);
   const out = lin.map((v) => {
     let u = Math.pow(v * Math.pow(2, q.exposure), 1 / 2.2);
-    u = 0.5 + (u - 0.5) * (1 + q.contrast / 100);
-    u += q.whites / 100 * 0.25 * clamp4(u, 0, 1) ** 2;
+    u = 0.5 + (u - 0.5) * (1 + 0.3 * q.contrast / 100);
+    u += q.whites / 100 * 0.29 * clamp4(u, 0, 1);
     u += q.blacks / 100 * 0.25 * (1 - clamp4(u, 0, 1)) ** 2;
     return u;
   });
@@ -79407,15 +79407,15 @@ var init_grade_math = __esm({
     BASIC_KEYS = ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation"];
     BASIC_DEFAULTS = { temperature: 0, tint: 0, exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, saturation: 100 };
     BASIC_RANGES = {
-      temperature: [-100, 100],
-      tint: [-100, 100],
-      exposure: [-5, 5],
-      contrast: [-100, 100],
-      highlights: [-100, 100],
-      shadows: [-100, 100],
-      whites: [-100, 100],
-      blacks: [-100, 100],
-      saturation: [0, 200]
+      temperature: [-300, 300],
+      tint: [-300, 300],
+      exposure: [-7, 7],
+      contrast: [-150, 150],
+      highlights: [-150, 150],
+      shadows: [-150, 150],
+      whites: [-150, 150],
+      blacks: [-150, 150],
+      saturation: [0, 300]
     };
     SOLVE_KEYS = ["exposure", "contrast", "whites", "blacks", "temperature", "tint", "saturation"];
     SOLVE_MEASURES = {

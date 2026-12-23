@@ -195,8 +195,9 @@ describe("grade-math: stats, times and the solver", () => {
     const q = nextValues(["exposure", "saturation"], { ...BASIC_DEFAULTS }, [[0.1, 0], [0, 0.05]], [1, 1], 1);
     expect(q.exposure).toBeCloseTo(0.5, 3);
     expect(q.saturation).toBeCloseTo(150, 3);
-    const top = nextValues(["exposure"], { ...BASIC_DEFAULTS, exposure: 4.8 }, [[0.1]], [1], 1);
-    expect(top.exposure).toBe(5);
+    // Exposure tops out at +7 (the range Lumetri reports in After Effects 2026 and 2027).
+    const top = nextValues(["exposure"], { ...BASIC_DEFAULTS, exposure: 6.8 }, [[0.1]], [1], 1);
+    expect(top.exposure).toBe(7);
   });
 });
 

@@ -45,17 +45,20 @@ export const BASIC_NAMES: Record<BasicKey, string> = {
 
 export const BASIC_DEFAULTS: BasicValues = { temperature: 0, tint: 0, exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, saturation: 100 };
 
-/** Lumetri's slider ranges. The host also clamps to what the parameter itself reports. */
+/**
+ * Lumetri's slider ranges, as the Basic Correction parameters report them (minValue / maxValue read live in After
+ * Effects 2026 (26.2.1) and 2027 (27.0), identical in both). The host also clamps to what the parameter itself reports.
+ */
 export const BASIC_RANGES: Record<BasicKey, [number, number]> = {
-  temperature: [-100, 100],
-  tint: [-100, 100],
-  exposure: [-5, 5],
-  contrast: [-100, 100],
-  highlights: [-100, 100],
-  shadows: [-100, 100],
-  whites: [-100, 100],
-  blacks: [-100, 100],
-  saturation: [0, 200],
+  temperature: [-300, 300],
+  tint: [-300, 300],
+  exposure: [-7, 7],
+  contrast: [-150, 150],
+  highlights: [-150, 150],
+  shadows: [-150, 150],
+  whites: [-150, 150],
+  blacks: [-150, 150],
+  saturation: [0, 300],
 };
 
 /** The sliders the solver moves, each paired with the number it moves most. Highlights and Shadows are left as they are. */
@@ -377,17 +380,21 @@ export function priorJacobian(keys: SolveKey[], current: ShotStats): number[][] 
  * A rough stand-in for Lumetri's Basic Correction, on one 0..1 colour, used only to shape the solver's first
  * Jacobian (which measure each slider moves, and which way): white balance and Exposure as gains in linear light,
  * Contrast around mid grey, Whites and Blacks bending the top and the bottom, Saturation around luma. Lumetri's own
- * curves differ; the renders correct the Jacobian.
+ * curves differ; the renders correct the Jacobian. The constants were fitted to one slider at a time on a real
+ * Lumetri (After Effects 2026 and 2027, a cool, under-exposed shot): Temperature +50 moves ln(B/R) by -28.8 (x100),
+ * Tint +50 moves the tint measure by -21.9, Contrast +50 widens the p25..p75 spread by 15% (95 -> 109 levels),
+ * Whites +50 lifts p98 by 27.6 levels and the median by 16.9, Blacks +50 lifts p2 by 29.6, Saturation 150 scales the
+ * mid-tone saturation by 1.41.
  */
 export function modelApply(c: [number, number, number], q: BasicValues): [number, number, number] {
   const lin = c.map((v) => Math.pow(clamp(v, 0, 1), 2.2));
-  lin[0] *= Math.exp(0.006 * q.temperature);
-  lin[2] *= Math.exp(-0.006 * q.temperature);
-  lin[1] *= Math.exp(-0.004 * q.tint);
+  lin[0] *= Math.exp(0.0063 * q.temperature);
+  lin[2] *= Math.exp(-0.0063 * q.temperature);
+  lin[1] *= Math.exp(-0.0096 * q.tint);
   const out = lin.map((v) => {
     let u = Math.pow(v * Math.pow(2, q.exposure), 1 / 2.2);
-    u = 0.5 + (u - 0.5) * (1 + q.contrast / 100);
-    u += (q.whites / 100) * 0.25 * clamp(u, 0, 1) ** 2;
+    u = 0.5 + (u - 0.5) * (1 + (0.3 * q.contrast) / 100);
+    u += (q.whites / 100) * 0.29 * clamp(u, 0, 1);
     u += (q.blacks / 100) * 0.25 * (1 - clamp(u, 0, 1)) ** 2;
     return u;
   });
