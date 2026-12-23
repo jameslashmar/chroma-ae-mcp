@@ -424,7 +424,46 @@ export function toleranceOf(key: SolveKey, levels: number): number {
 /** A measure's difference in the unit the result shows: levels of 255, or percent for white balance. */
 export function shownDiff(key: SolveKey, d: number): number {
   const v = key === "temperature" || key === "tint" ? d * 100 : d * 255;
-  return Math.round(v * 100) / 100;
+  return Math.round(v * 100) / 100 || 0;
+}
+
+/**
+ * A hero's clipped top says only "at least this bright", its crushed bottom "at most this dark": a sky at 255 is not a
+ * level the shot has to reach (it would be pushed until 2% of it clips too, dragging the mid tones up with it), only
+ * one it must not fall short of. At or above CLIPPED_TOP_LEVELS (of 255) the hero's p98 is a floor for Whites; at or
+ * below CLIPPED_BOTTOM_LEVELS its p2 is a ceiling for Blacks.
+ */
+export const CLIPPED_TOP_LEVELS = 250;
+export const CLIPPED_BOTTOM_LEVELS = 3;
+
+export interface OneSidedTarget {
+  slider: SolveKey;
+  /** at_least: the shot must reach the hero's value, more is fine. at_most: the shot must not be above it. */
+  kind: "at_least" | "at_most";
+  /** The hero's value, levels of 255. */
+  hero_levels: number;
+  why: string;
+}
+
+/** The measures the hero's picture can only match one-sided (a clipped top, a crushed bottom). */
+export function oneSidedTargets(ref: ShotStats): OneSidedTarget[] {
+  const out: OneSidedTarget[] = [];
+  const top = Math.round(ref.p98 * 255 * 100) / 100;
+  const bottom = Math.round(ref.p2 * 255 * 100) / 100;
+  if (top >= CLIPPED_TOP_LEVELS) out.push({ slider: "whites", kind: "at_least", hero_levels: top, why: `the hero's top is clipped (p98 ${top}): Whites matched as at least` });
+  if (bottom <= CLIPPED_BOTTOM_LEVELS) out.push({ slider: "blacks", kind: "at_most", hero_levels: bottom, why: `the hero's bottom is crushed (p2 ${bottom}): Blacks matched as at most` });
+  return out;
+}
+
+/**
+ * What is left to move for one measure: the target minus the shot's value, except for a one-sided measure, which is 0
+ * once the shot is on the right side of it (at_least: at or above the target; at_most: at or below).
+ */
+export function residualOf(key: SolveKey, target: number, value: number, one: OneSidedTarget[] | undefined): number {
+  const r = target - value;
+  const o = one?.find((t) => t.slider === key);
+  if (!o) return r;
+  return o.kind === "at_least" ? Math.max(0, r) : Math.min(0, r);
 }
 
 /**

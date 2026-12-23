@@ -12,16 +12,20 @@ import { AeGradeMatchSchema, gradeTools, maskToBlocks, SHOT_EFFECT_NAME, timesFo
 import {
   BASIC_DEFAULTS,
   broyden,
+  CLIPPED_TOP_LEVELS,
   findNeutralBlocks,
   frameSums,
   luma,
   measureOf,
   nextValues,
+  oneSidedTargets,
+  residualOf,
   sampleTimes,
   solveLinear,
   statsOf,
   wbOf,
   type BasicValues,
+  type OneSidedTarget,
   type RgbaImage,
 } from "../src/tools/ext/grade-math.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
@@ -236,6 +240,37 @@ describe("grade-math: stats, times and the solver", () => {
     // Exposure tops out at +7 (the range Lumetri reports in After Effects 2026 and 2027).
     const top = nextValues(["exposure"], { ...BASIC_DEFAULTS, exposure: 6.8 }, [[0.1]], [1], 1);
     expect(top.exposure).toBe(7);
+  });
+});
+
+describe("grade-math: one-sided targets for a clipped hero", () => {
+  it("reads a clipped top as a floor for Whites and a crushed bottom as a ceiling for Blacks", () => {
+    const sky = (x: number, y: number): Rgb => (y < 12 ? [1, 1, 1] : base(x, y));
+    const ref = statsOf(frameSums(picture(sky), null, null));
+    expect(ref.p98 * 255).toBeGreaterThanOrEqual(CLIPPED_TOP_LEVELS);
+    const one = oneSidedTargets(ref);
+    expect(one.map((o) => [o.slider, o.kind])).toEqual([["whites", "at_least"]]);
+    expect(one[0].why).toMatch(/top is clipped \(p98 \d+(\.\d+)?\): Whites matched as at least/);
+    // A hero with room at both ends is matched as before.
+    expect(oneSidedTargets(statsOf(frameSums(picture(base), null, null)))).toEqual([]);
+    // Crushed blacks: more than 2% pure black.
+    const black = statsOf(frameSums(picture((x, y) => (y < 12 ? [0, 0, 0] : base(x, y))), null, null));
+    expect(oneSidedTargets(black).map((o) => [o.slider, o.kind])).toContainEqual(["blacks", "at_most"]);
+  });
+
+  it("a one-sided measure is 0 once the shot is on the right side of the hero's value", () => {
+    const one: OneSidedTarget[] = [
+      { slider: "whites", kind: "at_least", hero_levels: 255, why: "" },
+      { slider: "blacks", kind: "at_most", hero_levels: 0, why: "" },
+    ];
+    expect(residualOf("whites", 1, 0.9, one)).toBeCloseTo(0.1);
+    expect(residualOf("whites", 1, 1, one)).toBe(0);
+    expect(residualOf("whites", 0.95, 1, one)).toBe(0);
+    expect(residualOf("blacks", 0, 0.05, one)).toBeCloseTo(-0.05);
+    expect(residualOf("blacks", 0.04, 0.01, one)).toBe(0);
+    // Not one-sided: the plain difference, both ways.
+    expect(residualOf("exposure", 0.5, 0.6, one)).toBeCloseTo(-0.1);
+    expect(residualOf("whites", 0.5, 0.6, undefined)).toBeCloseTo(-0.1);
   });
 });
 
@@ -501,6 +536,26 @@ describe("ae_grade_match", () => {
     // Highlights is never solved: it stays as the user left it.
     expect(ae.state.q!.highlights).toBe(-20);
     expect(ae.calls.filter((c) => c.fn === "gradeLumetriApply").every((c) => !("highlights" in c.args.values))).toBe(true);
+  });
+
+  it("a clipped hero top is matched one-sided: Whites only has to reach it, and the median is not pushed past the hero's", async () => {
+    // The hero's sky is clipped (13% of the frame at 255); the shot's own sky is a little under it and the rest a touch darker.
+    const heroSky = (x: number, y: number): Rgb => (y < 12 ? [1, 1, 1] : base(x, y));
+    const shot = (x: number, y: number): Rgb => (y < 12 ? [0.93, 0.93, 0.93] : (base(x, y).map((v) => v * 0.9) as Rgb));
+    const ae = fakeAe({ ref: heroSky, shot });
+    const out = await run(ae, { iterations: 6, white_balance: "off" });
+    expect(out.reference.one_sided).toEqual([expect.objectContaining({ slider: "whites", kind: "at_least" })]);
+    expect(out.notes.join(" ")).toMatch(/hero's top is clipped \(p98 [\d.]+\): Whites matched as at least/);
+    const s = out.shots[0];
+    expect(s.one_sided).toEqual(out.reference.one_sided);
+    // Whites is a shortfall only: never positive in the answer, and within tolerance once the shot reaches the hero's top.
+    expect(s.left_before.whites).toBeLessThan(-2);
+    expect(s.left_after.whites).toBeLessThanOrEqual(0);
+    expect(s.left_after.whites).toBeGreaterThanOrEqual(-2.01);
+    // The median is not dragged past the hero's: it lands within tolerance, not 10+ levels over.
+    expect(s.left_after.exposure).toBeLessThanOrEqual(2.01);
+    expect(s.left_after.exposure).toBeGreaterThanOrEqual(-2.01);
+    expect(s.converged).toBe(true);
   });
 
   it("writes nothing for a shot that already matches", async () => {

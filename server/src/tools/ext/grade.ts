@@ -31,6 +31,8 @@ import {
   measureOf,
   modelJacobian,
   nextValues,
+  oneSidedTargets,
+  residualOf,
   samplePixels,
   regionMask,
   sampleTimes,
@@ -50,6 +52,7 @@ import {
   type Block,
   type FrameSums,
   type ModelSamples,
+  type OneSidedTarget,
   type RgbaImage,
   type ShotStats,
   type SolveKey,
@@ -153,8 +156,9 @@ export function maskToBlocks(mask: Uint8Array, w: number, h: number): Block[] {
 const shownMeasures = (m: Record<SolveKey, number | null>) =>
   Object.fromEntries(SOLVE_KEYS.map((k) => [k, m[k] === null ? null : shownDiff(k, m[k] as number)])) as Record<SolveKey, number | null>;
 
-const leftOf = (keys: SolveKey[], f: Record<SolveKey, number | null>, tgt: Record<SolveKey, number | null>) =>
-  Object.fromEntries(keys.map((k) => [k, shownDiff(k, (f[k] as number) - (tgt[k] as number))]));
+/** What is left per slider, shot minus hero; a one-sided measure shows 0 once the shot is on the right side of the hero's value. */
+const leftOf = (keys: SolveKey[], f: Record<SolveKey, number | null>, tgt: Record<SolveKey, number | null>, one?: OneSidedTarget[]) =>
+  Object.fromEntries(keys.map((k) => [k, shownDiff(k, -residualOf(k, tgt[k] as number, f[k] as number, one))]));
 
 export const gradeTools: ToolDefinition<any>[] = [
   {
@@ -166,6 +170,7 @@ export const gradeTools: ToolDefinition<any>[] = [
       "(even, unclipped, barely coloured blocks clustered around the shot's own cast; a shot without any keeps its white balance), taken to the colour the hero's neutrals have (or grey). " +
       "Several frames per shot are averaged. Shots can be layers of one edit comp or comps of their own. The reference is never changed. Each step is one undo step; the result has the sliders, what was measured before and after, and what is left per slider. " +
       "Keep the creative look apart, on one adjustment layer over every shot. `dry_run` measures and estimates without writing. `region` leaves titles or bars out of the measurement; `neutral` gives a grey card or white wall by hand. " +
+      "A hero whose top is clipped (p98 at 250 levels or more) or bottom crushed (p2 at 3 or less) is matched one-sided: Whites only has to reach the hero's p98, Blacks only has to stay under its p2, and the answer says so (`one_sided`). " +
       "Matching works on numbers, not on what a shot shows: a night shot matched to a day hero gets the day's levels, so drop sliders with `match` or measure comparable areas with `region` when the content differs. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeGradeMatchSchema,
@@ -279,12 +284,16 @@ export const gradeTools: ToolDefinition<any>[] = [
           target.tint = 0;
         }
       }
+      // A clipped top (or crushed bottom) in the hero is only "at least this bright" ("at most this dark"): matched one-sided.
+      const oneSided = oneSidedTargets(ref.stats).filter((o) => (wanted as string[]).includes(o.slider));
+      for (const o of oneSided) notes.push(`Reference: ${o.why}.`);
       const reference = {
         comp_id: refInfo.comp.id,
         layer: refInfo.layer ? { index: refInfo.layer.index, id: refInfo.layer.id, name: refInfo.layer.name } : null,
         times: refTimes.times,
         measures: shownMeasures(measureOf(ref.stats, wbMode)),
         target: shownMeasures(target),
+        one_sided: oneSided.length ? oneSided : undefined,
         neutral: neutralReport(ref.blocks, !!args.reference.neutral, ref.scale, ref.stats),
       };
 
@@ -313,11 +322,12 @@ export const gradeTools: ToolDefinition<any>[] = [
             if (typeof v === "number" && Number.isFinite(v)) q0[k] = v;
           }
           const neutral = neutralReport(before.blocks, !!sa.neutral, before.scale, before.stats);
-          const vec = (f: Record<SolveKey, number | null>) => keys.map((k) => (target[k] as number) - (f[k] as number));
+          const one = oneSided.filter((o) => keys.includes(o.slider));
+          const vec = (f: Record<SolveKey, number | null>) => keys.map((k) => residualOf(k, target[k] as number, f[k] as number, one));
           const levels = args.tolerance_levels;
           const within = (r: number[]) => keys.every((k, j) => Math.abs(r[j]) <= toleranceOf(k, levels));
           const pick = (q: BasicValues) => Object.fromEntries(keys.map((k) => [k, q[k]]));
-          const base = { ...head, matched: keys, skipped, neutral, measured_on: Object.fromEntries(keys.map((k) => [k, SOLVE_MEASURES[k]])), before: shownMeasures(f0), left_before: leftOf(keys, f0, target) };
+          const base = { ...head, matched: keys, skipped, neutral, measured_on: Object.fromEntries(keys.map((k) => [k, SOLVE_MEASURES[k]])), one_sided: one.length ? one : undefined, before: shownMeasures(f0), left_before: leftOf(keys, f0, target, one) };
 
           if (!keys.length) {
             shots.push({ ...base, applied: false, notes: ["No slider could be matched for this shot."] });
@@ -401,7 +411,7 @@ export const gradeTools: ToolDefinition<any>[] = [
             applied: steps > 0,
             values: pick(best.q),
             after: shownMeasures(best.f),
-            left_after: leftOf(keys, best.f, target),
+            left_after: leftOf(keys, best.f, target, one),
             worst_left: worst(best.r),
             converged,
             steps,
