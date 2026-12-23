@@ -114,6 +114,12 @@ describe("colourState", () => {
     expect(withProbed({ colorManagementSystem: "1" }).engine).toBe("unknown");
   });
 
+  it("reads After Effects' 'None' working space as off (AE 27.0.1 reads it back as 'None', not '')", () => {
+    expect(withProbed({ colorManagementSystem: 0 }, { working_space: "None" }).engine).toBe("off");
+    expect(withProbed({}, { working_space: "None" }).engine).toBe("off");
+    expect(withProbed({ colorManagementSystem: 1 }, { working_space: "None" }).engine).toBe("ocio");
+  });
+
   it("falls back to the working space when the member is absent, and never guesses OCIO from profile names", () => {
     expect(withProbed({}, { working_space: "ACEScg" }).engine).toBe("adobe");
     expect(withProbed({}).engine).toBe("off");

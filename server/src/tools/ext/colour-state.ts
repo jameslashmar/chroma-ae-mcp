@@ -58,6 +58,9 @@ export interface ColourWarning {
   message: string;
 }
 
+/** No working space. After Effects 27.0.1 (macOS) reads it back as "None", not "": measured live 2026-12-12. */
+const noWorkingSpace = (ws: string): boolean => ws === "" || ws === "None";
+
 export function colourState(info: ColourInfoInput): ColourState {
   const found = info.probed?.found ?? {};
   const ws = typeof info.working_space === "string" ? info.working_space : null;
@@ -65,9 +68,9 @@ export function colourState(info: ColourInfoInput): ColourState {
   let engine: ColourEngine = "unknown";
   if (typeof cms === "number") {
     if (cms === 1) engine = "ocio";
-    else if (cms === 0 && ws !== null) engine = ws === "" ? "off" : "adobe";
+    else if (cms === 0 && ws !== null) engine = noWorkingSpace(ws) ? "off" : "adobe";
   } else if (cms === undefined && ws !== null) {
-    engine = ws === "" ? "off" : "adobe";
+    engine = noWorkingSpace(ws) ? "off" : "adobe";
   }
   const cfg = found.ocioConfigurationFile;
   return {
