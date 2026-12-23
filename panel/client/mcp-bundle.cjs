@@ -71874,14 +71874,14 @@ function sampleKey(img, quad) {
     const v = a.slice().sort((p, q) => p - q);
     return v[v.length >> 1];
   };
-  const chroma = [med(rs), med(gs)];
-  if (Math.hypot(chroma[0] - 1 / 3, chroma[1] - 1 / 3) < 0.08) return null;
-  const d = rs.map((r, k) => Math.hypot(r - chroma[0], gs[k] - chroma[1]));
+  const chroma2 = [med(rs), med(gs)];
+  if (Math.hypot(chroma2[0] - 1 / 3, chroma2[1] - 1 / 3) < 0.08) return null;
+  const d = rs.map((r, k) => Math.hypot(r - chroma2[0], gs[k] - chroma2[1]));
   const mad = 1.4826 * med(d);
   const keyed = d.filter((v) => v <= Math.max(0.03, 4 * mad)).length / d.length;
   if (keyed < 0.6) return null;
   const innerT = Math.max(0.025, 3 * mad);
-  return { chroma, luma: med(ls), inner: innerT, outer: innerT + Math.max(0.03, 0.5 * innerT), rgb: [med(raw[0]), med(raw[1]), med(raw[2])] };
+  return { chroma: chroma2, luma: med(ls), inner: innerT, outer: innerT + Math.max(0.03, 0.5 * innerT), rgb: [med(raw[0]), med(raw[1]), med(raw[2])] };
 }
 function keyPresenceOf(key, r, g, b) {
   const s = r + g + b;
@@ -79061,7 +79061,7 @@ function regionMask2(img, region, compW) {
   for (let k = 0; k < cov.length; k++) m[k] = cov[k] >= 0.5 ? 1 : 0;
   return m;
 }
-function findNeutralBlocks(img, mask) {
+function neutralCandidates(img, mask) {
   const { width: w, height: h, data } = img;
   const size = Math.max(8, Math.round(Math.min(w, h) / 18));
   const cands = [];
@@ -79095,42 +79095,61 @@ function findNeutralBlocks(img, mask) {
       }
       if (inside < size * size * 0.9) continue;
       seen++;
-      const rgb2 = [s[0] / n, s[1] / n, s[2] / n];
+      const rgb = [s[0] / n, s[1] / n, s[2] / n];
       const ym = yS / n;
       const ysd = Math.sqrt(Math.max(0, yS2 / n - ym * ym));
-      const mx2 = Math.max(...rgb2);
-      const sat = mx2 > 1e-6 ? (mx2 - Math.min(...rgb2)) / mx2 : 0;
-      if (ym < 0.18 || ym > 0.92 || ysd > 0.05 || clipped / n > 0.02 || sat > 0.3) continue;
-      const wb2 = wbOf(rgb2);
-      cands.push({ block: [bx, by, bx + size, by + size], rgb: rgb2, u: wb2.wbT, v: wb2.wbG, sat, y: ym, n });
+      const mx = Math.max(...rgb);
+      const sat = mx > 1e-6 ? (mx - Math.min(...rgb)) / mx : 0;
+      if (ym < 0.18 || ym > 0.92 || ysd > 0.05 || clipped / n > 0.02 || sat > NEUTRAL_SAT_MAX) continue;
+      const wb = wbOf(rgb);
+      cands.push({ block: [bx, by, bx + size, by + size], rgb, u: wb.wbT, v: wb.wbG, sat, y: ym, n });
     }
   }
-  if (cands.length < 3) return null;
-  const median14 = (a) => {
-    const s = a.slice().sort((x, y) => x - y);
-    return s[Math.floor(s.length / 2)];
-  };
-  const leastColoured = cands.slice().sort((a, b) => a.sat - b.sat).slice(0, Math.max(3, Math.ceil(cands.length * 0.4)));
-  let cu = median14(leastColoured.map((c) => c.u));
-  let cv = median14(leastColoured.map((c) => c.v));
-  const RADIUS = 0.08;
-  let set3 = [];
-  for (let pass = 0; pass < 3; pass++) {
-    set3 = cands.filter((c) => Math.hypot(c.u - cu, c.v - cv) <= RADIUS);
-    if (!set3.length) return null;
-    const wsum = set3.reduce((t, c) => t + c.y, 0);
-    cu = set3.reduce((t, c) => t + c.u * c.y, 0) / wsum;
-    cv = set3.reduce((t, c) => t + c.v * c.y, 0) / wsum;
+  return { cands, seen };
+}
+function clusterCandidates(cands) {
+  const out = [];
+  const seenKeys = /* @__PURE__ */ new Set();
+  for (const seed of cands) {
+    let cu = seed.u;
+    let cv = seed.v;
+    let set3 = [];
+    for (let pass = 0; pass < 3; pass++) {
+      set3 = cands.filter((c) => Math.hypot(c.u - cu, c.v - cv) <= NEUTRAL_RADIUS);
+      if (!set3.length) break;
+      const wsum = set3.reduce((t, c) => t + c.y, 0);
+      cu = set3.reduce((t, c) => t + c.u * c.y, 0) / wsum;
+      cv = set3.reduce((t, c) => t + c.v * c.y, 0) / wsum;
+    }
+    if (!set3.length) continue;
+    const key = set3.map((c) => `${c.block[0]},${c.block[1]}`).join(";");
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const aw = axisWeight(cv);
+    out.push({ members: set3, u: cu, v: cv, score: set3.reduce((t, c) => t + c.y, 0) * aw, axis_weight: aw });
   }
-  if (set3.length < 3 || set3.length < seen * 0.015) return null;
+  return out.sort((a, b) => b.score - a.score);
+}
+function findNeutralBlocks(img, mask) {
+  const { cands, seen } = neutralCandidates(img, mask);
+  if (cands.length < 3) return null;
+  const minBlocks = Math.max(3, Math.ceil(seen * 0.015));
+  const best = clusterCandidates(cands).find((c) => Math.abs(c.v) <= NEUTRAL_AXIS_MAX && c.members.length >= minBlocks);
+  if (!best) return null;
+  const set3 = best.members.slice().sort((a, b) => Math.hypot(a.u - best.u, a.v - best.v) - Math.hypot(b.u - best.u, b.v - best.v));
   const tot = set3.reduce((t, c) => t + c.n, 0);
   const rgb = [0, 1, 2].map((ch) => set3.reduce((t, c) => t + c.rgb[ch] * c.n, 0) / tot);
   const mx = Math.max(...rgb);
   const saturation = mx > 1e-6 ? (mx - Math.min(...rgb)) / mx : 0;
-  if (saturation > 0.22) return null;
-  const spread2 = Math.sqrt(set3.reduce((t, c) => t + (c.u - cu) ** 2 + (c.v - cv) ** 2, 0) / set3.length);
+  if (saturation > NEUTRAL_SAT_MAX) return null;
+  const spread2 = Math.sqrt(set3.reduce((t, c) => t + (c.u - best.u) ** 2 + (c.v - best.v) ** 2, 0) / set3.length);
   const wb = wbOf(rgb);
   return { blocks: set3.map((c) => c.block), rgb, wbT: wb.wbT, wbG: wb.wbG, blocks_seen: seen, spread: spread2, saturation };
+}
+function castGains(neutral) {
+  if (!neutral || neutral.some((v) => !(v > 1e-4))) return [1, 1, 1];
+  const m = (neutral[0] + neutral[1] + neutral[2]) / 3;
+  return [m / neutral[0], m / neutral[1], m / neutral[2]];
 }
 function frameSums(img, mask, neutral) {
   const { width: w, height: h, data } = img;
@@ -79140,26 +79159,6 @@ function frameSums(img, mask, neutral) {
   let satN = 0;
   const mid = [0, 0, 0];
   let midN = 0;
-  for (let k = 0; k < w * h; k++) {
-    if (mask && !mask[k]) continue;
-    const i = k * 4;
-    const r = data[i] / 255;
-    const g = data[i + 1] / 255;
-    const b = data[i + 2] / 255;
-    const y = luma2(r, g, b);
-    hist[Math.min(BINS - 1, Math.floor(y * BINS))]++;
-    pixels++;
-    if (y >= 0.1 && y <= 0.9) {
-      satSum += Math.max(r, g, b) - Math.min(r, g, b);
-      satN++;
-    }
-    if (y >= 0.2 && y <= 0.8) {
-      mid[0] += r;
-      mid[1] += g;
-      mid[2] += b;
-      midN++;
-    }
-  }
   const neu = [0, 0, 0];
   let neutralN = 0;
   for (const [x0, y0, x1, y1] of neutral ?? []) {
@@ -79171,6 +79170,27 @@ function frameSums(img, mask, neutral) {
         neu[2] += data[i + 2] / 255;
         neutralN++;
       }
+    }
+  }
+  const gains = castGains(neutralN >= 50 ? [neu[0] / neutralN, neu[1] / neutralN, neu[2] / neutralN] : null);
+  for (let k = 0; k < w * h; k++) {
+    if (mask && !mask[k]) continue;
+    const i = k * 4;
+    const r = data[i] / 255;
+    const g = data[i + 1] / 255;
+    const b = data[i + 2] / 255;
+    const y = luma2(r, g, b);
+    hist[Math.min(BINS - 1, Math.floor(y * BINS))]++;
+    pixels++;
+    if (y >= 0.1 && y <= 0.9) {
+      satSum += chroma(r * gains[0], g * gains[1], b * gains[2]);
+      satN++;
+    }
+    if (y >= 0.2 && y <= 0.8) {
+      mid[0] += r;
+      mid[1] += g;
+      mid[2] += b;
+      midN++;
     }
   }
   return { hist, pixels, satSum, satN, midRgb: mid, midN, neutralRgb: neu, neutralN };
@@ -79219,6 +79239,35 @@ function statsOf(s) {
     neutral: neuRgb ? { rgb: neuRgb, ...wbOf(neuRgb) } : null
   };
 }
+function colourCheck(hero, shot, neutralsMatched) {
+  if (!hero || !shot) return null;
+  const dT = Math.round((shot.wbT - hero.wbT) * 1e4) / 100 || 0;
+  const dG = Math.round((shot.wbG - hero.wbG) * 1e4) / 100 || 0;
+  const over = Math.abs(dT) > COLOUR_CHECK_LIMIT || Math.abs(dG) > COLOUR_CHECK_LIMIT;
+  const verdict2 = !over ? "pass" : neutralsMatched ? "warn" : "info";
+  const show3 = (a) => ({
+    rgb_levels: a.rgb.map((v) => Math.round(v * 25500) / 100),
+    temperature: Math.round(a.wbT * 1e4) / 100,
+    tint: Math.round(a.wbG * 1e4) / 100
+  });
+  const sign = (v) => (v > 0 ? "+" : "") + v;
+  let sentence;
+  if (verdict2 === "warn") {
+    sentence = `The neutral areas match the hero's, but the mid tones' average colour differs: temperature ${sign(dT)}, tint ${sign(dG)} (limit ${COLOUR_CHECK_LIMIT}, ${COLOUR_CHECK_UNITS}). This matters when the shots show the same kind of scene: then the picture still has a cast the neutrals did not catch, usually because the neutrals sit on a different surface than the hero's; look at the picture, and give \`neutral\` by hand (a grey card or a white wall in the hero and in the shot). A shot of a different scene differs in average colour by itself and is no failure.`;
+  } else if (verdict2 === "info") {
+    sentence = `The mid tones' average colour differs from the hero's (temperature ${sign(dT)}, tint ${sign(dG)}), as the neutral measures say too: not matched yet.`;
+  } else {
+    sentence = `The mid tones' average colour agrees with the hero's (temperature ${sign(dT)}, tint ${sign(dG)}, limit ${COLOUR_CHECK_LIMIT}).`;
+  }
+  return { verdict: verdict2, temperature: dT, tint: dG, hero_average: show3(hero), shot_average: show3(shot), limit: COLOUR_CHECK_LIMIT, units: COLOUR_CHECK_UNITS, neutrals_matched: neutralsMatched, sentence };
+}
+function recheckNeutral(matched, refound, limit) {
+  if (!refound) return { verdict: "none_found", temperature: null, tint: null };
+  const dT = refound.wbT - matched.wbT;
+  const dG = refound.wbG - matched.wbG;
+  const r = (v) => Math.round(v * 1e4) / 100 || 0;
+  return { verdict: Math.abs(dT) > limit || Math.abs(dG) > limit ? "differs" : "same", temperature: r(dT), tint: r(dG) };
+}
 function measureOf(s, wb) {
   const src = wb === "neutral" ? s.neutral : wb === "average" ? s.average : null;
   return {
@@ -79237,7 +79286,21 @@ function toleranceOf(key, levels) {
 }
 function shownDiff(key, d) {
   const v = key === "temperature" || key === "tint" ? d * 100 : d * 255;
-  return Math.round(v * 100) / 100;
+  return Math.round(v * 100) / 100 || 0;
+}
+function oneSidedTargets(ref3) {
+  const out = [];
+  const top = Math.round(ref3.p98 * 255 * 100) / 100;
+  const bottom = Math.round(ref3.p2 * 255 * 100) / 100;
+  if (top >= CLIPPED_TOP_LEVELS) out.push({ slider: "whites", kind: "at_least", hero_levels: top, why: `the hero's top is clipped (p98 ${top}): Whites matched as at least` });
+  if (bottom <= CLIPPED_BOTTOM_LEVELS) out.push({ slider: "blacks", kind: "at_most", hero_levels: bottom, why: `the hero's bottom is crushed (p2 ${bottom}): Blacks matched as at most` });
+  return out;
+}
+function residualOf(key, target, value, one) {
+  const r = target - value;
+  const o = one?.find((t) => t.slider === key);
+  if (!o) return r;
+  return o.kind === "at_least" ? Math.max(0, r) : Math.min(0, r);
 }
 function priorJacobian(keys, current2) {
   const diag = {
@@ -79255,9 +79318,15 @@ function modelApply(c, q) {
   const lin = c.map((v) => Math.pow(clamp4(v, 0, 1), 2.2));
   lin[0] *= Math.exp(63e-4 * q.temperature);
   lin[2] *= Math.exp(-63e-4 * q.temperature);
+  const yPre = luma2(lin[0], lin[1], lin[2]);
   lin[1] *= Math.exp(-96e-4 * q.tint);
-  const out = lin.map((v) => {
-    let u = Math.pow(v * Math.pow(2, q.exposure), 1 / 2.2);
+  const yPost = luma2(lin[0], lin[1], lin[2]);
+  if (yPost > 1e-9) for (let i = 0; i < 3; i++) lin[i] *= yPre / yPost;
+  const before = lin.map((v) => Math.pow(v, 1 / 2.2));
+  const after = lin.map((v) => Math.pow(v * Math.pow(2, q.exposure), 1 / 2.2));
+  const dy = luma2(after[0], after[1], after[2]) - luma2(before[0], before[1], before[2]);
+  const out = before.map((b) => {
+    let u = b + dy;
     u = 0.5 + (u - 0.5) * (1 + 0.3 * q.contrast / 100);
     u += q.whites / 100 * 0.29 * clamp4(u, 0, 1);
     u += q.blacks / 100 * 0.25 * (1 - clamp4(u, 0, 1)) ** 2;
@@ -79283,6 +79352,7 @@ function samplePixels(img, mask, max) {
 }
 function modelMeasures(sm, dq, wb) {
   const px = sm.pixels.map((c) => modelApply(c, dq));
+  const gains = wb === "neutral" && sm.neutral ? castGains(modelApply(sm.neutral, dq)) : [1, 1, 1];
   const ys = px.map((c) => luma2(c[0], c[1], c[2])).sort((a, b) => a - b);
   const pct4 = (q) => ys[Math.min(ys.length - 1, Math.max(0, Math.round(q * (ys.length - 1))))];
   let satSum = 0;
@@ -79292,7 +79362,7 @@ function modelMeasures(sm, dq, wb) {
   for (const c of px) {
     const y = luma2(c[0], c[1], c[2]);
     if (y >= 0.1 && y <= 0.9) {
-      satSum += Math.max(...c) - Math.min(...c);
+      satSum += chroma(c[0] * gains[0], c[1] * gains[1], c[2] * gains[2]);
       satN++;
     }
     if (y >= 0.2 && y <= 0.8) {
@@ -79399,7 +79469,7 @@ function sampleTimes(start, end, frameDuration, n) {
   }
   return out;
 }
-var BASIC_KEYS, BASIC_DEFAULTS, BASIC_RANGES, SOLVE_KEYS, SOLVE_MEASURES, SOLVE_SCALE, TRUST_START, TRUST_MAX, TRUST_MIN, clamp4, EPS4, luma2, BINS, LAMBDA_START, LAMBDA_MIN, LAMBDA_MAX;
+var BASIC_KEYS, BASIC_DEFAULTS, BASIC_RANGES, SOLVE_KEYS, SOLVE_MEASURES, SOLVE_SCALE, TRUST_START, TRUST_MAX, TRUST_MIN, clamp4, EPS4, luma2, NEUTRAL_SAT_MAX, NEUTRAL_AXIS_MAX, NEUTRAL_AXIS_SOFT, NEUTRAL_RADIUS, axisWeight, BINS, chroma, COLOUR_CHECK_LIMIT, COLOUR_CHECK_UNITS, CLIPPED_TOP_LEVELS, CLIPPED_BOTTOM_LEVELS, LAMBDA_START, LAMBDA_MIN, LAMBDA_MAX;
 var init_grade_math = __esm({
   "src/tools/ext/grade-math.ts"() {
     "use strict";
@@ -79425,7 +79495,7 @@ var init_grade_math = __esm({
       blacks: "luma p2",
       temperature: "white balance, blue against red: ln(B/R)",
       tint: "white balance, green against magenta: ln(G) - (ln R + ln B)/2",
-      saturation: "mean saturation (max - min) of the mid tones"
+      saturation: "mean saturation (max - min) of the mid tones, with the neutral areas' cast taken out"
     };
     SOLVE_SCALE = { exposure: 1, contrast: 50, whites: 50, blacks: 50, temperature: 50, tint: 50, saturation: 50 };
     TRUST_START = 1.2;
@@ -79434,7 +79504,17 @@ var init_grade_math = __esm({
     clamp4 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     EPS4 = 1 / 255;
     luma2 = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    NEUTRAL_SAT_MAX = 0.45;
+    NEUTRAL_AXIS_MAX = 0.12;
+    NEUTRAL_AXIS_SOFT = 0.06;
+    NEUTRAL_RADIUS = 0.08;
+    axisWeight = (v) => 1 / (1 + (v / NEUTRAL_AXIS_SOFT) ** 2);
     BINS = 1024;
+    chroma = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b);
+    COLOUR_CHECK_LIMIT = 5;
+    COLOUR_CHECK_UNITS = "log ratio x100 (about percent), shot minus hero: temperature = ln(B/R), tint = green against magenta, both on the mid tones' average colour (luma 0.2..0.8)";
+    CLIPPED_TOP_LEVELS = 250;
+    CLIPPED_BOTTOM_LEVELS = 3;
     LAMBDA_START = 1;
     LAMBDA_MIN = 1e-3;
     LAMBDA_MAX = 1e3;
@@ -79500,7 +79580,7 @@ var init_grade = __esm({
       white_balance: external_exports.enum(["neutral", "average", "off"]).default("neutral").describe("How Temperature and Tint are matched. neutral (default): on neutral areas found by themselves in each frame (or `neutral` given), a shot without them keeps its white balance. average: on the mid tones' average colour, for shots of the same scene and content only. off: not matched."),
       neutral_target: external_exports.enum(["reference", "grey"]).default("reference").describe("With white_balance neutral: the shots' neutrals take the colour the hero's neutrals have (reference, default; keeps a warm or cool hero's balance), or pure grey."),
       frames_per_shot: external_exports.number().int().min(1).max(5).default(3).describe("Frames measured per shot when `times` is not given (averaged: light that changes in a shot is balanced on its average)."),
-      iterations: external_exports.number().int().min(1).max(10).default(6).describe("At most this many write-render-measure steps per shot; it stops sooner when every measure is within tolerance."),
+      iterations: external_exports.number().int().min(1).max(10).default(10).describe("At most this many write-render-measure steps per shot; it stops sooner when every measure is within tolerance."),
       tolerance_levels: external_exports.number().min(0.5).max(10).default(2).describe("Close enough, in levels of 255 for the luma and saturation measures (white balance: about 1.5% per 2 levels)."),
       dry_run: external_exports.boolean().default(false).describe("Measure the hero and the shots, find the neutrals and show a first estimate of the sliders; write nothing."),
       replace_existing: external_exports.boolean().default(false).describe("A shot that already has the effect: continue from its sliders (without it, such a shot is refused)."),
@@ -79509,11 +79589,11 @@ var init_grade = __esm({
     });
     r210 = (v) => Math.round(v * 100) / 100;
     shownMeasures = (m) => Object.fromEntries(SOLVE_KEYS.map((k) => [k, m[k] === null ? null : shownDiff(k, m[k])]));
-    leftOf = (keys, f, tgt) => Object.fromEntries(keys.map((k) => [k, shownDiff(k, f[k] - tgt[k])]));
+    leftOf = (keys, f, tgt, one) => Object.fromEntries(keys.map((k) => [k, shownDiff(k, -residualOf(k, tgt[k], f[k], one))]));
     gradeTools = [
       {
         name: TOOL3,
-        description: "Balance shots to a hero shot with Lumetri Color, so a sequence shot in different light or on different days reads as one (shot matching, the step before the look). Each shot gets its own Lumetri Color, \"Chroma shot match\", at the top of its effects. Its Basic Correction sliders are found in a loop of write, render and measure: Exposure, Contrast, Whites and Blacks on the luma distribution (median, p25..p75 spread, p98, p2), Saturation on the mid tones, Temperature and Tint on neutral areas the tool finds by itself in every frame (even, unclipped, barely coloured blocks clustered around the shot's own cast; a shot without any keeps its white balance), taken to the colour the hero's neutrals have (or grey). Several frames per shot are averaged. Shots can be layers of one edit comp or comps of their own. The reference is never changed. Each step is one undo step; the result has the sliders, what was measured before and after, and what is left per slider. Keep the creative look apart, on one adjustment layer over every shot. `dry_run` measures and estimates without writing. `region` leaves titles or bars out of the measurement; `neutral` gives a grey card or white wall by hand. Matching works on numbers, not on what a shot shows: a night shot matched to a day hero gets the day's levels, so drop sliders with `match` or measure comparable areas with `region` when the content differs. " + AGENT_SAFETY_GUIDANCE,
+        description: "Balance shots to a hero shot with Lumetri Color, so a sequence shot in different light or on different days reads as one (shot matching, the step before the look). Each shot gets its own Lumetri Color, \"Chroma shot match\", at the top of its effects. Its Basic Correction sliders are found in a loop of write, render and measure: Exposure, Contrast, Whites and Blacks on the luma distribution (median, p25..p75 spread, p98, p2), Saturation on the mid tones, Temperature and Tint on neutral areas the tool finds by itself in every frame (even, unclipped blocks whose colour lies near the blue-amber axis, clustered; a cast is allowed, foliage and magenta walls are not; a shot without any keeps its white balance), taken to the colour the hero's neutrals have (or grey). Several frames per shot are averaged. Shots can be layers of one edit comp or comps of their own. The reference is never changed. Each step is one undo step; the result has the sliders, what was measured before and after, and what is left per slider. Keep the creative look apart, on one adjustment layer over every shot. `dry_run` measures and estimates without writing. `region` leaves titles or bars out of the measurement; `neutral` gives a grey card or white wall by hand. A hero whose top is clipped (p98 at 250 levels or more) or bottom crushed (p2 at 3 or less) is matched one-sided: Whites only has to reach the hero's p98, Blacks only has to stay under its p2, and the answer says so (`one_sided`). After the loop the neutrals are looked for again on the final render (`neutral_recheck`): if the finder now picks a different grey than the one matched, the shot is marked not converged. Each shot also gets a `colour_check`: the mid tones' average colour against the hero's, which does not rely on the neutral areas chosen; it warns when the neutrals match and the average colour does not (it never changes `converged`; it matters for shots of the same scene). Matching works on numbers, not on what a shot shows: a night shot matched to a day hero gets the day's levels, so drop sliders with `match` or measure comparable areas with `region` when the content differs. " + AGENT_SAFETY_GUIDANCE,
         schema: AeGradeMatchSchema,
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
@@ -79603,12 +79683,15 @@ var init_grade = __esm({
               target.tint = 0;
             }
           }
+          const oneSided = oneSidedTargets(ref3.stats).filter((o) => wanted.includes(o.slider));
+          for (const o of oneSided) notes.push(`Reference: ${o.why}.`);
           const reference = {
             comp_id: refInfo.comp.id,
             layer: refInfo.layer ? { index: refInfo.layer.index, id: refInfo.layer.id, name: refInfo.layer.name } : null,
             times: refTimes.times,
             measures: shownMeasures(measureOf(ref3.stats, wbMode)),
             target: shownMeasures(target),
+            one_sided: oneSided.length ? oneSided : void 0,
             neutral: neutralReport(ref3.blocks, !!args.reference.neutral, ref3.scale, ref3.stats)
           };
           const shots = [];
@@ -79636,11 +79719,12 @@ var init_grade = __esm({
                 if (typeof v === "number" && Number.isFinite(v)) q0[k] = v;
               }
               const neutral = neutralReport(before.blocks, !!sa.neutral, before.scale, before.stats);
-              const vec = (f) => keys.map((k) => target[k] - f[k]);
+              const one = oneSided.filter((o) => keys.includes(o.slider));
+              const vec = (f) => keys.map((k) => residualOf(k, target[k], f[k], one));
               const levels = args.tolerance_levels;
               const within3 = (r) => keys.every((k, j) => Math.abs(r[j]) <= toleranceOf(k, levels));
               const pick7 = (q) => Object.fromEntries(keys.map((k) => [k, q[k]]));
-              const base = { ...head3, matched: keys, skipped, neutral, measured_on: Object.fromEntries(keys.map((k) => [k, SOLVE_MEASURES[k]])), before: shownMeasures(f0), left_before: leftOf(keys, f0, target) };
+              const base = { ...head3, matched: keys, skipped, neutral, measured_on: Object.fromEntries(keys.map((k) => [k, SOLVE_MEASURES[k]])), one_sided: one.length ? one : void 0, before: shownMeasures(f0), left_before: leftOf(keys, f0, target, one) };
               if (!keys.length) {
                 shots.push({ ...base, applied: false, notes: ["No slider could be matched for this shot."] });
                 continue;
@@ -79648,10 +79732,10 @@ var init_grade = __esm({
               let J = modelJacobian(keys, before.samples, wbMode, before.stats);
               if (args.dry_run) {
                 const est = nextValues(keys, q0, J, vec(f0), TRUST_START, LAMBDA_START, args.tolerance_levels);
-                shots.push({ ...base, applied: false, estimate: pick7(est), estimate_note: "A first step from rough slider sensitivities; the real run refines it on renders." });
+                shots.push({ ...base, applied: false, estimate: pick7(est), estimate_note: "A first damped step from rough slider sensitivities, not a solution (Temperature and Saturation pull on each other on a cool shot, so Saturation can read the wrong way here); the real run refines it on renders." });
                 continue;
               }
-              let best = { q: q0, f: f0, r: vec(f0), cost: costOf(keys, vec(f0), levels) };
+              let best = { q: q0, f: f0, r: vec(f0), cost: costOf(keys, vec(f0), levels), stats: before.stats };
               let lastWritten = q0;
               let radius = TRUST_START;
               let lambda = LAMBDA_START;
@@ -79676,17 +79760,24 @@ var init_grade = __esm({
                 undoSteps++;
                 lastWritten = values;
               };
-              const measureShot = async (tag) => measureOf((await measure2(info.comp.id, compW, times, sa.region, { blocks: before.blocks, find: false }, `shot ${i + 1} ${tag}`)).stats, wbMode);
+              const measureShot = async (tag) => {
+                const m = await measure2(info.comp.id, compW, times, sa.region, { blocks: before.blocks, find: false }, `shot ${i + 1} ${tag}`);
+                return { f: measureOf(m.stats, wbMode), stats: m.stats };
+              };
               let steps = 0;
+              let misses = 0;
               for (let it = 1; it <= args.iterations && !within3(best.r); it++) {
                 const qn = nextValues(keys, best.q, J, best.r, radius, lambda, levels);
                 if (keys.every((k) => qn[k] === best.q[k])) {
                   notes.push(`Shot ${i + 1}: the sliders reached their limits before the measures matched.`);
                   break;
                 }
+                const stepW = stepOf(keys, best.q, qn);
+                const predicted = best.cost - costOf(keys, best.r.map((ri, a) => ri - J[a].reduce((t, v, c) => t + v * stepW[c], 0)), levels);
                 await write(qn, it);
                 steps++;
-                const fn = await measureShot(`step ${it}`);
+                const stepM = await measureShot(`step ${it}`);
+                const fn = stepM.f;
                 J = broyden(
                   J,
                   stepOf(keys, best.q, qn),
@@ -79696,34 +79787,77 @@ var init_grade = __esm({
                 const cost = costOf(keys, rn, levels);
                 const kept = cost < best.cost;
                 if (kept) {
-                  best = { q: qn, f: fn, r: rn, cost };
-                  radius = Math.min(TRUST_MAX, radius * 1.6);
-                  lambda = Math.max(LAMBDA_MIN, lambda / 3);
+                  const ratio = predicted > 1e-9 ? (best.cost - cost) / predicted : 0;
+                  best = { q: qn, f: fn, r: rn, cost, stats: stepM.stats };
+                  if (ratio > 0.75) {
+                    radius = Math.min(TRUST_MAX, radius * 1.6);
+                    lambda = Math.max(LAMBDA_MIN, lambda / 3);
+                  } else if (ratio < 0.25) {
+                    radius = Math.max(TRUST_MIN, radius * 0.7);
+                    lambda = Math.min(LAMBDA_MAX, lambda * 2);
+                  }
                 } else {
                   radius = Math.max(TRUST_MIN, radius * 0.4);
                   lambda = Math.min(LAMBDA_MAX, lambda * 4);
                 }
                 history.push({ step: it, values: pick7(qn), worst_left: worst(rn), kept });
+                misses = kept ? 0 : misses + 1;
+                if (misses >= 3 && !within3(best.r)) {
+                  notes.push(`Shot ${i + 1}: stopped after ${it} steps, three in a row did not improve on the best (worst ${worst(best.r)}); more steps would only repeat them.`);
+                  break;
+                }
               }
               if (steps > 0 && keys.some((k) => best.q[k] !== lastWritten[k])) {
                 await write(best.q, steps + 1);
                 steps++;
-                const fb = await measureShot("best");
-                best = { ...best, f: fb, r: vec(fb) };
+                const bestM = await measureShot("best");
+                best = { ...best, f: bestM.f, r: vec(bestM.f), stats: bestM.stats };
               }
-              const converged = within3(best.r);
+              let converged = within3(best.r);
+              const wbIdx = [keys.indexOf("temperature"), keys.indexOf("tint")];
+              let recheck;
+              if (steps > 0 && wbMode === "neutral" && !sa.neutral && wbIdx.every((j) => j >= 0) && before.stats.neutral && best.stats.neutral) {
+                const rf = await measure2(info.comp.id, compW, times, sa.region, { find: true }, `shot ${i + 1} recheck`);
+                const limit = 2 * toleranceOf("temperature", levels);
+                const cmp2 = recheckNeutral(best.stats.neutral, rf.stats.neutral, limit);
+                const shownWb = (w) => w ? { temperature: r210(w.wbT * 100), tint: r210(w.wbG * 100) } : null;
+                recheck = {
+                  verdict: cmp2.verdict,
+                  matched: shownWb(best.stats.neutral),
+                  refound: shownWb(rf.stats.neutral),
+                  difference: { temperature: cmp2.temperature, tint: cmp2.tint },
+                  limit: r210(limit * 100),
+                  units: "log ratio x100 (about percent): temperature = ln(B/R), tint = green against magenta; difference = re-found minus matched, on the final render",
+                  neutral: neutralReport(rf.blocks, false, rf.scale, rf.stats)
+                };
+                if (cmp2.verdict === "differs") {
+                  converged = false;
+                  recheck.action = "marked_not_converged";
+                  notes.push(
+                    `Shot ${i + 1}: after the match the neutral finder picks a different grey: temperature ${recheck.refound.temperature}, tint ${recheck.refound.tint} against the matched ${recheck.matched.temperature} / ${recheck.matched.tint} (difference ${cmp2.temperature} / ${cmp2.tint}, limit ${r210(limit * 100)}). Marked not converged rather than run a second pass: re-solving on blocks that were only found after the match would chase a surface other than the one the hero's target was measured on, and could end anywhere. Give \`neutral\` (a grey card or a white wall) in the hero and in the shot to settle it.`
+                  );
+                } else if (cmp2.verdict === "none_found") {
+                  recheck.action = "none";
+                  notes.push(`Shot ${i + 1}: the neutral finder finds no neutral areas on the final render, so the white balance could not be confirmed there.`);
+                } else recheck.action = "none";
+              }
+              const neutralsMatched = wbIdx.every((j) => j >= 0 && Math.abs(best.r[j]) <= toleranceOf(keys[j], levels));
+              const colour = wbMode === "neutral" && wbIdx.every((j) => j >= 0) ? colourCheck(ref3.stats.average, best.stats.average, neutralsMatched) : null;
               shots.push({
                 ...base,
                 applied: steps > 0,
                 values: pick7(best.q),
                 after: shownMeasures(best.f),
-                left_after: leftOf(keys, best.f, target),
+                left_after: leftOf(keys, best.f, target, one),
                 worst_left: worst(best.r),
                 converged,
+                neutral_recheck: recheck,
+                colour_check: colour ?? void 0,
                 steps,
                 history,
                 other_lumetri_on_layer: info.other_lumetri || void 0
               });
+              if (colour?.verdict === "warn") notes.push(`Shot ${i + 1}: ${colour.sentence}`);
               if (steps === 0) notes.push(`Shot ${i + 1} already matches the hero within tolerance; nothing was written.`);
               else if (!converged) notes.push(`Shot ${i + 1} did not get within ${levels} levels on every slider (worst ${worst(best.r)}): the content may differ from the hero's (drop sliders with \`match\`, measure a comparable area with \`region\`), or Lumetri's Basic sliders cannot make that match.`);
             } catch (err) {
@@ -85310,7 +85444,7 @@ function screenShare(img, alpha, inside, W, key, r) {
   const n = w * h;
   const e = new Float32Array(n);
   const L = new Float32Array(n);
-  const chroma = new Float32Array(n);
+  const chroma2 = new Float32Array(n);
   const core2 = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const R = d[i * 4] / 255;
@@ -85318,10 +85452,10 @@ function screenShare(img, alpha, inside, W, key, r) {
     const B = d[i * 4 + 2] / 255;
     e[i] = excessOf(R, G, B, key.dom);
     L[i] = (R + G + B) / 3;
-    chroma[i] = L[i] > 1e-3 ? e[i] / L[i] : 0;
+    chroma2[i] = L[i] > 1e-3 ? e[i] / L[i] : 0;
     core2[i] = alpha[i] >= 0.999 && W[i] < 5e-3 && inside[i] && L[i] > 0.05 ? 1 : 0;
   }
-  const base = windowMean(chroma, core2, w, h, 3 * r + 15);
+  const base = windowMean(chroma2, core2, w, h, 3 * r + 15);
   const LS = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
   const k = new Float32Array(n);
   const ok = new Uint8Array(n);
