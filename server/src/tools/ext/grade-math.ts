@@ -399,6 +399,61 @@ export function statsOf(s: FrameSums): ShotStats {
   };
 }
 
+/**
+ * The colour check that does not rely on the neutral areas the tool chose: the mid tones' average colour of the shot
+ * against the hero's, as the two white-balance log ratios x100 (about percent). Two renders of the same scene that
+ * match agree on it to a point or two; the white-balance tolerance is 1.5%. 5 is over three times that: it is
+ * noticeably a cast on a whole picture (a few hundred kelvin), and above what the difference in tones the two
+ * measures cover (the mid-tone window moves with exposure and contrast) can make.
+ */
+export const COLOUR_CHECK_LIMIT = 5;
+
+export interface ColourCheck {
+  verdict: "pass" | "warn" | "info";
+  /** Shot minus hero, log ratio x100: blue against red, green against magenta. */
+  temperature: number;
+  tint: number;
+  hero_average: { rgb_levels: number[]; temperature: number; tint: number };
+  shot_average: { rgb_levels: number[]; temperature: number; tint: number };
+  limit: number;
+  units: string;
+  neutrals_matched: boolean;
+  sentence: string;
+}
+
+const COLOUR_CHECK_UNITS = "log ratio x100 (about percent), shot minus hero: temperature = ln(B/R), tint = green against magenta, both on the mid tones' average colour (luma 0.2..0.8)";
+
+/**
+ * Compares the shot's mid-tone average colour with the hero's. warn: the neutral measures say matched but the average
+ * differs by more than COLOUR_CHECK_LIMIT on either axis. info: it differs but the neutral measures say so too
+ * (not matched, nothing hidden). pass: it agrees. Null when either has no mid tones. It never changes `converged`.
+ */
+export function colourCheck(hero: ShotStats["average"], shot: ShotStats["average"], neutralsMatched: boolean): ColourCheck | null {
+  if (!hero || !shot) return null;
+  const dT = Math.round((shot.wbT - hero.wbT) * 10000) / 100 || 0;
+  const dG = Math.round((shot.wbG - hero.wbG) * 10000) / 100 || 0;
+  const over = Math.abs(dT) > COLOUR_CHECK_LIMIT || Math.abs(dG) > COLOUR_CHECK_LIMIT;
+  const verdict = !over ? "pass" : neutralsMatched ? "warn" : "info";
+  const show = (a: NonNullable<ShotStats["average"]>) => ({
+    rgb_levels: a.rgb.map((v) => Math.round(v * 25500) / 100),
+    temperature: Math.round(a.wbT * 10000) / 100,
+    tint: Math.round(a.wbG * 10000) / 100,
+  });
+  const sign = (v: number) => (v > 0 ? "+" : "") + v;
+  let sentence: string;
+  if (verdict === "warn") {
+    sentence =
+      `The neutral areas match the hero's, but the mid tones' average colour differs: temperature ${sign(dT)}, tint ${sign(dG)} (limit ${COLOUR_CHECK_LIMIT}, ${COLOUR_CHECK_UNITS}). ` +
+      "This matters when the shots show the same kind of scene: then the picture still has a cast the neutrals did not catch, usually because the neutrals sit on a different surface than the hero's; look at the picture, and give `neutral` by hand (a grey card or a white wall in the hero and in the shot). " +
+      "A shot of a different scene differs in average colour by itself and is no failure.";
+  } else if (verdict === "info") {
+    sentence = `The mid tones' average colour differs from the hero's (temperature ${sign(dT)}, tint ${sign(dG)}), as the neutral measures say too: not matched yet.`;
+  } else {
+    sentence = `The mid tones' average colour agrees with the hero's (temperature ${sign(dT)}, tint ${sign(dG)}, limit ${COLOUR_CHECK_LIMIT}).`;
+  }
+  return { verdict, temperature: dT, tint: dG, hero_average: show(hero), shot_average: show(shot), limit: COLOUR_CHECK_LIMIT, units: COLOUR_CHECK_UNITS, neutrals_matched: neutralsMatched, sentence };
+}
+
 export type WhiteBalanceMode = "neutral" | "average" | "off";
 
 /** The number each solved slider is matched on, or null when the shot cannot give it (no neutral areas). */

@@ -22,6 +22,7 @@ import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ToolCont
 import { captureCompFrame, decodePngFile } from "./frames.js";
 import {
   addSums,
+  colourCheck,
   BASIC_DEFAULTS,
   BASIC_KEYS,
   broyden,
@@ -171,6 +172,7 @@ export const gradeTools: ToolDefinition<any>[] = [
       "Several frames per shot are averaged. Shots can be layers of one edit comp or comps of their own. The reference is never changed. Each step is one undo step; the result has the sliders, what was measured before and after, and what is left per slider. " +
       "Keep the creative look apart, on one adjustment layer over every shot. `dry_run` measures and estimates without writing. `region` leaves titles or bars out of the measurement; `neutral` gives a grey card or white wall by hand. " +
       "A hero whose top is clipped (p98 at 250 levels or more) or bottom crushed (p2 at 3 or less) is matched one-sided: Whites only has to reach the hero's p98, Blacks only has to stay under its p2, and the answer says so (`one_sided`). " +
+      "Each shot also gets a `colour_check`: the mid tones' average colour against the hero's, which does not rely on the neutral areas chosen; it warns when the neutrals match and the average colour does not (it never changes `converged`; it matters for shots of the same scene). " +
       "Matching works on numbers, not on what a shot shows: a night shot matched to a day hero gets the day's levels, so drop sliders with `match` or measure comparable areas with `region` when the content differs. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeGradeMatchSchema,
@@ -341,7 +343,7 @@ export const gradeTools: ToolDefinition<any>[] = [
           }
 
           // The loop steps from the best result so far; a step that did not help shrinks the next one.
-          let best = { q: q0, f: f0, r: vec(f0), cost: costOf(keys, vec(f0), levels) };
+          let best = { q: q0, f: f0, r: vec(f0), cost: costOf(keys, vec(f0), levels), stats: before.stats };
           let lastWritten = q0;
           let radius = TRUST_START;
           let lambda = LAMBDA_START;
@@ -368,7 +370,10 @@ export const gradeTools: ToolDefinition<any>[] = [
             undoSteps++;
             lastWritten = values;
           };
-          const measureShot = async (tag: string) => measureOf((await measure(info.comp.id, compW, times, sa.region as RegionSpec | undefined, { blocks: before.blocks, find: false }, `shot ${i + 1} ${tag}`)).stats, wbMode);
+          const measureShot = async (tag: string) => {
+            const m = await measure(info.comp.id, compW, times, sa.region as RegionSpec | undefined, { blocks: before.blocks, find: false }, `shot ${i + 1} ${tag}`);
+            return { f: measureOf(m.stats, wbMode), stats: m.stats };
+          };
 
           let steps = 0;
           for (let it = 1; it <= args.iterations && !within(best.r); it++) {
@@ -379,7 +384,8 @@ export const gradeTools: ToolDefinition<any>[] = [
             }
             await write(qn, it);
             steps++;
-            const fn = await measureShot(`step ${it}`);
+            const stepM = await measureShot(`step ${it}`);
+            const fn = stepM.f;
             J = broyden(
               J,
               stepOf(keys, best.q, qn),
@@ -389,7 +395,7 @@ export const gradeTools: ToolDefinition<any>[] = [
             const cost = costOf(keys, rn, levels);
             const kept = cost < best.cost;
             if (kept) {
-              best = { q: qn, f: fn, r: rn, cost };
+              best = { q: qn, f: fn, r: rn, cost, stats: stepM.stats };
               radius = Math.min(TRUST_MAX, radius * 1.6);
               lambda = Math.max(LAMBDA_MIN, lambda / 3);
             } else {
@@ -402,10 +408,14 @@ export const gradeTools: ToolDefinition<any>[] = [
           if (steps > 0 && keys.some((k) => best.q[k] !== lastWritten[k])) {
             await write(best.q, steps + 1);
             steps++;
-            const fb = await measureShot("best");
-            best = { ...best, f: fb, r: vec(fb) };
+            const bestM = await measureShot("best");
+            best = { ...best, f: bestM.f, r: vec(bestM.f), stats: bestM.stats };
           }
           const converged = within(best.r);
+          // A colour check that does not rely on the neutral areas the tool chose (only when white balance was matched on them).
+          const wbIdx = [keys.indexOf("temperature"), keys.indexOf("tint")];
+          const neutralsMatched = wbIdx.every((j) => j >= 0 && Math.abs(best.r[j]) <= toleranceOf(keys[j], levels));
+          const colour = wbMode === "neutral" && wbIdx.every((j) => j >= 0) ? colourCheck(ref.stats.average, best.stats.average, neutralsMatched) : null;
           shots.push({
             ...base,
             applied: steps > 0,
@@ -414,10 +424,12 @@ export const gradeTools: ToolDefinition<any>[] = [
             left_after: leftOf(keys, best.f, target, one),
             worst_left: worst(best.r),
             converged,
+            colour_check: colour ?? undefined,
             steps,
             history,
             other_lumetri_on_layer: info.other_lumetri || undefined,
           });
+          if (colour?.verdict === "warn") notes.push(`Shot ${i + 1}: ${colour.sentence}`);
           if (steps === 0) notes.push(`Shot ${i + 1} already matches the hero within tolerance; nothing was written.`);
           else if (!converged) notes.push(`Shot ${i + 1} did not get within ${levels} levels on every slider (worst ${worst(best.r)}): the content may differ from the hero's (drop sliders with \`match\`, measure a comparable area with \`region\`), or Lumetri's Basic sliders cannot make that match.`);
         } catch (err) {

@@ -558,6 +558,39 @@ describe("ae_grade_match", () => {
     expect(s.converged).toBe(true);
   });
 
+  it("colour_check warns when the neutral measures match but the mid tones' average colour does not, and never turns converged into a pass or a fail", async () => {
+    // The same grey wall in both; the rest of the picture is a green surface in the hero and a warmer, olive one in the
+    // shot (both off the blue-amber axis, so neither is taken for a neutral): the neutrals agree, the picture does not.
+    const wall: Rgb = [0.5, 0.5, 0.5];
+    const hero = (x: number, y: number): Rgb => (y >= 75 ? [0.07, 0.07, 0.08] : x < 80 ? wall : [0.3, 0.52, 0.3]);
+    const shot = (x: number, y: number): Rgb => (y >= 75 ? [0.07, 0.07, 0.08] : x < 80 ? wall : [0.38, 0.4, 0.3]);
+    const ae = fakeAe({ ref: hero, shot });
+    const out = await run(ae, { iterations: 6 });
+    const s = out.shots[0];
+    expect(s.matched).toContain("temperature");
+    // The neutral measures (the wall) say matched ...
+    expect(Math.abs(s.left_after.temperature)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(s.left_after.tint)).toBeLessThanOrEqual(1.5);
+    // ... and the average colour says otherwise: a warn with the numbers, in percent, and what to do about it.
+    expect(s.colour_check.verdict).toBe("warn");
+    expect(s.colour_check.neutrals_matched).toBe(true);
+    expect(Math.abs(s.colour_check.temperature)).toBeGreaterThan(s.colour_check.limit);
+    expect(s.colour_check.units).toMatch(/log ratio x100/);
+    expect(s.colour_check.sentence).toMatch(/same kind of scene/);
+    expect(s.colour_check.sentence).toMatch(/`neutral` by hand/);
+    expect(out.notes.join(" ")).toMatch(/Shot 1: The neutral areas match the hero's, but the mid tones' average colour differs/);
+    // `converged` stays what the sliders say: the warning does not flip it either way.
+    expect(s.converged).toBe(s.worst_left <= 2.01);
+  });
+
+  it("colour_check passes for a shot that really is matched, and is absent when white balance is not matched on neutrals", async () => {
+    const out = await run(fakeAe({ ref: base, shot: (x, y) => condition(base(x, y)) }), { iterations: 6 });
+    expect(out.shots[0].converged).toBe(true);
+    expect(out.shots[0].colour_check.verdict).toBe("pass");
+    const off = await run(fakeAe({ ref: base, shot: (x, y) => condition(base(x, y)) }), { iterations: 6, white_balance: "off" });
+    expect(off.shots[0].colour_check).toBeUndefined();
+  });
+
   it("writes nothing for a shot that already matches", async () => {
     const ae = fakeAe({ ref: base, shot: base });
     const out = await run(ae);
