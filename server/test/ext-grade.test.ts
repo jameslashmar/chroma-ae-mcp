@@ -141,11 +141,49 @@ describe("grade-math: white balance and neutral areas", () => {
     expect(findNeutralBlocks(picture(sunset), null)).toBeNull();
   });
 
+  it("picks a grey under a strong blue cast over larger, less coloured green foliage", () => {
+    // Grey wall at the left under a cool sky (ln(B/R) +0.37, saturation 0.31, on the blue-amber axis); at the right a
+    // bigger green surface that is LESS coloured (saturation 0.18) but sits off the axis (green over red and blue, +0.18).
+    const grey: Rgb = [0.4, 0.48, 0.58];
+    const foliage: Rgb = [0.33, 0.4, 0.34];
+    const img = picture((x, y) => (y >= 75 ? [0.07, 0.07, 0.08] : x < 50 ? grey : foliage));
+    const n = findNeutralBlocks(img, null)!;
+    expect(n).not.toBeNull();
+    for (const [x0, , x1, y1] of n.blocks) {
+      expect(x0).toBeGreaterThanOrEqual(0);
+      expect(x1).toBeLessThanOrEqual(50);
+      expect(y1).toBeLessThanOrEqual(75);
+    }
+    expect(n.wbT).toBeGreaterThan(0.3);
+    expect(Math.abs(n.wbG)).toBeLessThan(0.05);
+    // The old rule (least coloured first) would have taken the foliage: it is less coloured than the cast grey.
+    expect(wbOf(foliage).wbG).toBeGreaterThan(0.12);
+  });
+
+  it("finds a grey under a strong warm cast too (light moves greys along blue-amber both ways)", () => {
+    const n = findNeutralBlocks(picture((x, y) => (y >= 75 ? [0.07, 0.07, 0.08] : x < 50 ? [0.62, 0.5, 0.36] : [0.33, 0.4, 0.34])), null)!;
+    expect(n).not.toBeNull();
+    expect(n.wbT).toBeLessThan(-0.4);
+    for (const b of n.blocks) expect(b[2]).toBeLessThanOrEqual(50);
+  });
+
+  it("returns no neutrals for a frame of only green and magenta surfaces", () => {
+    const img = picture((x, y) => (y >= 75 ? [0.07, 0.07, 0.08] : x < 80 ? [0.33, 0.4, 0.34] : [0.6, 0.35, 0.55]));
+    expect(findNeutralBlocks(img, null)).toBeNull();
+  });
+
   it("looks only inside the region", () => {
     const mask = new Uint8Array(W * H);
     for (let y = 0; y < H; y++) for (let x = 60; x < W; x++) mask[y * W + x] = 1;
-    // The wall is outside: what is left inside has no neutral cluster.
-    expect(findNeutralBlocks(picture(base), mask)).toBeNull();
+    // The wall is outside: what is left inside has no neutral cluster (the ramp made green here, off the blue-amber axis,
+    // since a skin-coloured ramp is as good a grey under tungsten light as any as far as colour goes).
+    const green = (x: number, y: number): Rgb => {
+      const c = base(x, y);
+      return x >= 50 && x < 110 && y < 75 ? [c[0] * 0.8, c[1], c[2] * 0.85] : c;
+    };
+    expect(findNeutralBlocks(picture(green), mask)).toBeNull();
+    // With the wall inside, it is found.
+    expect(findNeutralBlocks(picture(green), null)).not.toBeNull();
   });
 });
 

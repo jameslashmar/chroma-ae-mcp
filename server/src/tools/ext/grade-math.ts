@@ -129,18 +129,57 @@ export interface NeutralFind {
   saturation: number;
 }
 
+/** A block that could be a grey surface: even, unclipped, mid to bright, not strongly coloured. */
+export interface NeutralCandidate {
+  block: Block;
+  rgb: [number, number, number];
+  /** White balance of the block: u = ln(B/R), v = ln G - (ln R + ln B)/2. */
+  u: number;
+  v: number;
+  /** (max - min) / max. */
+  sat: number;
+  /** Mean luma, 0..1. */
+  y: number;
+  /** Pixels counted. */
+  n: number;
+}
+
+/** A group of candidate blocks whose colours agree, with how well it fits "a grey under some light". */
+export interface NeutralCluster {
+  members: NeutralCandidate[];
+  /** The centre in (wbT, wbG), weighted by brightness. */
+  u: number;
+  v: number;
+  /** Brightness-weighted size times the axis weight: the number clusters are ranked by. */
+  score: number;
+  /** 0..1: 1 on the blue-amber axis (wbG 0), falling with |wbG|. */
+  axis_weight: number;
+}
+
 /**
- * Neutral areas of one frame, found by itself. Blocks of about 1/18 of the short side are kept when they are even
- * (luma deviation under 0.05), unclipped, mid to bright (luma 0.18..0.92) and barely coloured (saturation under
- * 0.3). Their colours are clustered around the median of the least coloured 40% (cast and all), twice refined.
- * Null when fewer than 3 blocks (or under 1.5% of those looked at) agree, or the cluster itself is coloured
- * (saturation over 0.22): a sunset or a red room has no neutral to lock to, and guessing would grey it out.
+ * The limits for a grey surface, chosen from what light does to a grey, not from any picture:
+ * - A block may be as coloured as a strongly cast grey is: saturation (max - min)/max up to 0.45. A grey under a
+ *   cool sky (ln(B/R) +0.4, B/R 1.5) has 0.33; one under a candle (-0.9) has 0.6, which these blocks cannot tell
+ *   from a coloured surface, so it is left out.
+ * - Light moves a grey mostly along blue-amber (wbT = ln(B/R)) and little along green-magenta (wbG): daylight,
+ *   tungsten, shade and blue hour keep |wbG| under about 0.05, fluorescent and LED light up to about 0.10. So a cluster
+ *   whose |wbG| is over NEUTRAL_AXIS_MAX is a coloured surface (foliage, a magenta wall), not a grey, however large.
+ *   Within the limit the weight falls as 1 / (1 + (wbG / NEUTRAL_AXIS_SOFT)^2): a grey on the axis counts fully, one at
+ *   the limit a fifth.
  */
-export function findNeutralBlocks(img: RgbaImage, mask: Uint8Array | null): NeutralFind | null {
+export const NEUTRAL_SAT_MAX = 0.45;
+export const NEUTRAL_AXIS_MAX = 0.12;
+export const NEUTRAL_AXIS_SOFT = 0.06;
+/** A neutral cluster is the blocks whose colours lie within this distance of its centre in (wbT, wbG) (log ratio). */
+export const NEUTRAL_RADIUS = 0.08;
+
+const axisWeight = (v: number) => 1 / (1 + (v / NEUTRAL_AXIS_SOFT) ** 2);
+
+/** The candidate blocks of a frame, and how many blocks were looked at. */
+export function neutralCandidates(img: RgbaImage, mask: Uint8Array | null): { cands: NeutralCandidate[]; seen: number } {
   const { width: w, height: h, data } = img;
   const size = Math.max(8, Math.round(Math.min(w, h) / 18));
-  type Cand = { block: Block; rgb: [number, number, number]; u: number; v: number; sat: number; y: number; n: number };
-  const cands: Cand[] = [];
+  const cands: NeutralCandidate[] = [];
   let seen = 0;
   for (let by = 0; by + size <= h; by += size) {
     for (let bx = 0; bx + size <= w; bx += size) {
@@ -176,35 +215,65 @@ export function findNeutralBlocks(img: RgbaImage, mask: Uint8Array | null): Neut
       const ysd = Math.sqrt(Math.max(0, yS2 / n - ym * ym));
       const mx = Math.max(...rgb);
       const sat = mx > 1e-6 ? (mx - Math.min(...rgb)) / mx : 0;
-      if (ym < 0.18 || ym > 0.92 || ysd > 0.05 || clipped / n > 0.02 || sat > 0.3) continue;
+      if (ym < 0.18 || ym > 0.92 || ysd > 0.05 || clipped / n > 0.02 || sat > NEUTRAL_SAT_MAX) continue;
       const wb = wbOf(rgb);
       cands.push({ block: [bx, by, bx + size, by + size], rgb, u: wb.wbT, v: wb.wbG, sat, y: ym, n });
     }
   }
-  if (cands.length < 3) return null;
-  const median = (a: number[]) => {
-    const s = a.slice().sort((x, y) => x - y);
-    return s[Math.floor(s.length / 2)];
-  };
-  const leastColoured = cands.slice().sort((a, b) => a.sat - b.sat).slice(0, Math.max(3, Math.ceil(cands.length * 0.4)));
-  let cu = median(leastColoured.map((c) => c.u));
-  let cv = median(leastColoured.map((c) => c.v));
-  const RADIUS = 0.08;
-  let set: Cand[] = [];
-  for (let pass = 0; pass < 3; pass++) {
-    set = cands.filter((c) => Math.hypot(c.u - cu, c.v - cv) <= RADIUS);
-    if (!set.length) return null;
-    const wsum = set.reduce((t, c) => t + c.y, 0);
-    cu = set.reduce((t, c) => t + c.u * c.y, 0) / wsum;
-    cv = set.reduce((t, c) => t + c.v * c.y, 0) / wsum;
+  return { cands, seen };
+}
+
+/**
+ * Clusters of the candidates in (wbT, wbG): each candidate seeds one that is pulled to the brightness-weighted centre
+ * of the candidates within NEUTRAL_RADIUS (three passes); identical clusters are kept once. Best score first.
+ */
+export function clusterCandidates(cands: NeutralCandidate[]): NeutralCluster[] {
+  const out: NeutralCluster[] = [];
+  const seenKeys = new Set<string>();
+  for (const seed of cands) {
+    let cu = seed.u;
+    let cv = seed.v;
+    let set: NeutralCandidate[] = [];
+    for (let pass = 0; pass < 3; pass++) {
+      set = cands.filter((c) => Math.hypot(c.u - cu, c.v - cv) <= NEUTRAL_RADIUS);
+      if (!set.length) break;
+      const wsum = set.reduce((t, c) => t + c.y, 0);
+      cu = set.reduce((t, c) => t + c.u * c.y, 0) / wsum;
+      cv = set.reduce((t, c) => t + c.v * c.y, 0) / wsum;
+    }
+    if (!set.length) continue;
+    const key = set.map((c) => `${c.block[0]},${c.block[1]}`).join(";");
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const aw = axisWeight(cv);
+    out.push({ members: set, u: cu, v: cv, score: set.reduce((t, c) => t + c.y, 0) * aw, axis_weight: aw });
   }
-  if (set.length < 3 || set.length < seen * 0.015) return null;
+  return out.sort((a, b) => b.score - a.score);
+}
+
+/**
+ * Neutral areas of one frame, found by itself. Blocks of about 1/18 of the short side are candidates when they are
+ * even (luma deviation under 0.05), unclipped, mid to bright (luma 0.18..0.92) and not strongly coloured (saturation
+ * up to NEUTRAL_SAT_MAX, so a grey under a strong cast gets in). Their colours are clustered in (wbT, wbG), and the
+ * cluster taken is the one that looks most like a grey under light: near the blue-amber axis (small |wbG|), big and
+ * bright. The least coloured cluster is not preferred: a cast moves a grey's colour, and a green leaf is less coloured
+ * than a grey in blue light. A cluster whose |wbG| is over NEUTRAL_AXIS_MAX is no grey (foliage, a magenta wall): when
+ * nothing on or near the axis is left, null (no neutral, no guess).
+ * Null as well when fewer than 3 blocks (or under 1.5% of those looked at) agree.
+ */
+export function findNeutralBlocks(img: RgbaImage, mask: Uint8Array | null): NeutralFind | null {
+  const { cands, seen } = neutralCandidates(img, mask);
+  if (cands.length < 3) return null;
+  const minBlocks = Math.max(3, Math.ceil(seen * 0.015));
+  const best = clusterCandidates(cands).find((c) => Math.abs(c.v) <= NEUTRAL_AXIS_MAX && c.members.length >= minBlocks);
+  if (!best) return null;
+  const set = best.members;
   const tot = set.reduce((t, c) => t + c.n, 0);
   const rgb: [number, number, number] = [0, 1, 2].map((ch) => set.reduce((t, c) => t + c.rgb[ch] * c.n, 0) / tot) as [number, number, number];
   const mx = Math.max(...rgb);
   const saturation = mx > 1e-6 ? (mx - Math.min(...rgb)) / mx : 0;
-  if (saturation > 0.22) return null;
-  const spread = Math.sqrt(set.reduce((t, c) => t + (c.u - cu) ** 2 + (c.v - cv) ** 2, 0) / set.length);
+  if (saturation > NEUTRAL_SAT_MAX) return null;
+  const spread = Math.sqrt(set.reduce((t, c) => t + (c.u - best.u) ** 2 + (c.v - best.v) ** 2, 0) / set.length);
   const wb = wbOf(rgb);
   return { blocks: set.map((c) => c.block), rgb, wbT: wb.wbT, wbG: wb.wbG, blocks_seen: seen, spread, saturation };
 }
