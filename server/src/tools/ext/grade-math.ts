@@ -267,7 +267,8 @@ export function findNeutralBlocks(img: RgbaImage, mask: Uint8Array | null): Neut
   const minBlocks = Math.max(3, Math.ceil(seen * 0.015));
   const best = clusterCandidates(cands).find((c) => Math.abs(c.v) <= NEUTRAL_AXIS_MAX && c.members.length >= minBlocks);
   if (!best) return null;
-  const set = best.members;
+  // Closest to the cluster's centre first, so the few areas the answer lists are the most typical ones.
+  const set = best.members.slice().sort((a, b) => Math.hypot(a.u - best.u, a.v - best.v) - Math.hypot(b.u - best.u, b.v - best.v));
   const tot = set.reduce((t, c) => t + c.n, 0);
   const rgb: [number, number, number] = [0, 1, 2].map((ch) => set.reduce((t, c) => t + c.rgb[ch] * c.n, 0) / tot) as [number, number, number];
   const mx = Math.max(...rgb);
@@ -570,9 +571,20 @@ export function modelApply(c: [number, number, number], q: BasicValues): [number
   const lin = c.map((v) => Math.pow(clamp(v, 0, 1), 2.2));
   lin[0] *= Math.exp(0.0063 * q.temperature);
   lin[2] *= Math.exp(-0.0063 * q.temperature);
+  // Tint keeps the luma: on a real Lumetri Tint +50 moved the median by -1.2 levels and p98 by -3.7, where a plain green
+  // gain moved them by about -18 and -30 and made the solver pull Tint the wrong way to fix the luma.
+  const yPre = luma(lin[0], lin[1], lin[2]);
   lin[1] *= Math.exp(-0.0096 * q.tint);
-  const out = lin.map((v) => {
-    let u = Math.pow(v * Math.pow(2, q.exposure), 1 / 2.2);
+  const yPost = luma(lin[0], lin[1], lin[2]);
+  if (yPost > 1e-9) for (let i = 0; i < 3; i++) lin[i] *= yPre / yPost;
+  // Exposure moves the luma and leaves the channel differences alone: on a real Lumetri one stop took the median up
+  // 31.8 levels and the mid-tone saturation (max - min) from 43.7 to 42.5, where a gain in linear light would have
+  // raised it by about 12 levels and made the solver count on Exposure for saturation it does not give.
+  const before = lin.map((v) => Math.pow(v, 1 / 2.2));
+  const after = lin.map((v) => Math.pow(v * Math.pow(2, q.exposure), 1 / 2.2));
+  const dy = luma(after[0], after[1], after[2]) - luma(before[0], before[1], before[2]);
+  const out = before.map((b) => {
+    let u = b + dy;
     u = 0.5 + (u - 0.5) * (1 + (0.3 * q.contrast) / 100);
     u += (q.whites / 100) * 0.29 * clamp(u, 0, 1);
     u += (q.blacks / 100) * 0.25 * (1 - clamp(u, 0, 1)) ** 2;

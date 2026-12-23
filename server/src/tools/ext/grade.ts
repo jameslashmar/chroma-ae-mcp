@@ -340,7 +340,7 @@ export const gradeTools: ToolDefinition<any>[] = [
           let J = modelJacobian(keys, before.samples, wbMode, before.stats);
           if (args.dry_run) {
             const est = nextValues(keys, q0, J, vec(f0), TRUST_START, LAMBDA_START, args.tolerance_levels);
-            shots.push({ ...base, applied: false, estimate: pick(est), estimate_note: "A first step from rough slider sensitivities; the real run refines it on renders." });
+            shots.push({ ...base, applied: false, estimate: pick(est), estimate_note: "A first damped step from rough slider sensitivities, not a solution (Temperature and Saturation pull on each other on a cool shot, so Saturation can read the wrong way here); the real run refines it on renders." });
             continue;
           }
 
