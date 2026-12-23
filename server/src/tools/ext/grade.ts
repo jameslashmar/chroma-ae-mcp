@@ -33,6 +33,7 @@ import {
   modelJacobian,
   nextValues,
   oneSidedTargets,
+  recheckNeutral,
   residualOf,
   samplePixels,
   regionMask,
@@ -168,10 +169,11 @@ export const gradeTools: ToolDefinition<any>[] = [
       "Balance shots to a hero shot with Lumetri Color, so a sequence shot in different light or on different days reads as one (shot matching, the step before the look). " +
       "Each shot gets its own Lumetri Color, \"Chroma shot match\", at the top of its effects. Its Basic Correction sliders are found in a loop of write, render and measure: " +
       "Exposure, Contrast, Whites and Blacks on the luma distribution (median, p25..p75 spread, p98, p2), Saturation on the mid tones, Temperature and Tint on neutral areas the tool finds by itself in every frame " +
-      "(even, unclipped, barely coloured blocks clustered around the shot's own cast; a shot without any keeps its white balance), taken to the colour the hero's neutrals have (or grey). " +
+      "(even, unclipped blocks whose colour lies near the blue-amber axis, clustered; a cast is allowed, foliage and magenta walls are not; a shot without any keeps its white balance), taken to the colour the hero's neutrals have (or grey). " +
       "Several frames per shot are averaged. Shots can be layers of one edit comp or comps of their own. The reference is never changed. Each step is one undo step; the result has the sliders, what was measured before and after, and what is left per slider. " +
       "Keep the creative look apart, on one adjustment layer over every shot. `dry_run` measures and estimates without writing. `region` leaves titles or bars out of the measurement; `neutral` gives a grey card or white wall by hand. " +
       "A hero whose top is clipped (p98 at 250 levels or more) or bottom crushed (p2 at 3 or less) is matched one-sided: Whites only has to reach the hero's p98, Blacks only has to stay under its p2, and the answer says so (`one_sided`). " +
+      "After the loop the neutrals are looked for again on the final render (`neutral_recheck`): if the finder now picks a different grey than the one matched, the shot is marked not converged. " +
       "Each shot also gets a `colour_check`: the mid tones' average colour against the hero's, which does not rely on the neutral areas chosen; it warns when the neutrals match and the average colour does not (it never changes `converged`; it matters for shots of the same scene). " +
       "Matching works on numbers, not on what a shot shows: a night shot matched to a day hero gets the day's levels, so drop sliders with `match` or measure comparable areas with `region` when the content differs. " +
       AGENT_SAFETY_GUIDANCE,
@@ -411,9 +413,39 @@ export const gradeTools: ToolDefinition<any>[] = [
             const bestM = await measureShot("best");
             best = { ...best, f: bestM.f, r: vec(bestM.f), stats: bestM.stats };
           }
-          const converged = within(best.r);
-          // A colour check that does not rely on the neutral areas the tool chose (only when white balance was matched on them).
+          let converged = within(best.r);
+          // The neutrals are looked for again on the final render. If the finder now picks a different grey than the one
+          // matched, the white balance was matched on the wrong surface: marked not converged (no second pass, see the note).
           const wbIdx = [keys.indexOf("temperature"), keys.indexOf("tint")];
+          let recheck: Record<string, unknown> | undefined;
+          if (steps > 0 && wbMode === "neutral" && !sa.neutral && wbIdx.every((j) => j >= 0) && before.stats.neutral && best.stats.neutral) {
+            const rf = await measure(info.comp.id, compW, times, sa.region as RegionSpec | undefined, { find: true }, `shot ${i + 1} recheck`);
+            const limit = 2 * toleranceOf("temperature", levels);
+            const cmp = recheckNeutral(best.stats.neutral, rf.stats.neutral, limit);
+            const shownWb = (w: { wbT: number; wbG: number } | null | undefined) => (w ? { temperature: r2(w.wbT * 100), tint: r2(w.wbG * 100) } : null);
+            recheck = {
+              verdict: cmp.verdict,
+              matched: shownWb(best.stats.neutral),
+              refound: shownWb(rf.stats.neutral),
+              difference: { temperature: cmp.temperature, tint: cmp.tint },
+              limit: r2(limit * 100),
+              units: "log ratio x100 (about percent): temperature = ln(B/R), tint = green against magenta; difference = re-found minus matched, on the final render",
+              neutral: neutralReport(rf.blocks, false, rf.scale, rf.stats),
+            };
+            if (cmp.verdict === "differs") {
+              converged = false;
+              recheck.action = "marked_not_converged";
+              notes.push(
+                `Shot ${i + 1}: after the match the neutral finder picks a different grey: temperature ${(recheck.refound as { temperature: number }).temperature}, tint ${(recheck.refound as { tint: number }).tint} against the matched ${(recheck.matched as { temperature: number }).temperature} / ${(recheck.matched as { tint: number }).tint} (difference ${cmp.temperature} / ${cmp.tint}, limit ${r2(limit * 100)}). Marked not converged rather than run a second pass: ` +
+                  "re-solving on blocks that were only found after the match would chase a surface other than the one the hero's target was measured on, and could end anywhere. " +
+                  "Give `neutral` (a grey card or a white wall) in the hero and in the shot to settle it."
+              );
+            } else if (cmp.verdict === "none_found") {
+              recheck.action = "none";
+              notes.push(`Shot ${i + 1}: the neutral finder finds no neutral areas on the final render, so the white balance could not be confirmed there.`);
+            } else recheck.action = "none";
+          }
+          // A colour check that does not rely on the neutral areas the tool chose (only when white balance was matched on them).
           const neutralsMatched = wbIdx.every((j) => j >= 0 && Math.abs(best.r[j]) <= toleranceOf(keys[j], levels));
           const colour = wbMode === "neutral" && wbIdx.every((j) => j >= 0) ? colourCheck(ref.stats.average, best.stats.average, neutralsMatched) : null;
           shots.push({
@@ -424,6 +456,7 @@ export const gradeTools: ToolDefinition<any>[] = [
             left_after: leftOf(keys, best.f, target, one),
             worst_left: worst(best.r),
             converged,
+            neutral_recheck: recheck,
             colour_check: colour ?? undefined,
             steps,
             history,

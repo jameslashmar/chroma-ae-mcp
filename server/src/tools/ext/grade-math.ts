@@ -454,6 +454,23 @@ export function colourCheck(hero: ShotStats["average"], shot: ShotStats["average
   return { verdict, temperature: dT, tint: dG, hero_average: show(hero), shot_average: show(shot), limit: COLOUR_CHECK_LIMIT, units: COLOUR_CHECK_UNITS, neutrals_matched: neutralsMatched, sentence };
 }
 
+/**
+ * The neutrals looked for again on the final render, against the colour that was matched (the neutral blocks' own
+ * colour on that render): same when they agree within `limit` on both white-balance axes (log ratio), differs when not,
+ * none_found when the finder finds nothing now. The differences are re-found minus matched, log ratio x100.
+ */
+export function recheckNeutral(
+  matched: { wbT: number; wbG: number },
+  refound: { wbT: number; wbG: number } | null,
+  limit: number
+): { verdict: "same" | "differs" | "none_found"; temperature: number | null; tint: number | null } {
+  if (!refound) return { verdict: "none_found", temperature: null, tint: null };
+  const dT = refound.wbT - matched.wbT;
+  const dG = refound.wbG - matched.wbG;
+  const r = (v: number) => Math.round(v * 10000) / 100 || 0;
+  return { verdict: Math.abs(dT) > limit || Math.abs(dG) > limit ? "differs" : "same", temperature: r(dT), tint: r(dG) };
+}
+
 export type WhiteBalanceMode = "neutral" | "average" | "off";
 
 /** The number each solved slider is matched on, or null when the shot cannot give it (no neutral areas). */

@@ -30,6 +30,19 @@ import {
 } from "../src/tools/ext/grade-math.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
+// The neutral finder can be made to land elsewhere after the first write (see the re-check test); by default it is the real one.
+const finder = vi.hoisted(() => ({ flip: null as null | ((found: any) => any) }));
+vi.mock("../src/tools/ext/grade-math.js", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../src/tools/ext/grade-math.js")>();
+  return {
+    ...m,
+    findNeutralBlocks: (img: any, mask: any) => {
+      const found = m.findNeutralBlocks(img, mask);
+      return finder.flip && found ? finder.flip(found) : found;
+    },
+  };
+});
+
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-grade-"));
 const saved = { LOCALAPPDATA: process.env.LOCALAPPDATA, HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
 beforeAll(() => {
@@ -47,6 +60,7 @@ afterAll(() => {
 vi.setConfig({ testTimeout: 60000 });
 const tmpDirs: string[] = [];
 afterEach(() => {
+  finder.flip = null;
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -589,6 +603,36 @@ describe("ae_grade_match", () => {
     expect(out.shots[0].colour_check.verdict).toBe("pass");
     const off = await run(fakeAe({ ref: base, shot: (x, y) => condition(base(x, y)) }), { iterations: 6, white_balance: "off" });
     expect(off.shots[0].colour_check).toBeUndefined();
+  });
+
+  it("looks for the neutrals again on the final render and says so when they are the same grey", async () => {
+    const out = await run(fakeAe({ ref: base, shot: (x, y) => condition(base(x, y)) }), { iterations: 6 });
+    const s = out.shots[0];
+    expect(s.converged).toBe(true);
+    expect(s.neutral_recheck.verdict).toBe("same");
+    expect(Math.abs(s.neutral_recheck.difference.temperature)).toBeLessThan(s.neutral_recheck.limit);
+    expect(s.neutral_recheck.action).toBe("none");
+    // A neutral given by hand is not looked for again.
+    const hand = await run(fakeAe({ ref: base, shot: (x, y) => condition(base(x, y)) }), { iterations: 6, shots: [{ comp_id: 1, layer: { id: SHOT }, neutral: { kind: "rect", rect: [0, 0, 48, 72] } }] });
+    expect(hand.shots[0].neutral_recheck).toBeUndefined();
+  });
+
+  it("marks a shot not converged, with the numbers, when the finder picks a different grey on the final render", async () => {
+    const ae = fakeAe({ ref: base, shot: (x, y) => condition(base(x, y)) });
+    // After the first write the finder (stand-in) lands on the skin-coloured ramp instead of the wall.
+    const ramp: Array<[number, number, number, number]> = [];
+    for (let bx = 64; bx < 104; bx += 8) for (let by = 8; by < 64; by += 8) ramp.push([bx, by, bx + 8, by + 8]);
+    finder.flip = (o) => (ae.calls.some((c) => c.fn === "gradeLumetriApply") ? { ...o, blocks: ramp } : o);
+    const out = await run(ae, { iterations: 6 });
+    const s = out.shots[0];
+    expect(s.steps).toBeGreaterThan(0);
+    expect(s.neutral_recheck.verdict).toBe("differs");
+    expect(s.neutral_recheck.action).toBe("marked_not_converged");
+    expect(Math.abs(s.neutral_recheck.difference.temperature)).toBeGreaterThan(s.neutral_recheck.limit);
+    // The sliders themselves were within tolerance, the answer is not a pass.
+    expect(s.worst_left).toBeLessThanOrEqual(2.01);
+    expect(s.converged).toBe(false);
+    expect(out.notes.join(" ")).toMatch(/Shot 1: after the match the neutral finder picks a different grey: temperature .* Marked not converged rather than run a second pass/);
   });
 
   it("writes nothing for a shot that already matches", async () => {
