@@ -32,8 +32,8 @@ import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, Prope
 
 // The neutral finder can be made to land elsewhere after the first write (see the re-check test); by default it is the real one.
 const finder = vi.hoisted(() => ({ flip: null as null | ((found: any) => any) }));
-vi.mock("../src/tools/ext/grade-math.js", async (importOriginal) => {
-  const m = await importOriginal<typeof import("../src/tools/ext/grade-math.js")>();
+vi.mock("../src/tools/ext/grade-math.js", async () => {
+  const m = await vi.importActual<typeof import("../src/tools/ext/grade-math.js")>("/src/tools/ext/grade-math.ts");
   return {
     ...m,
     findNeutralBlocks: (img: any, mask: any) => {
